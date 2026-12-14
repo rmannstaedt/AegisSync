@@ -234,6 +234,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();
+        builder.Services.AddSingleton<IReviewInventoryStore, FileReviewInventoryStore>();
         builder.Services.AddSingleton<RunPreparationDirector>();
         var submitQueue = new FileSubmitQueue(submitFolder, jobGroupStore);
         var setupWorkGate = new FileSetupWorkGate(submitFolder);

@@ -39,6 +39,35 @@ public sealed class TwoWayBaselineTests : IDisposable
     }
 
     [Fact]
+    public async Task NativeTwoWaySkipRetainsTheApprovedDirectionAndRestoresAutomaticComparison()
+    {
+        var (store, review, pair) = Fixture();
+        var ct = TestContext.Current.CancellationToken;
+        var oldLeft = Document(pair, EndpointSide.Left, File("song", 'A'));
+        var right = Document(pair, EndpointSide.Right, File("song", 'A'));
+        await store.PublishAsync(Snapshot(pair, oldLeft, right, CompareMode.Checksum, null), ct);
+        var left = Document(pair, EndpointSide.Left, File("song", 'B'));
+        var initial = await review.PrepareAsync(pair, "definition", left, right, null, ct);
+        var reversed = await review.ReviseAsync(initial, [new("song", false, nameof(TwoWayChoice.RightToLeft))], ct);
+        var skipped = await review.ReviseAsync(reversed, [new(".", true, nameof(TwoWayChoice.Skip))], ct);
+
+        var ignored = Assert.Single(skipped.Actions);
+        Assert.Equal(PlanActionApproval.Ignore, ignored.Approval);
+        Assert.Equal(EndpointSide.Right, ignored.TwoWayReview?.SourceSide);
+        Assert.Null(PlanExecutionAdmission.CheckShape(skipped, true));
+
+        var planPath = Path.Combine(_dir.Root, "skip.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(skipped, planPath, ct);
+        var reopened = await new JsonSyncPlanReader().ReadAsync(planPath, ct);
+        var restored = await review.ReviseAsync(reopened, [new("song", false, nameof(TwoWayChoice.TwoWay))], ct);
+
+        var automatic = Assert.Single(restored.Actions);
+        Assert.Equal(PlanActionApproval.Process, automatic.Approval);
+        Assert.Equal(EndpointSide.Left, automatic.TwoWayReview?.SourceSide);
+        Assert.Equal(initial.TwoWayReview!.SnapshotId, restored.TwoWayReview!.SnapshotId);
+    }
+
+    [Fact]
     public async Task LegacyFastReviewReplaysItsApprovedActionsWhenHashesMatch()
     {
         var (store, review, _) = Fixture();
@@ -104,7 +133,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var left = Document(pair, EndpointSide.Left, File("times.txt", 'A'), File("reverse.txt", 'B'));
         var right = Document(pair, EndpointSide.Right, File("times.txt", 'A') with { LastModifiedUtc = Stamp.AddHours(-1) },
             File("reverse.txt", 'C') with { LastModifiedUtc = Stamp.AddHours(1) });
-        var defaults = defaultMode is { } direction ? new DirectionalReviewDefaults(direction, DeletePolicy.ReportOnly) : null;
+        var defaults = defaultMode is { } direction ? new DirectionalReviewDefaults(direction, DeletePolicy.Ignore) : null;
         var plan = await review.PrepareAsync(pair, "definition", left, right, null, ct, defaults);
         Assert.Equal("reverse.txt", Assert.Single(plan.Actions).RelativePath.Value);
 

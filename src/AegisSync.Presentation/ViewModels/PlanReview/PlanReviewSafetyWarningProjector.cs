@@ -53,7 +53,7 @@ internal static class PlanReviewSafetyWarningProjector
         ActionId = action.ActionId,
         RelativePath = action.IsTwoWayDirectory && action.RelativePath == "."
             ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(action.RelativePath),
-        Type = ParseOrDefault(action.Type, SyncActionType.Report),
+        Type = ParseOrDefault(action.Type, SyncActionType.Skip),
         Reason = ParseOrDefault(action.Reason, ActionReason.SizeDiffers),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
         ExpectedLastModifiedUtc = action.ExpectedLastModifiedUtc,

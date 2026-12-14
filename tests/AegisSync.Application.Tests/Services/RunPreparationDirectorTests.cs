@@ -401,7 +401,7 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Theory]
-    [InlineData("OneWayLeftToRight", "ReportOnly")]
+    [InlineData("OneWayLeftToRight", "Ignore")]
     [InlineData("OneWayRightToLeft", "Delete")]
     public async Task PrepareAsync_ChecksumCompareHashesBothSidesAndOmitsIdenticalContentWithDifferentModifiedTimes(
         string mode, string deletePolicy)

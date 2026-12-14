@@ -285,7 +285,12 @@ public partial class NewJobView : UserControl
         if (options.Count == 0)
             return;
 
-        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        var menu = new ContextMenu
+        {
+            Style = (Style)FindResource("ReviewDirectionMenuStyle"),
+            PlacementTarget = button,
+            Placement = PlacementMode.Bottom
+        };
         foreach (var option in options)
         {
             var item = new MenuItem
@@ -299,13 +304,13 @@ public partial class NewJobView : UserControl
                 Width = 24,
                 Height = 12,
                 Stretch = Stretch.Uniform,
-                Data = Geometry.Parse(option.Choice switch
+                Data = option.Choice switch
                 {
-                    ReviewActionChoice.LeftToRight => "M 0 4 L 15 4 L 15 0 L 24 6 L 15 12 L 15 8 L 0 8 Z",
-                    ReviewActionChoice.RightToLeft => "M 24 4 L 9 4 L 9 0 L 0 6 L 9 12 L 9 8 L 24 8 Z",
-                    ReviewActionChoice.TwoWay => "M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z",
+                    ReviewActionChoice.LeftToRight => Geometry.Parse("M 0 4 L 15 4 L 15 0 L 24 6 L 15 12 L 15 8 L 0 8 Z"),
+                    ReviewActionChoice.RightToLeft => Geometry.Parse("M 24 4 L 9 4 L 9 0 L 0 6 L 9 12 L 9 8 L 24 8 Z"),
+                    ReviewActionChoice.TwoWay => (Geometry)FindResource("ReviewTwoWayArrow"),
                     _ => throw new ArgumentOutOfRangeException(nameof(option))
-                })
+                }
             };
             icon.SetBinding(System.Windows.Shapes.Path.FillProperty, new Binding(nameof(MenuItem.Foreground)) { Source = item });
             item.Header = icon;

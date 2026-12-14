@@ -59,7 +59,7 @@ public sealed class LocalSyncExecutor
         if (action.Approval == PlanActionApproval.Ignore)
         {
             await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                "Skipped by user during plan review.",
+                "Skipped in the reviewed plan.",
                 new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
             return;
         }
@@ -76,10 +76,6 @@ public sealed class LocalSyncExecutor
                 await ExecuteVerifyAsync(job, action, destinationPath, recordState, ct);
                 break;
 
-            case SyncActionType.Report:
-                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
-                    "Reported; no action taken.", null, recordState, ct);
-                break;
         }
     }
 

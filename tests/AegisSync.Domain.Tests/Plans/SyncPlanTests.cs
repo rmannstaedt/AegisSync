@@ -51,7 +51,7 @@ public class SyncPlanTests
         {
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
-            Type = SyncActionType.Report,
+            Type = SyncActionType.Skip,
             Reason = ActionReason.Same
         };
         Assert.Null(action.ExpectedSizeBytes);
@@ -64,7 +64,7 @@ public class SyncPlanTests
     [Fact]
     public void FolderPair_DefaultDeletePolicy_KeepsAndReportsRightOnlyItems()
     {
-        Assert.Equal(DeletePolicy.ReportOnly, new FolderPair().DeletePolicy);
+        Assert.Equal(DeletePolicy.Ignore, new FolderPair().DeletePolicy);
     }
 
     [Fact]

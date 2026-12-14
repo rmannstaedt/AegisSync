@@ -17,11 +17,11 @@ public class FolderPairDefaultsTests
     }
 
     [Fact]
-    public void NewFolderPair_DefaultDeletePolicy_IsReportOnly()
+    public void UnconfiguredFolderPair_DefaultDeletePolicy_IsIgnore()
     {
         // BR-DELETE-001: deletion is never the default.
         var pair = new FolderPair();
-        Assert.Equal(DeletePolicy.ReportOnly, pair.DeletePolicy);
+        Assert.Equal(DeletePolicy.Ignore, pair.DeletePolicy);
         Assert.NotEqual(DeletePolicy.Delete, pair.DeletePolicy);
         Assert.NotEqual(DeletePolicy.Quarantine, pair.DeletePolicy);
     }

@@ -48,7 +48,7 @@ public enum TwoWayChoice
 }
 
 // Applies a choice to one file or to a folder and its descendants. A file choice takes precedence.
-public sealed record TwoWayResolution(string Path, bool IsFolder, TwoWayChoice Choice);
+public sealed record TwoWayResolution(string Path, bool IsFolder, TwoWayChoice Choice, TwoWayChoice? RetainedChoice = null);
 
 // Identifies the immutable comparison material and choices used to derive the reviewed effects.
 public sealed record TwoWayReview(

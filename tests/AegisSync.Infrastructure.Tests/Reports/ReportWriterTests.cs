@@ -20,7 +20,7 @@ public class ReportWriterTests
         },
         Summary = new RunReportSummary
         {
-            Planned = 3, Finalized = 2, Reported = 1, Skipped = 0,
+            Planned = 3, Finalized = 2, Skipped = 0,
             Failed = 0, VerificationFailed = 0
         },
         Actions =

@@ -72,7 +72,7 @@ public static class JobExecutionProgressCalculator
         var copiedBytesByActionId = new Dictionary<string, long>(StringComparer.Ordinal);
         var timingsByActionId = job.Plan.Actions.ToDictionary(
             a => a.ActionId,
-            a => new ActionTiming(a),
+            _ => new ActionTiming(),
             StringComparer.Ordinal);
         var segments = new List<CopySegment>();
         var verificationProgressSegments = new List<CopySegment>();
@@ -705,9 +705,6 @@ public static class JobExecutionProgressCalculator
     // Keeps action timing information together while job execution progress calculator processes it.
     private sealed class ActionTiming
     {
-        private readonly SyncAction _action;
-
-        public ActionTiming(SyncAction action) => _action = action;
 
         public DateTimeOffset? StartedAt { get; private set; }
         public DateTimeOffset? CopyStartedAt { get; private set; }
@@ -754,11 +751,6 @@ public static class JobExecutionProgressCalculator
                 if (ev.ToState == ActionState.CopiedToStaging)
                     CopiedAt = ev.Timestamp;
             }
-            else if (_action.Type == SyncActionType.Report && ev.ToState == ActionState.Finalized)
-            {
-                StartedAt ??= ev.Timestamp;
-            }
-
             if (ev.ToState == ActionState.DestinationVerifying && VerifyingAt is null)
                 VerifyingAt = ev.Timestamp;
 

@@ -79,6 +79,38 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Geometry x:Key="ReviewTwoWayArrow">M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z</Geometry>
+        <Style x:Key="ReviewDirectionMenuStyle" TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.MenuBrushKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="2" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border x:Name="MenuBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="HasDropShadow" Value="True">
+                                <Setter TargetName="MenuBorder" Property="Margin" Value="0,0,5,5" />
+                                <Setter TargetName="MenuBorder" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="5" ShadowDepth="3" Opacity="0.25" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="ReviewDirectionMenuItemStyle" TargetType="MenuItem">
             <Setter Property="Foreground" Value="#00A83B" />
             <Setter Property="Template">
@@ -1377,13 +1409,15 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <Button Grid.Column="0"
+                                                <Button x:Name="FolderExpander"
+                                                        Grid.Column="0"
                                                         Width="{Binding ExpanderHitWidth}"
                                                         Content="{Binding TreeToggleGlyph}"
                                                         Command="{Binding ToggleExpandedCommand}"
                                                         Style="{StaticResource PlanTreeExpanderButtonStyle}"
                                                         ToolTip="Show or hide this folder's contents." />
-                                                <Grid Grid.Column="1"
+                                                <Grid x:Name="LeftFolderIcon"
+                                                      Grid.Column="1"
                                                       Width="22"
                                                       Height="18"
                                                       Margin="0,0,7,0"
@@ -1421,7 +1455,7 @@
                                                             <TextBlock.Text>
                                                                 <MultiBinding Converter="{StaticResource AdaptiveFolderSummaryTextConverter}"
                                                                               Mode="OneWay">
-                                                                    <Binding Path="FolderDisplayName" Mode="OneWay" />
+                                                                    <Binding Path="LeftFolderPresenceText" Mode="OneWay" />
                                                                     <Binding Path="GroupSummaryText" Mode="OneWay" />
                                                                     <Binding ElementName="TreeFolderContentHost"
                                                                              Path="ActualWidth"
@@ -1451,7 +1485,7 @@
                                                             <TextBlock.Text>
                                                                 <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
                                                                               Mode="OneWay">
-                                                                    <Binding Path="FolderDisplayName" Mode="OneWay" />
+                                                                    <Binding Path="LeftFolderPresenceText" Mode="OneWay" />
                                                                     <Binding ElementName="TreeFolderNameText"
                                                                              Path="ActualWidth"
                                                                              Mode="OneWay" />
@@ -1554,6 +1588,13 @@
                                                 <Setter TargetName="TreeHeaderPanel" Property="Visibility" Value="Visible" />
                                                 <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding CanExpand}" Value="False">
+                                                <Setter TargetName="FolderExpander" Property="Visibility" Value="Hidden" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsFolderMissingOnLeft}" Value="True">
+                                                <Setter TargetName="LeftFolderIcon" Property="Opacity" Value="0.45" />
+                                                <Setter TargetName="TreeFolderNameText" Property="Foreground" Value="#6E7781" />
+                                            </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -1589,6 +1630,11 @@
                                                                   Fill="#00A83B"
                                                                   RenderTransformOrigin="0.5,0.5"
                                                                   Visibility="Collapsed" />
+                                                            <Path x:Name="MixedDirectionArrow"
+                                                                  Data="{StaticResource ReviewTwoWayArrow}"
+                                                                  Width="24" Height="12" Stretch="Uniform"
+                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                  Fill="#00A83B" Visibility="Collapsed" />
                                                             <TextBlock x:Name="VerifyGlyph"
                                                                        Text="OK"
                                                                        FontSize="11"
@@ -1597,8 +1643,8 @@
                                                                        HorizontalAlignment="Center"
                                                                        VerticalAlignment="Center"
                                                                        Visibility="Collapsed" />
-                                                            <TextBlock x:Name="ReportGlyph"
-                                                                       Text="!"
+                                                            <TextBlock x:Name="OperationSymbol"
+                                                                       Text="—"
                                                                        FontSize="13"
                                                                        FontWeight="Bold"
                                                                        Foreground="#57606A"
@@ -1642,42 +1688,40 @@
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
                                                 <Setter TargetName="VerifyGlyph" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding Type}" Value="Report">
+                                            <DataTrigger Binding="{Binding Type}" Value="Skip">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Type}" Value="MixedDirection">
-                                                <Setter TargetName="ReportGlyph" Property="Text" Value="↔" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Unresolved">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#FFF2CC" />
-                                                <Setter TargetName="ReportGlyph" Property="Text" Value="?" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="OperationSymbol" Property="Text" Value="?" />
+                                                <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Delete">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
-                                                <Setter TargetName="ReportGlyph" Property="Text" Value="×" />
-                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#991B1B" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="OperationSymbol" Property="Text" Value="×" />
+                                                <Setter TargetName="OperationSymbol" Property="Foreground" Value="#991B1B" />
+                                                <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="RemoveEmptyDirectory">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
-                                                <Setter TargetName="ReportGlyph" Property="Text" Value="×" />
-                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#991B1B" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="OperationSymbol" Property="Text" Value="×" />
+                                                <Setter TargetName="OperationSymbol" Property="Foreground" Value="#991B1B" />
+                                                <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CreateDirectory">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
-                                                <Setter TargetName="ReportGlyph" Property="Text" Value="+" />
-                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#16833A" />
-                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="DirectionArrow" Property="Fill" Value="#8C959F" />
                                                 <Setter TargetName="VerifyGlyph" Property="Foreground" Value="#8C959F" />
-                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#8C959F" />
+                                                <Setter TargetName="OperationSymbol" Property="Foreground" Value="#8C959F" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="MixedDirection">
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="MixedDirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
@@ -1807,25 +1851,30 @@
                                                                TextTrimming="CharacterEllipsis" />
                                                 </Grid>
                                             </Grid>
-                                            <StackPanel x:Name="RightFolderMissingPanel"
-                                                        Orientation="Horizontal"
-                                                        VerticalAlignment="Center"
-                                                        Visibility="Collapsed"
-                                                        ToolTip="{Binding RightFolderHoverInfoText}">
-                                                <Image Width="16"
+                                            <Grid x:Name="RightFolderPanel"
+                                                  VerticalAlignment="Center"
+                                                  Visibility="Collapsed"
+                                                  ToolTip="{Binding RightFolderHoverInfoText}">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Image x:Name="RightFolderIcon"
+                                                       Width="16"
                                                        Height="16"
                                                        Margin="0,0,8,0"
                                                        HorizontalAlignment="Left"
                                                        VerticalAlignment="Center"
-                                                       Opacity="0.45"
                                                        Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
                                                        SnapsToDevicePixels="True"
                                                        RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                                                <TextBlock Text="{Binding RightFolderPresenceText}"
-                                                           Foreground="#6E7781"
+                                                <TextBlock x:Name="RightFolderNameText"
+                                                           Grid.Column="1"
+                                                           Text="{Binding RightFolderPresenceText}"
+                                                           Foreground="#24292F"
                                                            VerticalAlignment="Center"
                                                            TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
+                                            </Grid>
                                         </Grid>
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding UseCompactPathRow}" Value="True">
@@ -1842,8 +1891,12 @@
                                             <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
                                                 <Setter TargetName="RightFilePanel" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding ShowRightFolderCell}" Value="True">
+                                                <Setter TargetName="RightFolderPanel" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsFolderMissingOnRight}" Value="True">
-                                                <Setter TargetName="RightFolderMissingPanel" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="RightFolderIcon" Property="Opacity" Value="0.45" />
+                                                <Setter TargetName="RightFolderNameText" Property="Foreground" Value="#6E7781" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>

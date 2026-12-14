@@ -96,7 +96,7 @@ public sealed class PerformanceObservationBuilderTests
                 plan.Actions[1] with { Approval = PlanActionApproval.Ignore },
                 plan.Actions[2] with { Approval = PlanActionApproval.RightToLeft },
                 plan.Actions[3] with { Approval = PlanActionApproval.LeftToRight },
-                plan.Actions[4] with { Type = SyncActionType.Report }
+                plan.Actions[4] with { Type = SyncActionType.Skip, Approval = PlanActionApproval.Ignore }
             ]
         };
         Assert.Contains("unsupported approval", PlanExecutionAdmission.CheckShape(plan, endpointExecution: true)?.Message);

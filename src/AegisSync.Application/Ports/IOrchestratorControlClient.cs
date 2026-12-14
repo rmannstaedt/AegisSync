@@ -59,6 +59,8 @@ public interface IOrchestratorControlClient
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> CheckDestinationSpaceAsync(DestinationSpaceCheckRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> SavePlanApprovalsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> ChangeReviewDirectionsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default) =>
+        SavePlanApprovalsAsync(request, cancellationToken);
     Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartRunPreparationTaskAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
@@ -371,9 +373,9 @@ public sealed record RunPreparationProgressDto(
 public sealed record PlanRequestDto(
     string LeftManifestPath,
     string RightManifestPath,
-    string SyncMode,        // "OneWayLeftToRight" | "OneWayRightToLeft" | "VerifyOnly"
+    string SyncMode,        // "OneWayLeftToRight" | "OneWayRightToLeft"
     string CompareMode,     // "Fast" | "Checksum"
-    string DeletePolicy = "ReportOnly");
+    string DeletePolicy = "Ignore");
 
 // Returns the plan revision, actions and totals considered by review and admission.
 public sealed record PlanResultDto(
@@ -386,7 +388,7 @@ public sealed record PlanResultDto(
     int CopyNew,
     int CopyOverwrite,
     int Verify,
-    int Report,
+    int Skipped,
     long TotalCopyBytes,
     IReadOnlyList<PlanActionDto> Actions,
     string? PlanRevision = null,

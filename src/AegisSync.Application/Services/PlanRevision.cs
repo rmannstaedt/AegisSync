@@ -57,6 +57,18 @@ public static class PlanRevision
                 writer.Write(resolution.IsFolder);
                 writer.Write((int)resolution.Choice);
             }
+            var retained = review.Resolutions.Where(resolution => resolution.RetainedChoice is not null).ToArray();
+            if (retained.Length != 0)
+            {
+                writer.Write("skipped-direction/1");
+                writer.Write(retained.Length);
+                foreach (var resolution in retained)
+                {
+                    writer.Write(resolution.Path);
+                    writer.Write(resolution.IsFolder);
+                    writer.Write((int)resolution.RetainedChoice!.Value);
+                }
+            }
         }
         if (plan.ReviewedFolderPairId is not null || plan.ReviewedDeletePolicy is not null)
         {

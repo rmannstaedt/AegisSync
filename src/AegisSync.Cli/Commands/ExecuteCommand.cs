@@ -106,7 +106,6 @@ public static class ExecuteCommand
             Console.WriteLine($"Status:    {report.TerminalStatus}");
             Console.WriteLine($"Planned:   {report.Summary.Planned}");
             Console.WriteLine($"Finalized: {report.Summary.Finalized}");
-            Console.WriteLine($"Reported:  {report.Summary.Reported}");
             Console.WriteLine($"Skipped:   {report.Summary.Skipped}");
             Console.WriteLine($"Failed:    {report.Summary.Failed}");
             Console.WriteLine($"Verif.fail:{report.Summary.VerificationFailed}");

@@ -52,7 +52,7 @@ public sealed class OrchestratorEngineHttpContractTests
     [Theory]
     [InlineData(SyncMode.OneWayLeftToRight)]
     [InlineData(SyncMode.OneWayRightToLeft)]
-    public async Task SubmitPreparedRun_WithOnlyDestinationSideFiles_PublishesReportWithoutEndpointDispatch(SyncMode direction)
+    public async Task SubmitPreparedRun_WithOnlySkippedRemovals_PublishesWithoutEndpointDispatch(SyncMode direction)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -61,29 +61,33 @@ public sealed class OrchestratorEngineHttpContractTests
             startEndpointRunners: true, orchestrationClock: new SystemClock());
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
-        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportLeft"));
-        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportRight"));
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "SkipLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "SkipRight"));
         var sourceRoot = direction.SourceSide() == EndpointSide.Left ? left : right;
         var destinationRoot = direction.DestinationSide() == EndpointSide.Right ? right : left;
-        var extra = Directory.CreateDirectory(Path.Combine(destinationRoot, "extra")).FullName;
+        Directory.CreateDirectory(destinationRoot);
         Directory.CreateDirectory(sourceRoot);
-        var destinationOnlyFile = Path.Combine(extra, "existing.txt");
+        var destinationOnlyFile = Path.Combine(destinationRoot, "existing.txt");
         const string content = "Existing destination data";
         await File.WriteAllTextAsync(destinationOnlyFile, content, ct);
         var lastWrite = File.GetLastWriteTimeUtc(destinationOnlyFile);
-        await SaveProfileAsync(client, "report-only", "Report only", left, right, direction: direction);
+        await SaveProfileAsync(client, "skip-removal", "Skip removal", left, right, direction: direction);
 
         var prepared = await client.PrepareRunAsync(new RunPreparationRequestDto(
-            JobName: "Report only",
+            JobName: "Skip removal",
             FolderPairs: [new RunPreparationFolderPairDto(
                 "pair-1", "Pair 1", true, left, right, null, null, direction.ToString(), "Checksum")],
-            JobDefinitionName: "report-only"), ct);
+            JobDefinitionName: "skip-removal"), ct);
         var plan = Assert.Single(prepared.Plans);
-        Assert.Equal(1, plan.Report);
+        Assert.Equal(0, plan.Skipped);
         Assert.Equal(0, plan.TotalCopyBytes);
-        Assert.Equal(direction.SourceSide().MissingReason().ToString(), Assert.Single(plan.Actions).Reason);
-
-        var submitted = await client.SubmitReviewedAsync(new SubmitDto(plan.PlanPath), ct);
+        var removal = Assert.Single(plan.Actions);
+        Assert.Equal("Delete", removal.Type);
+        Assert.Equal(direction.SourceSide().MissingReason().ToString(), removal.Reason);
+        var skipped = await client.SavePlanApprovalsAsync(new(plan.PlanPath,
+            [new(removal.ActionId, "Ignore")], plan.PlanRevision), ct);
+        var submitted = await client.SubmitAsync(new SubmitDto(skipped.PlanPath, true, "skip-removal", "Skip removal",
+            "pair-1", skipped.PlanRevision, RequestId: Guid.NewGuid()), ct);
         while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
             job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
@@ -92,7 +96,7 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(JobStatus.Completed, status.Status);
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
         Assert.Equal(JobStatus.Completed, report.TerminalStatus);
-        Assert.Equal(1, report.Summary.Reported);
+        Assert.Equal(1, report.Summary.Skipped);
         Assert.Equal(0, report.Summary.Finalized);
         Assert.Equal(0, report.Summary.Failed);
         var job = await host.JobStore.LoadJobAsync(submitted.RunId, ct);
@@ -140,7 +144,7 @@ public sealed class OrchestratorEngineHttpContractTests
             await File.WriteAllTextAsync(Path.Combine(sourceRoot, "update.txt"), "updated", ct);
             await File.WriteAllTextAsync(Path.Combine(destinationRoot, "update.txt"), "old", ct);
         }
-        await SaveProfileAsync(client, "mirror", "Mirror", left, right, "Delete", direction);
+        await SaveProfileAsync(client, "mirror", "Mirror", left, right, "Ignore", direction, "Fast");
 
         var request = new RunPreparationRequestDto(
             "Mirror", [new("pair-1", "Pair 1", true, left, right, null, null, direction.ToString(), "Fast", "Delete")],
@@ -152,8 +156,8 @@ public sealed class OrchestratorEngineHttpContractTests
 
         var preparation = await client.PrepareRunAsync(request, ct);
         var review = Assert.Single(preparation.Plans);
-        Assert.Equal("Checksum", review.CompareMode);
-        Assert.Equal(0, review.Report);
+        Assert.Equal("Fast", review.CompareMode);
+        Assert.Equal(0, review.Skipped);
         Assert.Equal(emptySource ? 0 : 1, review.CopyNew);
         Assert.Equal(emptySource ? 0 : 1, review.CopyOverwrite);
         Assert.Equal(direction.SourceSide().MissingReason().ToString(),
@@ -180,8 +184,8 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Contains("mirror-definition-changed", wrongPair.Message);
         var submitted = await client.SubmitAsync(approval, ct);
         var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync("mirror", ct));
-        var keep = saved with { FolderPairs = [saved.FolderPairs[0] with { DeletePolicy = "ReportOnly" }] };
-        await client.SaveProfileAsync(new("mirror", keep, saved.Revision), ct);
+        var reversed = saved with { FolderPairs = [saved.FolderPairs[0] with { SyncMode = opposite.ToString() }] };
+        await client.SaveProfileAsync(new("mirror", reversed, saved.Revision), ct);
         Assert.Equal(submitted.RunId, (await client.SubmitAsync(approval, ct)).RunId);
         var stale = await Assert.ThrowsAsync<HttpRequestException>(() =>
             client.SubmitAsync(approval with { RequestId = Guid.NewGuid() }, ct));
@@ -236,8 +240,10 @@ public sealed class OrchestratorEngineHttpContractTests
         }
     }
 
-    [Fact]
-    public async Task MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents()
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    public async Task MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents(SyncMode mode)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
@@ -247,20 +253,28 @@ public sealed class OrchestratorEngineHttpContractTests
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "OverrideLeft"));
         var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "OverrideRight"));
-        Directory.CreateDirectory(Path.Combine(left, "keep"));
-        Directory.CreateDirectory(right);
-        await File.WriteAllTextAsync(Path.Combine(left, "remove.txt"), "default receiver extra", ct);
-        await File.WriteAllTextAsync(Path.Combine(left, "reverse.txt"), "copy to the other side", ct);
-        await File.WriteAllTextAsync(Path.Combine(left, "keep", "skip.txt"), "retain and keep its parent", ct);
-        await File.WriteAllTextAsync(Path.Combine(right, "default.txt"), "default copy", ct);
-        await SaveProfileAsync(client, "override-mirror", "Mirror", left, right, "Delete", SyncMode.OneWayRightToLeft);
+        var source = mode.SourceSide() == EndpointSide.Left ? left : right;
+        var receiver = mode.DestinationSide() == EndpointSide.Left ? left : right;
+        Directory.CreateDirectory(Path.Combine(receiver, "keep"));
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(receiver, "remove.txt"), "default receiver extra", ct);
+        await File.WriteAllTextAsync(Path.Combine(receiver, "reverse.txt"), "copy to the other side", ct);
+        await File.WriteAllTextAsync(Path.Combine(receiver, "keep", "skip.txt"), "retain and keep its parent", ct);
+        await File.WriteAllTextAsync(Path.Combine(source, "default.txt"), "default copy", ct);
+        await SaveProfileAsync(client, "override-mirror", "Mirror", left, right, "Ignore", mode, "Fast");
 
         var prepared = await client.PrepareRunAsync(new("Mirror",
-            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayRightToLeft", "Fast", "Delete",
-                [new("reverse.txt", false, nameof(TwoWayChoice.LeftToRight)), new("keep/skip.txt", false, nameof(TwoWayChoice.Skip))])],
+            [new("pair-1", "Pair 1", true, left, right, null, null, mode.ToString(), "Fast")],
             JobDefinitionName: "override-mirror"), ct);
-        var review = Assert.Single(prepared.Plans);
-        Assert.Equal("Checksum", review.CompareMode);
+        var initial = Assert.Single(prepared.Plans);
+        Assert.Equal("Delete", Assert.Single(initial.Actions, item => item.RelativePath == "reverse.txt").Type);
+        Assert.False(File.Exists(Path.Combine(source, "reverse.txt")));
+        var copyBack = mode.SourceSide() == EndpointSide.Left ? nameof(TwoWayChoice.RightToLeft) : nameof(TwoWayChoice.LeftToRight);
+        var review = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+            [new("reverse.txt", false, copyBack), new("keep/skip.txt", false, nameof(TwoWayChoice.Skip))]), ct);
+        Assert.Equal("Fast", review.CompareMode);
+        Assert.Equal("CopyNew", Assert.Single(review.Actions, item => item.RelativePath == "reverse.txt").Type);
+        Assert.Single(await client.ListWizardTasksAsync(ct), task => task.Kind == "RunPreparation");
         var plan = await new JsonSyncPlanReader().ReadAsync(review.PlanPath, ct);
         Assert.Equal("remove.txt", Assert.Single(plan.Actions,
             action => action.Type == SyncActionType.Delete && action.Approval == PlanActionApproval.Process).RelativePath.Value);
@@ -273,11 +287,11 @@ public sealed class OrchestratorEngineHttpContractTests
 
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
         Assert.Equal(JobStatus.Completed, report.TerminalStatus);
-        Assert.False(File.Exists(Path.Combine(left, "remove.txt")));
-        Assert.Equal("copy to the other side", await File.ReadAllTextAsync(Path.Combine(right, "reverse.txt"), ct));
-        Assert.Equal("default copy", await File.ReadAllTextAsync(Path.Combine(left, "default.txt"), ct));
-        Assert.Equal("retain and keep its parent", await File.ReadAllTextAsync(Path.Combine(left, "keep", "skip.txt"), ct));
-        Assert.False(Directory.Exists(Path.Combine(right, "keep")));
+        Assert.False(File.Exists(Path.Combine(receiver, "remove.txt")));
+        Assert.Equal("copy to the other side", await File.ReadAllTextAsync(Path.Combine(source, "reverse.txt"), ct));
+        Assert.Equal("default copy", await File.ReadAllTextAsync(Path.Combine(receiver, "default.txt"), ct));
+        Assert.Equal("retain and keep its parent", await File.ReadAllTextAsync(Path.Combine(receiver, "keep", "skip.txt"), ct));
+        Assert.False(Directory.Exists(Path.Combine(source, "keep")));
     }
 
     [Fact]
@@ -398,7 +412,7 @@ public sealed class OrchestratorEngineHttpContractTests
                         left, right,
                         null, null,
                         "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                        "ReportOnly", "LeaveUnresolved")
+                        "Ignore", "LeaveUnresolved")
                 ],
                 Endpoints: [])));
 
@@ -765,10 +779,8 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(PlanActionApproval.Process, Assert.Single(reviewed.Actions).Approval);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Mirror_RetainedItemKeepsItsParents(bool previouslyReported)
+    [Fact]
+    public async Task Mirror_RetainedItemKeepsItsParents()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
@@ -790,31 +802,11 @@ public sealed class OrchestratorEngineHttpContractTests
         var initial = Assert.Single(preparation.Plans);
         var removal = Assert.Single(initial.Actions, item => item.Type == "Delete");
 
-        var reader = new JsonSyncPlanReader();
-        SyncPlan approved;
-        string path;
-        if (previouslyReported)
-        {
-            // An earlier beta could save a non-mutating Report in place of a removal.
-            var original = await reader.ReadAsync(initial.PlanPath, ct);
-            approved = original with
-            {
-                Actions = original.Actions.Select(action => action.ActionId == removal.ActionId
-                    ? action with { Type = SyncActionType.Report }
-                    : action).ToArray()
-            };
-            path = Path.Combine(host.ScratchFolder, "previously-reviewed-mirror.json");
-            await new JsonSyncPlanWriter().WriteAsync(approved, path, ct);
-        }
-        else
-        {
-            var changed = await client.SavePlanApprovalsAsync(
-                new(initial.PlanPath, [new(removal.ActionId, "Ignore")], initial.PlanRevision), ct);
-            path = changed.PlanPath;
-            approved = await reader.ReadAsync(path, ct);
-        }
+        var changed = await client.SavePlanApprovalsAsync(
+            new(initial.PlanPath, [new(removal.ActionId, "Ignore")], initial.PlanRevision), ct);
+        var approved = await new JsonSyncPlanReader().ReadAsync(changed.PlanPath, ct);
         var safety = new SuspiciousBatchPlanSafetyGuard().Assess(approved);
-        var run = await client.SubmitAsync(new SubmitDto(path, true, "mirror", "Mirror", "pair-1",
+        var run = await client.SubmitAsync(new SubmitDto(changed.PlanPath, true, "mirror", "Mirror", "pair-1",
             PlanRevision.Compute(approved), PlanRevision.ComputeSafetyAssessment(safety), Guid.NewGuid()), ct);
         while (!(await host.JobStore.ListJobsAsync(ct)).Any(job => job.RunId == run.RunId && JobStatuses.IsTerminal(job.Status)))
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
@@ -822,8 +814,8 @@ public sealed class OrchestratorEngineHttpContractTests
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(run.RunId, ct));
         Assert.Equal(JobStatus.Completed, report.TerminalStatus);
         var keptFile = Assert.Single(report.Actions, action => action.ActionId == removal.ActionId);
-        Assert.Equal(previouslyReported ? SyncActionType.Report : SyncActionType.Delete, keptFile.Type);
-        Assert.Equal(previouslyReported ? ActionState.Finalized : ActionState.Skipped, keptFile.FinalState);
+        Assert.Equal(SyncActionType.Delete, keptFile.Type);
+        Assert.Equal(ActionState.Skipped, keptFile.FinalState);
         var folders = report.Actions.Where(action => action.Type == SyncActionType.RemoveEmptyDirectory).ToArray();
         Assert.Equal(2, folders.Length);
         Assert.All(folders, action => Assert.Equal(ActionState.Skipped, action.FinalState));
@@ -966,7 +958,7 @@ public sealed class OrchestratorEngineHttpContractTests
                     @"C:\Source", @"H:\Dest",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1019,7 +1011,7 @@ public sealed class OrchestratorEngineHttpContractTests
                     @"C:\Source", @"H:\Dest",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1090,7 +1082,7 @@ public sealed class OrchestratorEngineHttpContractTests
                     @"C:\Same", @"C:\Same",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1115,7 +1107,7 @@ public sealed class OrchestratorEngineHttpContractTests
                     @"C:\Source", @"H:\Dest",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
         await client.SaveProfileAsync(new SaveProfileRequestDto("strict-profile", valid));
@@ -1539,8 +1531,9 @@ public sealed class OrchestratorEngineHttpContractTests
         string displayName,
         string left,
         string right,
-        string deletePolicy = "ReportOnly",
-        SyncMode direction = SyncMode.OneWayLeftToRight) =>
+        string deletePolicy = "Ignore",
+        SyncMode direction = SyncMode.OneWayLeftToRight,
+        string compareMode = "Checksum") =>
         client.SaveProfileAsync(new SaveProfileRequestDto(
             name,
             new ProfileDto(
@@ -1553,7 +1546,7 @@ public sealed class OrchestratorEngineHttpContractTests
                         "pair-1", "Pair 1", true,
                         left, right,
                         null, null,
-                        direction.ToString(), "Checksum", "ModifiedAndNewFilesOnly",
+                        direction.ToString(), compareMode, "ModifiedAndNewFilesOnly",
                         deletePolicy, "LeaveUnresolved")
                 ],
                 Endpoints: [])));

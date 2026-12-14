@@ -110,11 +110,11 @@ to Plan review after the UI surfaces the warning before `Run`.
 Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
 not label metadata enumeration as file content being read.
 
-For one-way mirror preparation, both endpoints enumerate directory paths as well as file
+For saved one-way jobs, both endpoints enumerate directory paths as well as file
 metadata. The Orchestrator requires an error-free pair and checks collisions across files and
-directories. Mirror selects checksum comparison and also requests hashes for destination-only files.
-The existing one-way plan supplies copies and overwrites. Mirror adds explicit actions for the
-reviewed differences in the destination tree. [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
+directories. The selected compare mode classifies counterpart files. Both modes request SHA-256
+for destination-only files proposed for removal. Review can change removal to a copy back.
+[Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
 
 For two-way preparation both endpoints prove root presence and storage identity and enumerate the
 complete file and directory tree. Fast classifies from metadata and obtains hashes for differing

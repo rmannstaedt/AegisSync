@@ -56,6 +56,22 @@ public sealed class WizardTaskService : IWizardTaskActivity
         return task;
     }
 
+    public WizardTaskDto StartReviewDirectionChange(PlanApprovalRequestDto request)
+    {
+        var preparation = _runPreparationDirector ?? throw new InvalidOperationException("Run preparation is unavailable.");
+        var task = NewTask("ReviewDirectionChange", "Updating Review.");
+        StartBackgroundTask(task.TaskId, async ct =>
+        {
+            var plan = await preparation.SaveDirectionChoicesAsync(request, _workspace, ct, task.TaskId);
+            return RequireTask(task.TaskId) with
+            {
+                Progress = new WizardTaskProgressDto("Review updated.", 0, 0, plan.TotalCopyBytes, null),
+                PlanResult = plan
+            };
+        });
+        return task;
+    }
+
     public WizardTaskDto StartPreflight(PreflightRequestDto request)
     {
         var task = NewTask("Preflight", "Queued preflight.");
@@ -231,7 +247,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
     }
 
     private bool TracksEndpointWork(WizardTaskDto task) =>
-        _preparationControl is not null && task.Kind is "RunPreparation" or "DeepVerification";
+        _preparationControl is not null && task.Kind is "RunPreparation" or "DeepVerification" or "ReviewDirectionChange";
 
     private WizardTaskDto WithPreparationControlStatus(WizardTaskDto task) =>
         !IsTerminal(task.Status) && _preparationControl?.IsCancelling(task.TaskId) == true

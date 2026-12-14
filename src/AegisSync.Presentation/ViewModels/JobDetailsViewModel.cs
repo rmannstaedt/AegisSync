@@ -1238,8 +1238,6 @@ public partial class JobDetailsViewModel : ObservableObject
             return "Checking the destination file.";
         if (rawMessage.StartsWith("Verified; hash=", StringComparison.Ordinal))
             return "Destination file verified.";
-        if (rawMessage.Equals("Reported; no action taken.", StringComparison.Ordinal))
-            return "Recorded in the report; no file was changed.";
         if (rawMessage.Equals("Reconciled source endpoint staging progress.", StringComparison.Ordinal))
             return "Copying the file to the destination staging area.";
         if (rawMessage.Equals("Reconciled from endpoint-work source item state.", StringComparison.Ordinal))

@@ -353,7 +353,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: request.SyncMode, CompareMode: request.CompareMode,
-            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 0, Actions: []);
         var result = PlanResultFactory?.Invoke(request) ?? defaultResult;
         PlansByPath[result.PlanPath] = result;
@@ -407,7 +407,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
                     CopyNew: 0,
                     CopyOverwrite: 0,
                     Verify: 0,
-                    Report: 0,
+                    Skipped: 0,
                     TotalCopyBytes: 0,
                     Actions: []);
                 PlansByPath[plan.PlanPath] = plan;
@@ -519,7 +519,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: request.SyncMode, CompareMode: request.CompareMode,
-            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 0, Actions: []);
         PlansByPath[result.PlanPath] = result;
         var task = CompletedTask("Plan", planResult: result);

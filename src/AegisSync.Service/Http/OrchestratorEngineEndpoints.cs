@@ -21,6 +21,16 @@ public static class OrchestratorEngineEndpoints
             return Results.Ok(tasks.StartPlan(request));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
+        app.MapPost("/wizard/tasks/review-direction", (PlanApprovalRequestDto request, WizardTaskService tasks) =>
+        {
+            if (request.TwoWayChoices is not { Count: > 0 } || request.Actions.Count != 0 ||
+                string.IsNullOrWhiteSpace(request.PlanRevision))
+                return Results.BadRequest(new { error = "review-direction-required" });
+            if (!File.Exists(request.PlanPath))
+                return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
+            return Results.Ok(tasks.StartReviewDirectionChange(request));
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
+
         app.MapPost("/wizard/tasks/preflight", (
             PreflightRequestDto request,
             WizardTaskService tasks) =>
@@ -179,7 +189,7 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "right-manifest-not-found", path = request.RightManifestPath });
             if (!StrictEnumParser.TryParse<SyncMode>(request.SyncMode, out var syncMode))
                 return Results.BadRequest(new { error = "unknown-sync-mode", value = request.SyncMode });
-            if (!syncMode.IsOneWay() && syncMode != SyncMode.VerifyOnly)
+            if (!syncMode.IsOneWay())
                 return Results.BadRequest(new { error = "sync-mode-not-implemented", value = syncMode.ToString() });
             if (!StrictEnumParser.TryParse<CompareMode>(request.CompareMode, out _))
                 return Results.BadRequest(new { error = "unknown-compare-mode", value = request.CompareMode });
@@ -482,9 +492,7 @@ public static class OrchestratorEngineEndpoints
                 || !SameEndpoint(savedPair.RightEndpointId, pair.RightEndpointId)
                 || !StrictEnumParser.TryParse<SyncMode>(pair.SyncMode, out var direction)
                 || direction != savedPair.SyncMode
-                || !StrictEnumParser.TryParse<DeletePolicy>(pair.DeletePolicy, out var deletePolicy)
-                || (direction != SyncMode.TwoWay && (deletePolicy != savedPair.DeletePolicy
-                    || (deletePolicy == DeletePolicy.Delete && !direction.IsOneWay()))))
+                || !StrictEnumParser.TryParse<DeletePolicy>(pair.DeletePolicy, out _))
             {
                 return Results.BadRequest(new
                 {
@@ -563,6 +571,8 @@ public static class OrchestratorEngineEndpoints
         {
             var p = dto.FolderPairs[i]
                 ?? throw new ProfileDtoValidationException($"profile.folderPairs[{i}]", null, "Profile folder pair is required.");
+            var mode = ParseProfileEnum<SyncMode>(p.SyncMode, $"profile.folderPairs[{i}].syncMode");
+            _ = ParseProfileEnum<DeletePolicy>(p.DeletePolicy, $"profile.folderPairs[{i}].deletePolicy");
             folderPairs.Add(new FolderPair
             {
                 Id = p.Id,
@@ -572,10 +582,10 @@ public static class OrchestratorEngineEndpoints
                 RightPath = p.RightPath,
                 LeftEndpointId = p.LeftEndpointId,
                 RightEndpointId = p.RightEndpointId,
-                SyncMode = ParseProfileEnum<SyncMode>(p.SyncMode, $"profile.folderPairs[{i}].syncMode"),
+                SyncMode = mode,
                 CompareMode = ParseProfileEnum<CompareMode>(p.CompareMode, $"profile.folderPairs[{i}].compareMode"),
                 VerificationMode = ParseProfileEnum<VerificationMode>(p.VerificationMode, $"profile.folderPairs[{i}].verificationMode"),
-                DeletePolicy = ParseProfileEnum<DeletePolicy>(p.DeletePolicy, $"profile.folderPairs[{i}].deletePolicy"),
+                DeletePolicy = DeletePolicies.ForSavedPair(mode),
                 ConflictPolicy = ParseProfileEnum<ConflictPolicy>(p.ConflictPolicy, $"profile.folderPairs[{i}].conflictPolicy")
             });
         }

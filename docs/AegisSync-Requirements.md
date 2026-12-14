@@ -65,18 +65,19 @@ The UI shall present folder pairs clearly enough for review and operator trust.
 
 ### FR-006 - Synchronization modes
 
-The system shall support one-way left-to-right, one-way right-to-left, verification-only, and
-reviewed two-way synchronization. Two-way synchronization uses the per-pair verified baseline
-described in FR-009.
+The system shall support one-way left-to-right, one-way right-to-left, and reviewed two-way
+synchronization. Two-way synchronization uses the per-pair verified baseline described in FR-009.
+The separate deep-verification workflow checks file contents.
 
 ### FR-007 - Copy left-to-right behavior
 
-Left-to-right mode shall use the left version and apply changes on the right by default.
-Operators may override the direction for selected Review items before approving the plan.
+Left-to-right mode shall use the left version and apply changes on the right by default, including
+proposed removals of right-only files. Operators may select the opposite direction in Review
+to copy a right-only file back.
 
 ### FR-007A - One-way mirror behavior
 
-An explicitly configured one-way mirror shall compare file content and directory paths for each
+Each saved one-way job shall compare file and directory paths for each
 pair. The plan shall list the destination-only files and directories proposed for removal. **Run** in Review
 shall approve the included actions. The receiving endpoint shall use the Recycle Bin when available and permanently
 delete approved files when recycling is unavailable. Approved directory removals shall be nonrecursive.
@@ -85,7 +86,8 @@ delete approved files when recycling is unavailable. Approved directory removals
 
 Right-to-left mode shall use the right version and apply changes on the left by default.
 It shall enforce the same approval, path, capacity, checksum, and recovery rules as
-left-to-right. **Keep** shall report left-only items. **Mirror** shall propose their removal in Review.
+left-to-right. Review shall propose removal of left-only items and allow the operator to copy
+them back by choosing left-to-right.
 
 ### FR-009 - Two-way baseline requirement
 

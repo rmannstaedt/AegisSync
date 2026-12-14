@@ -322,6 +322,29 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
     }
 
+    public async Task<PlanResultDto> ChangeReviewDirectionsAsync(
+        PlanApprovalRequestDto request, CancellationToken cancellationToken = default)
+    {
+        using var response = await PostJsonAsync("wizard/tasks/review-direction", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        var task = await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, CancellationToken.None)
+            ?? throw new InvalidOperationException("Review edit returned no task.");
+        try
+        {
+            var completed = await WaitForTaskAsync(task.TaskId, cancellationToken);
+            return completed.PlanResult ?? throw new InvalidOperationException("Review edit completed without a plan.");
+        }
+        finally
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { await CancelWizardTaskAsync(task.TaskId, timeout.Token); }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException) { }
+            }
+        }
+    }
+
     public async Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
     {
         var response = await PostJsonAsync("wizard/tasks/plan", request, cancellationToken);

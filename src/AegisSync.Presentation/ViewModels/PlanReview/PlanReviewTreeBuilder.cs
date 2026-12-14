@@ -15,9 +15,16 @@ internal static class PlanReviewTreeBuilder
 
         foreach (var action in actions.OrderBy(a => a.RelativePath, StringComparer.OrdinalIgnoreCase))
         {
-            var parentPath = NormalizeFolderPath(action.ParentPath);
-            var node = EnsureNode(key, nodes, parentPath);
-            node.DirectActions.Add(action);
+            if (action.IsDirectoryAction)
+            {
+                var folderPath = action.RelativePath == "." ? "" : NormalizeFolderPath(action.RelativePath);
+                EnsureNode(key, nodes, folderPath).DirectoryAction = action;
+            }
+            else
+            {
+                var parentPath = NormalizeFolderPath(action.ParentPath);
+                EnsureNode(key, nodes, parentPath).DirectActions.Add(action);
+            }
         }
 
         return root;
@@ -71,18 +78,22 @@ internal sealed class PlanReviewTreeFolderNode
         PlanKey = planKey;
         RelativeFolderPath = relativeFolderPath;
         Depth = depth;
-        FolderKey = $"{planKey.PlanIndex}|{planKey.PlanPath}|{relativeFolderPath}";
+        FolderKey = $"{planKey.PlanIndex}|{relativeFolderPath}";
     }
 
     public PlanReviewTreeKey PlanKey { get; }
     public string RelativeFolderPath { get; }
     public int Depth { get; }
     public string FolderKey { get; }
+    public PlanActionReviewViewModel? DirectoryAction { get; set; }
     public List<PlanReviewTreeFolderNode> Children { get; } = [];
     public List<PlanActionReviewViewModel> DirectActions { get; } = [];
 
     public IEnumerable<PlanActionReviewViewModel> AllActions()
     {
+        if (DirectoryAction is { } directory)
+            yield return directory;
+
         foreach (var action in DirectActions)
             yield return action;
 

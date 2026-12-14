@@ -89,6 +89,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 IncludeDirectories = preparationRoot.IncludeDirectories,
                 TrackSyncRoot = preparationRoot.TrackSyncRoot,
                 ObserveRootOnly = preparationRoot.ObserveRootOnly,
+                HashSelectedPathsOnly = preparationRoot.HashSelectedPathsOnly,
                 RequestedAt = startedAt
             };
 

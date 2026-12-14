@@ -118,9 +118,10 @@ Left-to-right uses the left version and directs the default changes to the right
 Right-to-left uses the right version by default. AEGIS reads the right side and FIREBIRD applies
 approved changes on the left.
 
-### BR-ONEWAY-003 - Copy/update does not manage extras
+### BR-ONEWAY-003 - One-way Review proposes removals on the receiving side
 
-The default copy/update action keeps destination-only items.
+Left-to-right proposes removal of right-only items. Right-to-left proposes removal of left-only
+items. Choosing the opposite direction on a removal row copies the item back.
 
 ### BR-ONEWAY-004 - Explicit direction overrides in Review
 
@@ -130,7 +131,7 @@ write targets its reviewed receiver and requires approval.
 
 ### BR-ONEWAY-005 - Mirror cleanup is explicit
 
-Mirror is a per-pair policy. It plans destination-only removals using complete source and destination inventories.
+One-way jobs plan destination-only removals using complete source and destination inventories.
 The operator can skip an entry before approving the included actions with **Run** in Review.
 Mirror preserves the parents of a retained destination-only item.
 
@@ -236,17 +237,16 @@ Endpoint services write durable completed or failed result artifacts.
 
 ### BR-DELETE-001 - Deletion requires prior approval
 
-The **Keep** policy reports destination extras and preserves them. For **Mirror**, the approved plan
-determines which destination-only items the receiving endpoint removes.
+The approved plan determines which destination-only items the receiving endpoint removes.
 
 ### BR-DELETE-002 - Deletion requires explicit action or configuration
 
-At first submission the saved job and enabled pair must still match the reviewed Mirror policy,
-direction, endpoint roles and roots. A changed definition requires fresh Review. Retrying a
+At first submission the saved job and enabled pair must still match the reviewed direction,
+endpoint roles and roots. A changed definition requires fresh Review. Retrying a
 committed receipt retains its original authority.
 
-Mirror deletion requires the **Mirror** policy and an approved action for the specific
-destination-only path. The receiving endpoint prefers the Recycle Bin and permanently deletes an approved file when recycling is
+Deletion requires an approved action for the specific destination-only path. The receiving
+endpoint prefers the Recycle Bin and permanently deletes an approved file when recycling is
 unavailable. The report records the disposal outcome.
 
 ### BR-DAMAGE-001 - Suspicious mass changes are escalated

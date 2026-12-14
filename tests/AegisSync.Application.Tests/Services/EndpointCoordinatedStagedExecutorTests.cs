@@ -50,8 +50,9 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         {
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("file.bin"),
-            Type = SyncActionType.Report,
-            Reason = ActionReason.MissingLeft
+            Type = SyncActionType.Skip,
+            Reason = ActionReason.MissingLeft,
+            Approval = PlanActionApproval.Ignore
         };
         var original = JobWith(action);
         var job = new JobHandle
@@ -83,7 +84,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         else
         {
             await executor.ExecuteAsync(job, EndpointJobs, DispatchProof());
-            Assert.Equal(ActionState.Finalized, Assert.Single(Events(job)).ToState);
+            Assert.Equal(ActionState.Skipped, Assert.Single(Events(job)).ToState);
         }
 
         Assert.Empty(client.SourceBatchRequests);

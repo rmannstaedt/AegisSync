@@ -40,7 +40,8 @@ public sealed class WizardEngineService
         WizardWorkspaceOptions workspace,
         CancellationToken cancellationToken = default,
         IProgress<string>? stageProgress = null,
-        string? jobDefinitionId = null)
+        string? jobDefinitionId = null,
+        bool requireTrackedSource = false)
     {
         stageProgress?.Report("Reading manifests...");
         var leftDoc = await _manifestReader.ReadAsync(request.LeftManifestPath, cancellationToken);
@@ -51,11 +52,14 @@ public sealed class WizardEngineService
                 "unknown-sync-mode",
                 $"Unknown sync mode '{request.SyncMode}'.",
                 request.SyncMode);
-        if (!syncMode.IsOneWay() && syncMode != SyncMode.VerifyOnly)
+        if (!syncMode.IsOneWay())
             throw new WizardEngineValidationException(
                 "sync-mode-not-implemented",
                 $"Sync mode '{syncMode}' is not implemented.",
                 syncMode.ToString());
+        if (requireTrackedSource &&
+            (syncMode.SourceSide() == EndpointSide.Left ? leftDoc : rightDoc).Header.ObservedRoot?.Present != true)
+            throw new WizardEngineValidationException("source-root-unavailable", "The source folder changed during preparation.");
         if (!StrictEnumParser.TryParse<CompareMode>(request.CompareMode, out var compareMode))
             throw new WizardEngineValidationException(
                 "unknown-compare-mode",
@@ -64,13 +68,15 @@ public sealed class WizardEngineService
 
         if (!StrictEnumParser.TryParse<DeletePolicy>(request.DeletePolicy, out var deletePolicy))
             throw new WizardEngineValidationException("unknown-delete-policy", $"Unknown removal policy '{request.DeletePolicy}'.", request.DeletePolicy);
+        if (!string.IsNullOrWhiteSpace(jobDefinitionId))
+            deletePolicy = DeletePolicies.ForSavedPair(syncMode);
         var mirror = deletePolicy == DeletePolicy.Delete;
         if (mirror && (!syncMode.IsOneWay() || string.IsNullOrWhiteSpace(jobDefinitionId)))
             throw new WizardEngineValidationException("mirror-job-required", "Mirror requires a saved one-way job definition.");
 
         stageProgress?.Report("Comparing manifests and building plan...");
         var plan = (mirror
-            ? new OneWayMirrorPlanner(_clock).Generate(leftDoc, rightDoc, syncMode)
+            ? new OneWayMirrorPlanner(_clock).Generate(leftDoc, rightDoc, syncMode, compareMode)
             : new OneWayPlanGenerator(_clock).Generate(
                 ManifestComparison.Compare(leftDoc, rightDoc, compareMode), syncMode,
                 leftDoc.Header.RootPath, rightDoc.Header.RootPath)) with
@@ -89,7 +95,6 @@ public sealed class WizardEngineService
         WizardWorkspaceOptions workspace, CancellationToken ct,
         DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null)
     {
-        var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
         var left = await _manifestReader.ReadAsync(leftManifest, ct);
         var right = await _manifestReader.ReadAsync(rightManifest, ct);
         SyncPlan? earlier = null;
@@ -100,6 +105,14 @@ public sealed class WizardEngineService
             if (earlier is not null && PlanExecutionAdmission.CheckRevision(earlier, previous.PlanRevision) is not null)
                 earlier = null;
         }
+        return await PlanTwoWayFromInventoriesAsync(pair, definitionId, left, right, earlier, workspace, ct, defaults, directions);
+    }
+
+    internal async Task<PlanResultDto> PlanTwoWayFromInventoriesAsync(FolderPair pair, string? definitionId,
+        ManifestDocument left, ManifestDocument right, SyncPlan? earlier, WizardWorkspaceOptions workspace, CancellationToken ct,
+        DirectionalReviewDefaults? defaults, IReadOnlyList<TwoWayChoiceDto>? directions)
+    {
+        var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
         var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct, defaults, directions);
         return await WriteReviewAsync(plan, workspace, ct);
     }
@@ -109,20 +122,9 @@ public sealed class WizardEngineService
         WizardWorkspaceOptions workspace,
         CancellationToken cancellationToken = default)
     {
-        var plan = await _planReader.ReadAsync(request.PlanPath, cancellationToken);
-        if (PlanExecutionAdmission.CheckRevision(plan, request.PlanRevision) is { } rejection)
-            throw new WizardEngineValidationException(rejection.Code, rejection.Message);
-
+        var plan = await ReadReviewedPlanAsync(request, cancellationToken);
         if (plan.SyncMode == SyncMode.TwoWay)
-        {
-            if (request.Actions.Count != 0)
-                throw new WizardEngineValidationException("two-way-choices-required", "Change a two-way action through its Review direction choice.");
-            var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
-            var revised = await service.ReviseAsync(plan, request.TwoWayChoices ?? [], cancellationToken);
-            return PlanRevision.Compute(revised) == request.PlanRevision
-                ? SyncPlanDtoMapper.ToDto(plan, request.PlanPath)
-                : await WriteReviewAsync(revised, workspace, cancellationToken);
-        }
+            return await ReviseTwoWayReviewAsync(plan, request, workspace, cancellationToken);
         if (request.TwoWayChoices is { Count: > 0 })
             throw new WizardEngineValidationException("invalid-two-way-choice", "Direction choices apply to two-way folder pairs.");
 
@@ -131,6 +133,26 @@ public sealed class WizardEngineService
             return SyncPlanDtoMapper.ToDto(plan, request.PlanPath);
 
         return await WriteReviewAsync(updated, workspace, cancellationToken);
+    }
+
+    internal async Task<SyncPlan> ReadReviewedPlanAsync(PlanApprovalRequestDto request, CancellationToken ct)
+    {
+        var plan = await _planReader.ReadAsync(request.PlanPath, ct);
+        if (PlanExecutionAdmission.CheckRevision(plan, request.PlanRevision) is { } rejection)
+            throw new WizardEngineValidationException(rejection.Code, rejection.Message);
+        return plan;
+    }
+
+    internal async Task<PlanResultDto> ReviseTwoWayReviewAsync(SyncPlan plan, PlanApprovalRequestDto request,
+        WizardWorkspaceOptions workspace, CancellationToken ct)
+    {
+        if (request.Actions.Count != 0)
+            throw new WizardEngineValidationException("two-way-choices-required", "Change a two-way action through its Review direction choice.");
+        var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
+        var revised = await service.ReviseAsync(plan, request.TwoWayChoices ?? [], ct);
+        return PlanRevision.Compute(revised) == request.PlanRevision
+            ? SyncPlanDtoMapper.ToDto(plan, request.PlanPath)
+            : await WriteReviewAsync(revised, workspace, ct);
     }
 
     public async Task<PreflightResultDto> CheckDestinationSpaceAsync(

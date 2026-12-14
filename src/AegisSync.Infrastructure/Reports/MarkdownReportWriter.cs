@@ -50,7 +50,6 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine();
         sb.AppendLine($"Planned: {report.Summary.Planned}");
         sb.AppendLine($"Finalized: {report.Summary.Finalized}");
-        sb.AppendLine($"Reported: {report.Summary.Reported}");
         sb.AppendLine($"Skipped: {report.Summary.Skipped}");
         sb.AppendLine($"Failed: {report.Summary.Failed}");
         sb.AppendLine($"Verification failed: {report.Summary.VerificationFailed}");

@@ -173,6 +173,11 @@ applies the direction or Skip to its contents, including nested items hidden by 
 file choice applies only to that file. Review shows the resulting receiver, overwrite or removal.
 **Run** waits for remaining conflicts to be resolved.
 
+Direction edits use the observations already captured for Review and keep the grid and its filters
+visible. When a one-way comparison needs additional checksum proof for the revised plan, the
+Orchestrator requests just the missing file proofs from the affected endpoints. A folder with
+approved actions in both directions shows the green two-way arrow.
+
 Before submission, **Refresh** reloads the saved folder pairs and prepares a fresh revision.
 Items no longer eligible for Review disappear. Skip choices and applicable directions stay with
 the same paths and kinds in the same pair, including when a partial failure requires another
@@ -387,10 +392,10 @@ inspection commands.
 
 Deletion requires clear warning and explicit user action/configuration.
 
-For a new desktop pair, **Dest. only** defaults to **Mirror**. Saved pairs load their recorded policy.
-**Keep** preserves and reports destination-only items. **Mirror** adds destination-only removal rows
-and displays the side, pending removals, and permanent fallback in Review.
-The user can skip rows and approve the included removals with **Run** in that same Review.
+Review proposes right-only removals for left-to-right pairs and left-only removals for
+right-to-left pairs. It shows the receiving side, pending removals, and permanent fallback.
+The user can choose the opposite arrow to copy a file back, skip a row, or approve its
+removal with **Run**.
 The execution result distinguishes recycled files, permanent removal and files preserved after a failure.
 
 ### UI-WARN-002 — Replacement without quarantine requires warning

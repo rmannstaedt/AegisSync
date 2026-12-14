@@ -30,7 +30,7 @@ public sealed class RunPreparationViewModelSmokeTests
                         harness.Left, harness.Right,
                         null, null,
                         "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                        "ReportOnly", "LeaveUnresolved")
+                        "Ignore", "LeaveUnresolved")
                 ],
                 Endpoints: [])));
         var vm = new CompareStepViewModel(client);
@@ -73,7 +73,7 @@ public sealed class RunPreparationViewModelSmokeTests
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
         await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, job,
             [new("pair-1", "Pair 1", true, harness.Left, harness.Right, null, null,
-                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly", "ReportOnly", "LeaveUnresolved")], [])), ct);
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
         var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
 
         await JobsViewDefinitionTests.RunOnStaThreadAsync(async () =>
@@ -131,7 +131,7 @@ public sealed class RunPreparationViewModelSmokeTests
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
         await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Review directions",
             [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
-                "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "ReportOnly", "LeaveUnresolved")], [])), ct);
+                "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
         var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
 
         var wizard = new NewJobWizardViewModel(client);
@@ -139,8 +139,14 @@ public sealed class RunPreparationViewModelSmokeTests
         await wizard.ApplyReviewActionAsync([Row("skip.txt")], ReviewActionChoice.Skip, ct);
         wizard.PlanReviewStep.FilterText = "reverse.txt";
         Assert.DoesNotContain(wizard.PlanReviewStep.FilteredActions, action => action.RelativePath == "album/hidden.txt");
+        var undiscovered = Path.Combine(harness.Left, "not-reviewed.txt");
+        await File.WriteAllTextAsync(undiscovered, "appears only after refresh", ct);
         await wizard.ApplyReviewActionAsync(
             [Folder("album")], ReviewActionChoice.RightToLeft, ct);
+        Assert.Equal("reverse.txt", wizard.PlanReviewStep.FilterText);
+        Assert.DoesNotContain(wizard.PlanReviewStep.Actions, action => action.RelativePath == "not-reviewed.txt");
+        Assert.Single(await client.ListWizardTasksAsync(ct), task => task.Kind == "RunPreparation");
+        File.Delete(undiscovered);
         wizard.PlanReviewStep.FilterText = "";
         Assert.Equal("Right", Action("album/reverse.txt").ReviewedSourceSide);
         Assert.Equal("Right", Action("album/hidden.txt").ReviewedSourceSide);
@@ -165,7 +171,7 @@ public sealed class RunPreparationViewModelSmokeTests
         Assert.Equal("Left", Action("album/new.txt").ReviewedSourceSide);
         Assert.Equal("Left", Action("default.txt").ReviewedSourceSide);
         Assert.True(Action("skip.txt").IsSkipped);
-        Assert.Equal("Report", Action("unchanged.txt").Type);
+        Assert.Equal("Delete", Action("unchanged.txt").Type);
         Assert.True(wizard.CanSubmit, wizard.SubmitMessage);
         await wizard.SubmitAsync(ct);
         Assert.False(string.IsNullOrWhiteSpace(wizard.LastSubmittedRunId), wizard.SubmitMessage);
@@ -179,6 +185,7 @@ public sealed class RunPreparationViewModelSmokeTests
         Assert.Equal("default direction", await File.ReadAllTextAsync(Path.Combine(harness.Right, "default.txt"), ct));
         Assert.False(File.Exists(Path.Combine(harness.Right, "skip.txt")));
         Assert.False(File.Exists(Path.Combine(harness.Left, "unchanged.txt")));
+        Assert.False(File.Exists(Path.Combine(harness.Right, "unchanged.txt")));
         var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync(definition, ct));
         Assert.Equal("OneWayLeftToRight", Assert.Single(saved.FolderPairs).SyncMode);
 
@@ -189,6 +196,50 @@ public sealed class RunPreparationViewModelSmokeTests
         SyncPlanRowViewModel Folder(string path) =>
             Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
                 row => row.RelativeFolderPath == path);
+    }
+
+    [UiFact]
+    public async Task ReversingAnOverwriteReusesBothChecksumsFromTheOriginalReview()
+    {
+        const string definition = "reverse-checksum";
+        const string pair = "pair-1";
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(harness.Right);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "song.txt"), "left!", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Right, "song.txt"), "right", ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Review directions",
+            [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
+        var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
+        var wizard = new NewJobWizardViewModel(client);
+        await wizard.StartRunFromProfileAsync(summary, ct);
+        var initial = Assert.Single(wizard.PlanReviewStep.Actions);
+        Assert.NotNull(initial.ExpectedChecksum);
+        var endpointResults = CountEndpointResults();
+        Assert.Equal(4, endpointResults);
+
+        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.RightToLeft, ct);
+
+        var reversed = Assert.Single(wizard.PlanReviewStep.Actions);
+        Assert.Equal("Right", reversed.ReviewedSourceSide);
+        Assert.NotEqual(initial.ExpectedChecksum, reversed.ExpectedChecksum);
+        Assert.Equal(endpointResults, CountEndpointResults());
+        Assert.Single(await client.ListWizardTasksAsync(ct), task => task.Kind == "RunPreparation");
+
+        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.Skip, ct);
+        Assert.True(Row().IsSkipped);
+        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.RightToLeft, ct);
+        Assert.False(Row().IsSkipped);
+        Assert.Equal(reversed.ExpectedChecksum, Assert.Single(wizard.PlanReviewStep.Actions).ExpectedChecksum);
+        Assert.Equal(endpointResults, CountEndpointResults());
+
+        int CountEndpointResults() => new[] { harness.FirebirdEndpointJobs, harness.AegisEndpointJobs }
+            .Sum(root => Directory.EnumerateFiles(Path.Combine(root, EndpointJobLayout.CompletedDir),
+                "result.json", SearchOption.AllDirectories).Count());
+        FileSyncRowViewModel Row() => Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
     }
 
     [UiFact]
@@ -206,7 +257,7 @@ public sealed class RunPreparationViewModelSmokeTests
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
         var saved = await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, job,
             [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
-                "TwoWay", "Checksum", "ModifiedAndNewFilesOnly", "ReportOnly", "LeaveUnresolved")], [])), ct);
+                "TwoWay", "Checksum", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
         var vm = new CompareStepViewModel(client);
 
         var prepared = await vm.RunPreparationAsync(new(job,

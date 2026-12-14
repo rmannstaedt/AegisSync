@@ -50,12 +50,6 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(CompareMode.Checksum), "Checksum")
     ];
 
-    public IReadOnlyList<EditorChoiceOption> DeletePolicyOptions { get; } =
-    [
-        new(nameof(DeletePolicy.ReportOnly), "Keep"),
-        new(nameof(DeletePolicy.Delete), "Mirror")
-    ];
-
     public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
@@ -451,7 +445,6 @@ public partial class ProfileEditorViewModel : ObservableObject
             SyncMode = "OneWayLeftToRight",
             CompareMode = "Checksum",
             VerificationMode = "ModifiedAndNewFilesOnly",
-            DeletePolicy = nameof(DeletePolicy.Delete),
             ConflictPolicy = "LeaveUnresolved"
         };
     }
@@ -566,13 +559,15 @@ public partial class EditableFolderPair : ObservableObject
     [ObservableProperty] private string? _rightEndpointId;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DeletePolicyToolTip))]
+    [NotifyPropertyChangedFor(nameof(RemovalScope))]
     private string _syncMode = "OneWayLeftToRight";
     [ObservableProperty] private string _compareMode = "Checksum";
     [ObservableProperty] private string _verificationMode = "ModifiedAndNewFilesOnly";
-    [ObservableProperty] private string _deletePolicy = "ReportOnly";
     [ObservableProperty] private string _conflictPolicy = "LeaveUnresolved";
 
     private bool IsTwoWay => string.Equals(SyncMode, nameof(Domain.SyncMode.TwoWay), StringComparison.OrdinalIgnoreCase);
+    public string RemovalScope => IsTwoWay ? "In Review" :
+        SyncMode == nameof(Domain.SyncMode.OneWayRightToLeft) ? "Left-only" : "Right-only";
 
     public string DeletePolicyToolTip
     {
@@ -581,8 +576,7 @@ public partial class EditableFolderPair : ObservableObject
             if (IsTwoWay)
                 return "Review lists and approves removals on either side.";
 
-            var side = SyncMode == nameof(Domain.SyncMode.OneWayRightToLeft) ? "left" : "right";
-            return $"Keep preserves and reports {side}-only items. Mirror uses checksums and lists {side}-only removals in Review.";
+            return $"Review lists {RemovalScope.ToLowerInvariant()} items for removal. Run applies the approved removals.";
         }
     }
 
@@ -598,7 +592,6 @@ public partial class EditableFolderPair : ObservableObject
         SyncMode = dto.SyncMode,
         CompareMode = dto.CompareMode,
         VerificationMode = dto.VerificationMode,
-        DeletePolicy = dto.DeletePolicy,
         ConflictPolicy = dto.ConflictPolicy
     };
 
@@ -607,5 +600,5 @@ public partial class EditableFolderPair : ObservableObject
         LeftPath, RightPath,
         LeftEndpointId, RightEndpointId,
         SyncMode, CompareMode, VerificationMode,
-        IsTwoWay ? nameof(Domain.DeletePolicy.ReportOnly) : DeletePolicy, ConflictPolicy);
+        IsTwoWay ? nameof(Domain.DeletePolicy.Ignore) : nameof(Domain.DeletePolicy.Delete), ConflictPolicy);
 }

@@ -181,7 +181,7 @@ public sealed class MainWindowViewModelTests
                     "OneWayLeftToRight",
                     "Checksum",
                     "ModifiedAndNewFilesOnly",
-                    "ReportOnly",
+                    "Ignore",
                     "LeaveUnresolved")
             ],
             Endpoints: []);
@@ -201,7 +201,7 @@ public sealed class MainWindowViewModelTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 10,
             Actions:
             [

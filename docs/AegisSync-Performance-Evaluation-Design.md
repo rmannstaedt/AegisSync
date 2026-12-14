@@ -124,12 +124,6 @@ fixed action overhead
 + result/report overhead
 ```
 
-For a report-only action, work is mainly:
-
-```text
-small fixed action overhead
-```
-
 For skipped actions, work is usually negligible after the skip decision is recorded.
 
 ## 6. Recommended First ETA Formula

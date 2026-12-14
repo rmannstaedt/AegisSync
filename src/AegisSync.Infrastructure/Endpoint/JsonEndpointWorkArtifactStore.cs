@@ -56,6 +56,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             IncludeDirectories = ReadNullableBool(root, "includeDirectories") ?? false,
             TrackSyncRoot = ReadNullableBool(root, "trackSyncRoot") ?? false,
             ObserveRootOnly = ReadNullableBool(root, "observeRootOnly") ?? false,
+            HashSelectedPathsOnly = ReadNullableBool(root, "hashSelectedPathsOnly") ?? false,
             ExpectedSyncRoot = root.TryGetProperty("expectedSyncRoot", out var syncRoot)
                 ? syncRoot.Deserialize<ObservedSyncRoot>(Options) : null,
             SourcePath = ReadNullableString(root, "sourcePath"),
@@ -619,6 +620,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         includeDirectories = request.IncludeDirectories,
         trackSyncRoot = request.TrackSyncRoot,
         observeRootOnly = request.ObserveRootOnly,
+        hashSelectedPathsOnly = request.HashSelectedPathsOnly,
         expectedSyncRoot = request.ExpectedSyncRoot,
         sourcePath = request.SourcePath,
         destinationPath = request.DestinationPath,

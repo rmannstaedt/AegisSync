@@ -3,9 +3,9 @@ namespace AegisSync.Application;
 // Adds destination tree changes to the existing one-way copy plan using complete endpoint inventories.
 internal sealed class OneWayMirrorPlanner(IClock clock)
 {
-    public SyncPlan Generate(ManifestDocument left, ManifestDocument right, SyncMode mode)
+    public SyncPlan Generate(ManifestDocument left, ManifestDocument right, SyncMode mode, CompareMode compareMode)
     {
-        var diff = ManifestComparison.Compare(left, right, CompareMode.Checksum);
+        var diff = ManifestComparison.Compare(left, right, compareMode);
         if (left.Footer.TotalDirectories is null || right.Footer.TotalDirectories is null)
             throw new InvalidDataException("Mirror requires complete file and directory inventories from both endpoints.");
         if (diff.Entries.Any(entry => entry.Kind is DiffKind.Unstable or DiffKind.NameConflict) ||
@@ -43,7 +43,7 @@ internal sealed class OneWayMirrorPlanner(IClock clock)
 
     private static SyncAction MirrorDestinationOnly(SyncAction action, ActionReason sourceMissing)
     {
-        if (action.Type != SyncActionType.Report || action.Reason != sourceMissing)
+        if (action.Type != SyncActionType.Skip || action.Reason != sourceMissing)
             return action;
         if (!MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm))
             throw new InvalidDataException($"Destination-only file '{action.RelativePath}' has no verified checksum. Prepare the pair again.");
@@ -51,6 +51,7 @@ internal sealed class OneWayMirrorPlanner(IClock clock)
         return action with
         {
             Type = SyncActionType.Delete,
+            Approval = PlanActionApproval.Process,
             ExpectedDestinationSizeBytes = action.ExpectedSizeBytes,
             ExpectedDestinationLastModifiedUtc = action.ExpectedLastModifiedUtc,
             ExpectedDestinationChecksum = action.ExpectedChecksum,

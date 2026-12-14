@@ -476,7 +476,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                 action,
                 ActionState.Approved,
                 ActionState.Skipped,
-                "Skipped by user during plan review.",
+                "Skipped in the reviewed plan.",
                 new Dictionary<string, string> { ["approval"] = action.Approval.ToString() },
                 recordState,
                 cancellationToken);
@@ -497,17 +497,6 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                     cancellationToken);
                 break;
 
-            case SyncActionType.Report:
-                await EmitAndTrackAsync(
-                    job,
-                    action,
-                    ActionState.Approved,
-                    ActionState.Finalized,
-                    "Reported; no action taken.",
-                    null,
-                    recordState,
-                    cancellationToken);
-                break;
         }
     }
 

@@ -6,8 +6,9 @@ public enum SyncActionType
     Verify,         // file matches; verify per the run's verification mode
     CopyNew,        // file missing on destination; copy from source
     CopyOverwrite,  // file differs; overwrite destination from source
-    Report,         // surface a file in the report without acting (BR-ONEWAY-003)
-    Delete,         // remove a verified destination-only file in a reviewed mirror
+    Delete = 4,     // remove a verified destination-only file in a reviewed mirror
     CreateDirectory,
-    RemoveEmptyDirectory
+    RemoveEmptyDirectory,
+    Skip,
+    Conflict
 }

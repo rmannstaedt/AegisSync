@@ -116,13 +116,13 @@ public sealed class DestinationSpaceSchedulerTests
     }
 
     [Fact]
-    public void Schedule_ReportOnlyActionsDoNotReleaseSpace()
+    public void Schedule_SkippedActionsDoNotReleaseSpace()
     {
         var fs = FileSystemWithSpace(@"C:\Dest", 5 * MiB);
         var scheduler = new DestinationSpaceScheduler(fs);
 
         var result = scheduler.Schedule([
-            Action("report", @"C:\Dest\right-only.bin", SyncActionType.Report, 100 * MiB, destinationBytes: 100 * MiB, index: 0),
+            Action("report", @"C:\Dest\right-only.bin", SyncActionType.Skip, 100 * MiB, destinationBytes: 100 * MiB, index: 0),
             Action("copy", @"C:\Dest\copy.bin", SyncActionType.CopyNew, 5 * MiB, index: 1)
         ]);
 
