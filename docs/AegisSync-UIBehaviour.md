@@ -171,6 +171,13 @@ The separate **–** button skips an item where available. Either direction choo
 supplies the result, and **Two-way sync** uses the baseline comparison. Selecting a folder
 applies the direction or Skip to its contents, including nested items hidden by a filter. A later
 file choice applies only to that file. Review shows the resulting receiver, overwrite or removal.
+**Two-way sync** can use a verified copy from a previous one-way run for that pair and file.
+If both files are present and exactly one version matches the verified copy, Review proposes
+copying from the changed side. If one file is missing, Review can propose removing the surviving
+copy when both folder IDs still match and the surviving checksum matches the verified copy.
+Choose the direction from the surviving side to copy it back.
+For copies and overwrites, a single arrow shows a direction set by the job or chosen in Review.
+Double chevrons point in the direction determined by the two-way comparison.
 **Run** waits for remaining conflicts to be resolved.
 
 Direction edits use the observations already captured for Review and keep the grid and its filters

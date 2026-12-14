@@ -481,9 +481,13 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
         // Recovery can already have credited some rows. The remaining rows must be an
         // exact subset of the originally signed batch.
+        // A one-way request sealed before folder evidence was added still owns its original work.
+        var expectedHeader = expected with { Items = null };
+        if (sealedRequest.RootPath is null && expected.SchemaVersion == EndpointWorkRequest.CurrentSchemaVersion)
+            expectedHeader = expectedHeader with { RootPath = null };
         if (_trustService.Sign(sealedRequest).Authorization != sealedRequest.Authorization ||
             sealedRequest with { RequestedAt = expected.RequestedAt, Authorization = null, Items = null } !=
-            expected with { Items = null })
+            expectedHeader)
             throw new InvalidDataException("The saved endpoint dispatch does not match the approved run.");
 
         var approvedItems = sealedRequest.Items!.ToDictionary(item => item.ActionId, StringComparer.Ordinal);
@@ -621,7 +625,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 ExpectedChecksum = state.ExpectedChecksum,
                 ActualChecksum = state.ActualChecksum,
                 ChecksumAlgorithm = state.ChecksumAlgorithm,
-                FinalSizeBytes = state.FinalSizeBytes
+                FinalSizeBytes = state.FinalSizeBytes,
+                VerifiedCopyRoots = state.VerifiedCopyRoots
             });
         }
 
@@ -946,7 +951,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             item.ChecksumAlgorithm,
             item.FinalSizeBytes,
             item.Message,
-            item.FailedPayloadPath);
+            item.FailedPayloadPath) { VerifiedCopyRoots = item.VerifiedCopyRoots };
     }
 
     private static RelativeFilePath ReadObservedPath(OperationRecord operation, string path, string? actionId) =>

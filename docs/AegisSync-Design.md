@@ -124,6 +124,15 @@ The Orchestrator compares with the verified generation for the saved pair, recal
 after each Review choice, and rejects unresolved or stale plans. The post-run inventories must
 match the approved effects before settlement publishes a generation.
 
+The Orchestrator can also read the published results of a newer one-way run for the same pair
+and physical roots. For each verified copy, the endpoints observe the volume and directory IDs
+while holding the source and receiving paths open. The source proof and destination rename intent
+carry the IDs through recovery into the finalized row in the run report. Review records the
+copy's run ID, relative path, size, SHA-256, and whether both folder identities still match.
+If the file is absent on one side, both folder IDs match, and the surviving copy matches the
+checksum, Review proposes removal of that copy. The normal two-way removal checks and explicit
+approval still apply.
+
 ## Safety model
 
 - The saved direction supplies the default. Review can choose either receiver or use baseline

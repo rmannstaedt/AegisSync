@@ -55,6 +55,9 @@ directory counts as absence only after the assigned endpoint confirms its volume
 reachable. A replaced volume, root identity change, name collision, or incomplete inventory
 blocks planning or execution. In a delete-versus-edit conflict, selecting the missing version
 explicitly proposes a deletion. Changing a deletion to a copy back preserves its containing folders.
+For a deletion inferred from a verified one-way copy, Review requires both configured folders
+to retain the volume and directory IDs observed during that copy and the surviving file to
+match its verified SHA-256.
 The same-volume holding, verified disposal, and empty-directory protections apply in both directions.
 Suspicious copy and overwrite patterns are assessed for the whole plan and for each receiving
 endpoint when a pair writes in both directions.

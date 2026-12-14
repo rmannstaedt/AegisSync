@@ -80,6 +80,7 @@ public sealed record ActionReportEntry
     public string? Message { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }
+    public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
     // Reports v2 (Phase 5): populated when the staged executor recorded a failed-payload
     // location in the action's event detail (typically when FinalState is
     // DestinationVerificationFailed).

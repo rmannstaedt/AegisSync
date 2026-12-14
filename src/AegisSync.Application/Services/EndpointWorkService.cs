@@ -386,7 +386,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                         return RejectedItem(item, error, EndpointFailureKind.FinalizationAmbiguous);
 
                     var result = SucceededItem(item, EndpointWorkInterruption.RecoveredRenameBeforeCancellation,
-                        item.ExpectedChecksum, item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes);
+                        item.ExpectedChecksum, item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes)
+                        with { VerifiedCopyRoots = intent.VerifiedCopyRoots };
                     await WriteItemStateAsync(jobsRoot, request, item, EndpointWorkItemStatus.Succeeded, attempt,
                         CancellationToken.None, sourceProofPath: item.SourceProofPath, result: result);
                     await _finalization.TryReleaseDisplacedFileAsync(jobsRoot, work, item.ActionId);
@@ -1086,6 +1087,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             {
                 EndpointSyncRoot.Require(_fs, request, pathPolicy, mustBePresent: true);
                 using var sourcePin = twoWay ? EndpointSyncRoot.FileSystem(_fs).PinSyncFile(item.SourcePath!) : null;
+                using var observedPin = TryObserveOneWayCopyRoot(request, item, pathPolicy, onSource: true, out var observedRoot);
                 var timing = StartTiming(request, item);
                 var meta = _fs.TryGetMetadata(item.SourcePath!);
                 if (meta is null ||
@@ -1155,7 +1157,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                     item.ExpectedChecksum,
                     shouldHashWhileStaging ? copy.Hash : null,
                     item.ExpectedChecksumAlgorithm ?? "SHA-256",
-                    copy.SizeBytes);
+                    copy.SizeBytes) with { SourceRootObservation = observedRoot };
             },
             cancellationToken);
     }
@@ -1173,6 +1175,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         if (EndpointItemEvidence.Terminal(item, state) is { } terminal)
             return terminal;
 
+        ObservedSyncRoot? sourceRoot = null;
         if (!string.IsNullOrWhiteSpace(item.SourceProofPath))
         {
             var proof = await _artifacts.TryReadSourceProofAsync(item.SourceProofPath!, cancellationToken);
@@ -1224,6 +1227,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             }
 
             item = BindSourceProof(item, proof);
+            sourceRoot = proof.SourceRootObservation;
         }
 
         var attemptCount = state?.AttemptCount ?? 0;
@@ -1245,6 +1249,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 completedBatchItems,
                 attemptCount,
                 pathPolicy,
+                sourceRoot,
                 cancellationToken);
 
             if (result.Status == EndpointOperationStatus.Succeeded)
@@ -1326,6 +1331,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         IReadOnlyList<EndpointWorkResultItem> completedBatchItems,
         int attemptCount,
         IPathAllowlist pathPolicy,
+        ObservedSyncRoot? sourceRoot,
         CancellationToken cancellationToken)
     {
         if (DestinationPathProblem(request, item, pathPolicy) is { } pathProblem)
@@ -1357,7 +1363,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                     return recovered.Error is { } problem
                         ? RejectedItem(item, problem, EndpointFailureKind.FinalizationAmbiguous)
                         : SucceededItem(item, EndpointWorkInterruption.RecoveredRename, item.ExpectedChecksum,
-                            item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes);
+                            item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes)
+                            with { VerifiedCopyRoots = intent?.VerifiedCopyRoots };
                 }
 
                 var stagedMeta = _fs.TryGetMetadata(item.StagedPayloadPath!);
@@ -1430,8 +1437,13 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
                     return CancelledItem(item, "Endpoint cancellation request was observed before destination finalization.");
 
+                ObservedSyncRoot? destinationRoot = null;
+                using var observedPin = sourceRoot is null ? null :
+                    TryObserveOneWayCopyRoot(request, item, pathPolicy, onSource: false, out destinationRoot);
+                VerifiedCopyRoots? copyRoots = sourceRoot is null || destinationRoot is null ? null : item.SourceSide == EndpointSide.Left
+                    ? new(sourceRoot, destinationRoot) : new(destinationRoot, sourceRoot);
                 var commitError = await _finalization.CommitAsync(endpointJobsFolder, work, item.ActionId,
-                    attemptCount, verifiedIdentity, stagedMeta, intent, pathPolicy, scheduledToken);
+                    attemptCount, verifiedIdentity, stagedMeta, intent, pathPolicy, scheduledToken, copyRoots);
                 if (commitError is not null)
                     return RejectedItem(item, commitError, EndpointFailureKind.FinalizationAmbiguous);
 
@@ -1442,9 +1454,39 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                     item.ExpectedChecksum,
                     hash.Hash,
                     item.ExpectedChecksumAlgorithm,
-                    stagedMeta.SizeBytes);
+                    stagedMeta.SizeBytes) with { VerifiedCopyRoots = copyRoots };
             },
             cancellationToken);
+    }
+
+    // Keep the observed directory pinned through the I/O that attests to the copied version.
+    private IDisposable? TryObserveOneWayCopyRoot(EndpointWorkRequest request, EndpointWorkItem item,
+        IPathAllowlist pathPolicy, bool onSource, out ObservedSyncRoot? observedRoot)
+    {
+        observedRoot = null;
+        if (request.ExpectedSyncRoot is not null || request.RootPath is not { } root ||
+            _fs is not IMirrorFileSystem fs || !pathPolicy.IsAllowed(root))
+            return null;
+
+        IDisposable? pin = null;
+        try
+        {
+            var path = onSource ? item.SourcePath! : item.DestinationPath!;
+            EndpointSyncRoot.CheckLocalItemPath(request, item, path);
+            pin = onSource ? fs.PinSyncFile(path) : fs.PinMirrorDirectory(Path.GetDirectoryName(path)!);
+            var observed = fs.ObserveSyncRoot(root);
+            if (observed.Present && !string.IsNullOrWhiteSpace(observed.DirectoryIdentity))
+            {
+                observedRoot = observed;
+                return pin;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+        {
+            // A copy without a root observation is still verifiable, with no deletion evidence.
+        }
+        pin?.Dispose();
+        return null;
     }
 
     private string ExpectedStagingRoot(EndpointWorkRequest request, string destinationPath) =>
@@ -1643,6 +1685,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             ActualChecksum = actualChecksum,
             ChecksumAlgorithm = checksumAlgorithm,
             FinalSizeBytes = result?.FinalSizeBytes,
+            VerifiedCopyRoots = result?.VerifiedCopyRoots,
             UpdatedAt = _clock.UtcNow
         };
         await _artifacts.WriteItemStateAsync(state, ItemStatePath(endpointJobsFolder, request, item), cancellationToken);
@@ -1675,7 +1718,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             ExpectedSourceSizeBytes = item.ExpectedSizeBytes!.Value,
             ExpectedSourceLastModifiedUtc = item.ExpectedLastModifiedUtc!.Value,
             FinalizationMode = item.FinalizationMode!.Value,
-            CreatedAt = _clock.UtcNow
+            CreatedAt = _clock.UtcNow,
+            SourceRootObservation = result.SourceRootObservation
         }.Validate();
     }
 

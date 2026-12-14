@@ -367,6 +367,8 @@ public sealed record EndpointExecutionItemStatus(
     string? Message = null,
     string? FailedPayloadPath = null)
 {
+    public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
+
     public EndpointExecutionItemStatus Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);

@@ -80,6 +80,7 @@
             </Style.Triggers>
         </Style>
         <Geometry x:Key="ReviewTwoWayArrow">M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z</Geometry>
+        <Geometry x:Key="ReviewTwoWayChevron">M 5 3 L 9 3 L 14 8 L 9 13 L 5 13 L 10 8 Z M 16 3 L 20 3 L 25 8 L 20 13 L 16 13 L 21 8 Z</Geometry>
         <Style x:Key="ReviewDirectionMenuStyle" TargetType="ContextMenu">
             <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.MenuBrushKey}}" />
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" />
@@ -804,28 +805,11 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
                         <TextBlock Text="{Binding DataContext.PlanReviewTitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                    FontWeight="Bold"
-                                   Margin="0,0,16,0"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding Summary}"
-                                   HorizontalAlignment="Right"
-                                   VerticalAlignment="Center">
-                            <TextBlock.ToolTip>
-                                <ToolTip MaxWidth="620">
-                                    <TextBlock Text="{Binding SummaryToolTip}"
-                                               TextWrapping="Wrap" />
-                                </ToolTip>
-                            </TextBlock.ToolTip>
-                        </TextBlock>
                         <TextBlock Grid.Row="1"
-                                   Grid.ColumnSpan="2"
                                    Text="{Binding PreparationWarningText}"
                                    Foreground="#9A3412"
                                    Margin="0,6,0,0"
@@ -1677,6 +1661,9 @@
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
                                                 <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding UsesTwoWayChevron}" Value="True">
+                                                <Setter TargetName="DirectionArrow" Property="Data" Value="{StaticResource ReviewTwoWayChevron}" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsRightToLeft}" Value="True">
                                                 <Setter TargetName="DirectionArrow" Property="RenderTransform">
                                                     <Setter.Value>
@@ -1692,7 +1679,7 @@
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding Type}" Value="Unresolved">
+                                            <DataTrigger Binding="{Binding Type}" Value="Conflict">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#FFF2CC" />
                                                 <Setter TargetName="OperationSymbol" Property="Text" Value="?" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
@@ -2311,6 +2298,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -2406,7 +2394,38 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Row="2"
+                <TextBlock x:Name="ReviewActionSummary"
+                           Grid.Row="2"
+                           Grid.ColumnSpan="3"
+                           Text="{Binding PlanReviewStep.Summary}"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="24,6,24,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}" />
+                                        <Condition Binding="{Binding IsPreparingPlanReview}" Value="False" />
+                                        <Condition Binding="{Binding PlanReviewStep.HasPlan}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                    <TextBlock.ToolTip>
+                        <ToolTip MaxWidth="620">
+                            <TextBlock Text="{Binding PlanReviewStep.SummaryToolTip}"
+                                       TextWrapping="Wrap" />
+                        </ToolTip>
+                    </TextBlock.ToolTip>
+                </TextBlock>
+
+                <TextBlock x:Name="ReviewRunDirection"
+                           Grid.Row="3"
                            Grid.Column="0"
                            Grid.ColumnSpan="3"
                            Text="{Binding PlanReviewStep.RunDirectionText}"
@@ -2434,7 +2453,7 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Row="2"
+                <TextBlock Grid.Row="3"
                            Grid.Column="0"
                            Grid.ColumnSpan="3"
                            Text="{Binding PlanReviewStep.ExecutionBlockText}"
@@ -2460,7 +2479,7 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Row="2"
+                <TextBlock Grid.Row="3"
                            Grid.Column="0"
                            Grid.ColumnSpan="3"
                            Text="Checking destination-space safety..."
@@ -2486,7 +2505,7 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Row="2"
+                <TextBlock Grid.Row="3"
                            Grid.Column="0"
                            Grid.ColumnSpan="3"
                            Text="{Binding RunDetails.TerminalStatusText}"

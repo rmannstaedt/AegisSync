@@ -3,6 +3,9 @@ namespace AegisSync.Domain;
 // Captures the configured root's endpoint-local identity even when the directory is absent.
 public sealed record ObservedSyncRoot(string PhysicalPath, string VolumeIdentity, bool Present, string? DirectoryIdentity);
 
+// Identifies both configured folders where a copy was staged and finalized.
+public sealed record VerifiedCopyRoots(ObservedSyncRoot Left, ObservedSyncRoot Right);
+
 // Binds a baseline to a saved pair and the physical storage observed on both endpoints.
 public sealed record TwoWayPairBinding(
     string JobDefinitionId,

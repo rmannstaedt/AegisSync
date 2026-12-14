@@ -286,12 +286,140 @@ public sealed class OrchestratorEngineHttpContractTests
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
 
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
-        Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+        Assert.True(report.TerminalStatus == JobStatus.Completed,
+            string.Join(Environment.NewLine, report.Actions.Select(action => action.Message).Append(report.BaselineFailure)));
         Assert.False(File.Exists(Path.Combine(receiver, "remove.txt")));
         Assert.Equal("copy to the other side", await File.ReadAllTextAsync(Path.Combine(source, "reverse.txt"), ct));
         Assert.Equal("default copy", await File.ReadAllTextAsync(Path.Combine(receiver, "default.txt"), ct));
         Assert.Equal("retain and keep its parent", await File.ReadAllTextAsync(Path.Combine(receiver, "keep", "skip.txt"), ct));
         Assert.False(Directory.Exists(Path.Combine(source, "keep")));
+    }
+
+    [Fact]
+    public async Task ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryRight"));
+        Directory.CreateDirectory(left);
+        var files = new[] { "left.txt", "right.txt", "both.txt", "missing.txt", "missing-right.txt", "changed-survivor.txt" };
+        foreach (var file in files)
+            await File.WriteAllTextAsync(Path.Combine(left, file), "first shared version", ct);
+        await SaveProfileAsync(client, "review-history", "Review history", left, right);
+
+        var request = new RunPreparationRequestDto("Review history",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")],
+            JobDefinitionName: "review-history");
+        var firstCopy = await SubmitAndWaitAsync(Assert.Single((await client.PrepareRunAsync(request, ct)).Plans));
+        Assert.Null(firstCopy.BaselineGeneration);
+        Assert.Equal(files.Length, firstCopy.Summary.Finalized);
+        Assert.True(Directory.Exists(right));
+        var fileSystem = new SystemFileSystem();
+        var expectedRoots = new VerifiedCopyRoots(fileSystem.ObserveSyncRoot(left), fileSystem.ObserveSyncRoot(right));
+        Assert.All(firstCopy.Actions, action => Assert.Equal(expectedRoots, action.VerifiedCopyRoots));
+
+        var displaced = left + "-original";
+        Directory.Move(left, displaced);
+        Directory.CreateDirectory(left);
+        var replacedRootReview = await ReviewTwoWayAsync();
+        var replacedRootFiles = replacedRootReview.Actions.Where(action => !action.IsTwoWayDirectory).ToArray();
+        Assert.Equal(files.Length, replacedRootFiles.Length);
+        Assert.All(replacedRootFiles, action => Assert.True(action.NeedsResolution));
+        Directory.Delete(left);
+        Directory.Move(displaced, left);
+
+        await File.WriteAllTextAsync(Path.Combine(left, "left.txt"), "second shared version is longer", ct);
+        var secondCopy = await SubmitAndWaitAsync(Assert.Single((await client.PrepareRunAsync(request, ct)).Plans));
+        Assert.Null(secondCopy.BaselineGeneration);
+        Assert.Equal("left.txt", Assert.Single(secondCopy.Actions).RelativePath);
+
+        // The left file matches the older copy. The newest verified version is still on the right.
+        await File.WriteAllTextAsync(Path.Combine(left, "left.txt"), "first shared version", ct);
+        await File.WriteAllTextAsync(Path.Combine(right, "right.txt"), "right edited the original", ct);
+        await File.WriteAllTextAsync(Path.Combine(left, "both.txt"), "left edited it", ct);
+        await File.WriteAllTextAsync(Path.Combine(right, "both.txt"), "right edited it differently", ct);
+        await File.WriteAllTextAsync(Path.Combine(left, "no-history.txt"), "no prior copy for this path", ct);
+        await File.WriteAllTextAsync(Path.Combine(right, "no-history.txt"), "first shared version", ct);
+        File.Delete(Path.Combine(left, "missing.txt"));
+        File.Delete(Path.Combine(right, "missing-right.txt"));
+        File.Delete(Path.Combine(left, "changed-survivor.txt"));
+        var changedSurvivor = Path.Combine(right, "changed-survivor.txt");
+        var verifiedWriteTime = File.GetLastWriteTimeUtc(changedSurvivor);
+        await File.WriteAllTextAsync(changedSurvivor, "survivor was edited!", ct);
+        File.SetLastWriteTimeUtc(changedSurvivor, verifiedWriteTime);
+        var review = await ReviewTwoWayAsync();
+        AssertDirection("left.txt", EndpointSide.Left);
+        AssertDirection("right.txt", EndpointSide.Right);
+        Assert.True(review.Actions.Single(action => action.RelativePath == "both.txt").NeedsResolution);
+        AssertRemoval("missing.txt", EndpointSide.Left);
+        AssertRemoval("missing-right.txt", EndpointSide.Right);
+        Assert.True(review.Actions.Single(action => action.RelativePath == "changed-survivor.txt").NeedsResolution);
+        Assert.True(review.Actions.Single(action => action.RelativePath == "no-history.txt").NeedsResolution);
+        Assert.Equal("second shared version is longer", await File.ReadAllTextAsync(Path.Combine(right, "left.txt"), ct));
+        Assert.True(File.Exists(Path.Combine(right, "missing.txt")));
+
+        // The persisted evidence also works when reopening Review for another choice and at admission.
+        review = await client.ChangeReviewDirectionsAsync(new(review.PlanPath, [], review.PlanRevision,
+            [new("both.txt", false, nameof(TwoWayChoice.LeftToRight)),
+             new("missing-right.txt", false, nameof(TwoWayChoice.LeftToRight)),
+             new("changed-survivor.txt", false, nameof(TwoWayChoice.RightToLeft)),
+             new("no-history.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        AssertDirection("left.txt", EndpointSide.Left);
+        AssertDirection("right.txt", EndpointSide.Right);
+        AssertRemoval("missing.txt", EndpointSide.Left);
+        Assert.DoesNotContain(review.Actions, action => action.NeedsResolution);
+        var synced = await SubmitAndWaitAsync(review);
+        Assert.NotNull(synced.BaselineGeneration);
+        Assert.Equal("first shared version", await File.ReadAllTextAsync(Path.Combine(right, "left.txt"), ct));
+        Assert.Equal("right edited the original", await File.ReadAllTextAsync(Path.Combine(left, "right.txt"), ct));
+        Assert.False(File.Exists(Path.Combine(right, "missing.txt")));
+        Assert.Equal("first shared version", await File.ReadAllTextAsync(Path.Combine(right, "missing-right.txt"), ct));
+        Assert.Equal("survivor was edited!", await File.ReadAllTextAsync(Path.Combine(left, "changed-survivor.txt"), ct));
+
+        async Task<PlanResultDto> ReviewTwoWayAsync()
+        {
+            var initial = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
+            return await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+                [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+        }
+
+        void AssertRemoval(string name, EndpointSide missingSide)
+        {
+            var action = Assert.Single(review.Actions, action => action.RelativePath == name);
+            Assert.Equal(nameof(SyncActionType.Delete), action.Type);
+            Assert.Equal(missingSide.ToString(), action.ReviewedSourceSide);
+            Assert.False(action.NeedsResolution);
+        }
+
+        void AssertDirection(string name, EndpointSide side)
+        {
+            var action = Assert.Single(review.Actions, action => action.RelativePath == name);
+            Assert.Equal(nameof(SyncActionType.CopyOverwrite), action.Type);
+            Assert.Equal(side.ToString(), action.ReviewedSourceSide);
+            Assert.Equal(nameof(TwoWayChoice.TwoWay), action.TwoWayChoice);
+        }
+
+        async Task<RunReport> SubmitAndWaitAsync(PlanResultDto planReview)
+        {
+            var plan = await new JsonSyncPlanReader().ReadAsync(planReview.PlanPath, ct);
+            var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
+            var submitted = await client.SubmitAsync(new SubmitDto(planReview.PlanPath, safety.IsBlocked, "review-history",
+                "Review history", "pair-1", planReview.PlanRevision,
+                safety.IsBlocked ? PlanRevision.ComputeSafetyAssessment(safety) : null, Guid.NewGuid()), ct);
+            while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+                       job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+                await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+
+            var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
+            Assert.True(report.TerminalStatus == JobStatus.Completed,
+                string.Join(Environment.NewLine, report.Actions.Select(action => action.Message).Append(report.BaselineFailure)));
+            return report;
+        }
     }
 
     [Fact]

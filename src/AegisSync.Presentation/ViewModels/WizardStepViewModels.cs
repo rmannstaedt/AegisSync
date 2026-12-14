@@ -2668,6 +2668,10 @@ public partial class PlanActionReviewViewModel : ObservableObject
         IsTwoWayDirectory = action.IsTwoWayDirectory;
         TwoWayChoice = action.TwoWayChoice;
         IsRightToLeft = IsTwoWay ? ReviewedSourceSide == "Right" : identity?.IsRightToLeft ?? false;
+        UsesTwoWayChevron = IsTwoWay && !NeedsResolution && ReviewedSourceSide is ("Left" or "Right") &&
+            Type is (nameof(SyncActionType.CopyNew) or nameof(SyncActionType.CopyOverwrite)) &&
+            (TwoWayChoice == nameof(Domain.TwoWayChoice.TwoWay) ||
+             TwoWayChoice is null && identity?.UsesTwoWayComparisonByDefault == true);
         // A diagnostic skip can carry metadata for whichever side contains the file.
         var expectedOnRight = Type == "Skip" && !IsTwoWay ? !LeftFileExists : IsRightToLeft;
         var expected = (ExpectedSizeBytes, ExpectedLastModifiedUtc, ExpectedChecksum, ExpectedChecksumAlgorithm);
@@ -2699,6 +2703,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string LeftRoot { get; }
     public string RightRoot { get; }
     public bool IsRightToLeft { get; }
+    public bool UsesTwoWayChevron { get; }
     public bool IsTwoWay { get; }
     public bool AllowsSkip { get; }
     public string? ReviewedSourceSide { get; }
@@ -2762,6 +2767,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     }
     public string OperationGlyph => Type switch
     {
+        "CopyNew" or "CopyOverwrite" when UsesTwoWayChevron => IsRightToLeft ? "«" : "»",
         "CopyNew" or "CopyOverwrite" or "CreateDirectory" => IsRightToLeft ? "<-" : "->",
         "Verify" => "OK",
         "Delete" or "RemoveEmptyDirectory" => "×",
@@ -2778,7 +2784,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "RemoveEmptyDirectory" => $"Remove {DestinationSideLabel}-only folder if empty",
         _ => "Skip"
     };
-    public string OperationToolTip => $"{OperationLabel}. Open the action menu for the selected rows.";
+    public string OperationToolTip =>
+        $"{OperationLabel}{(UsesTwoWayChevron ? " (two-way sync)" : "")}. Open the action menu for the selected rows.";
 
     public string BuildHoverInfoText(string containingFolderDisplayName)
     {

@@ -55,6 +55,7 @@ public sealed class ReportBuilder
                 ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum :
                     action.ExpectedChecksum ?? row.Expected,
                 ActualChecksum = row.Actual,
+                VerifiedCopyRoots = current.State == ActionState.Finalized ? row.CopyRoots : null,
                 FailedPayloadPath = row.FailedPath,
                 MirrorHoldingPath = row.HoldingPath,
                 MirrorRetainedParent = row.RetainedParent
@@ -106,12 +107,15 @@ public sealed class ReportBuilder
         public bool RetainedParent { get; private set; }
         public string? Source { get; private set; }
         public string? Destination { get; private set; }
+        public VerifiedCopyRoots? CopyRoots { get; private set; }
 
         public void Observe(ActionEvent ev)
         {
             State = ev.ToState;
             Timestamp = ev.Timestamp;
             Message = ev.Message;
+            if (State == ActionState.Finalized)
+                CopyRoots = ev.Details is { } finalized ? VerifiedCopyRootDetails.Read(finalized) : null;
             if (ev.Details is not { } details)
                 return;
             foreach (var (key, value) in details)

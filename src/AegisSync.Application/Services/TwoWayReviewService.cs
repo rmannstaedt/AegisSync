@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Coordinates immutable comparison evidence and exact revision checks for two-way Review.
 public sealed class TwoWayReviewService(
     ITwoWayBaselineStore store, IClock clock, EndpointPathNamespaces endpointPaths,
-    IProfileRepository? profiles = null, WizardWorkspaceOptions? workspace = null)
+    IProfileRepository? profiles = null, WizardWorkspaceOptions? workspace = null, OneWayReviewHistory? history = null)
 {
     public async Task<SyncPlan> PrepareAsync(FolderPair pair, string? definitionId,
         ManifestDocument left, ManifestDocument right, SyncPlan? previousReview, CancellationToken ct,
@@ -30,6 +30,12 @@ public sealed class TwoWayReviewService(
                 SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults),
             left, right);
         var usable = UsableBaseline(snapshot, head);
+        if (history is not null)
+        {
+            var priorCopies = await history.ReadAsync(snapshot, head, ct);
+            if (priorCopies.Length > 0)
+                snapshot = snapshot with { PriorOneWayCopies = priorCopies };
+        }
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
         if (previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
@@ -198,7 +204,7 @@ public sealed class TwoWayReviewService(
         }
     }
 
-    private static bool PathEquals(string left, string right) =>
+    internal static bool PathEquals(string left, string right) =>
         string.Equals(Path.TrimEndingDirectorySeparator(left.Replace('/', '\\')),
             Path.TrimEndingDirectorySeparator(right.Replace('/', '\\')), StringComparison.OrdinalIgnoreCase);
 }

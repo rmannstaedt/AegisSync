@@ -128,4 +128,7 @@ public sealed record EndpointFinalizationIntent(
     FinalizationMode? Mode,
     long? ExpectedDestinationSize,
     DateTimeOffset? ExpectedDestinationLastModifiedUtc,
-    string? ExpectedDestinationChecksum = null);
+    string? ExpectedDestinationChecksum = null)
+{
+    public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
+}

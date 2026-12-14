@@ -174,6 +174,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         var sourceEndpoint = ManagedEndpointRoles.ForSide(sourceSide);
         var destinationEndpoint = ManagedEndpointRoles.ForSide(destinationSide);
         var paths = _options.PathNamespaces;
+        var savedPair = job.Plan.JobDefinitionId is not null && job.Plan.ReviewedFolderPairId is not null;
         var stagingOverride = _options.StagingRoots.GetConfiguredRoot(destinationEndpoint.Value);
         var stagingRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var batchItems = actions.Select(action =>
@@ -229,7 +230,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                         item.Action.ExpectedChecksumAlgorithm))).ToArray(),
             dispatchPreconditions)
         {
-            SourceRoot = snapshot is null ? null : paths.Resolve(sourceEndpoint, sourceRoot),
+            SourceRoot = snapshot is not null || savedPair ? paths.Resolve(sourceEndpoint, sourceRoot) : null,
             ExpectedSyncRoot = snapshot is null ? null : RootObservation(snapshot, sourceSide)
         };
 
@@ -258,7 +259,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             job.RunId,
             destinationItems)
         {
-            DestinationRoot = snapshot is null ? null : paths.Resolve(destinationEndpoint, destinationRoot),
+            DestinationRoot = snapshot is not null || savedPair ? paths.Resolve(destinationEndpoint, destinationRoot) : null,
             ExpectedSyncRoot = snapshot is null ? null : RootObservation(snapshot, destinationSide)
         };
 
@@ -414,12 +415,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                 ActionState.Finalized,
                 EndpointWorkInterruption.CopyCompletionMessage(interrupted || destinationStatus.RecoveredInterruptedRequest,
                     result.Message),
-                new Dictionary<string, string>
-                {
-                    ["actualHash"] = result.ActualChecksum ?? "",
-                    ["expectedHash"] = result.ExpectedChecksum ?? item.ExpectedChecksum ?? "",
-                    ["destinationOperationId"] = destinationOperationId.Value
-                },
+                FinalizedCopyDetails(result, destinationOperationId, item.ExpectedChecksum),
                 cancellationToken);
         }
     }
@@ -670,12 +666,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                     ActionState.Finalized,
                     EndpointWorkInterruption.CopyCompletionMessage(interrupted || status.RecoveredInterruptedRequest,
                         item.Message),
-                    new Dictionary<string, string>
-                    {
-                        ["actualHash"] = item.ActualChecksum ?? "",
-                        ["expectedHash"] = item.ExpectedChecksum ?? "",
-                        ["destinationOperationId"] = status.OperationId.Value
-                    },
+                    FinalizedCopyDetails(item, status.OperationId),
                     cancellationToken);
             }
         }
@@ -735,6 +726,19 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         if (status.TotalBytesExpected is { } totalBytes && totalBytes > 0)
             details[totalKey] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+        return details;
+    }
+
+    private static Dictionary<string, string> FinalizedCopyDetails(
+        EndpointExecutionItemStatus item, EndpointOperationId operation, string? approvedChecksum = null)
+    {
+        var details = new Dictionary<string, string>
+        {
+            ["actualHash"] = item.ActualChecksum ?? "",
+            ["expectedHash"] = item.ExpectedChecksum ?? approvedChecksum ?? "",
+            ["destinationOperationId"] = operation.Value
+        };
+        VerifiedCopyRootDetails.AddTo(details, item.VerifiedCopyRoots);
         return details;
     }
 

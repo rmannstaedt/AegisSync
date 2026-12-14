@@ -161,6 +161,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         File.Delete(blockedIncoming);
         var restarted = BuildClient(now: Now.AddDays(21));
         Assert.True(restarted.NeedsCopyBatchDelivery(source.RunId));
+        source = source with { SourceRoot = Path.Combine(_dir.Root, "source") };
+        destination = destination with { DestinationRoot = Path.Combine(_dir.Root, "destination") };
         await restarted.DeliverCopyBatchAsync(runFolder, source, destination, CancellationToken.None);
         await restarted.DeliverCopyBatchAsync(runFolder, source with { Items = [source.Items[1]] },
             destination with { Items = [destination.Items[1]] }, CancellationToken.None);
@@ -173,6 +175,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(savedSource.Authorization, deliveredSource.Authorization);
         Assert.Equal(savedDestination.Authorization, deliveredDestination.Authorization);
         Assert.Equal(Now, deliveredDestination.RequestedAt);
+        Assert.Null(deliveredSource.RootPath);
+        Assert.Null(deliveredDestination.RootPath);
     }
 
     [Fact]

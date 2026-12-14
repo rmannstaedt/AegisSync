@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AegisSync.Infrastructure;
 
 // Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
@@ -9,7 +11,13 @@ public sealed class FileSystemJobStore : IJobStore
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private static readonly JsonSerializerOptions ReportOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
     };
 
     private readonly string _root;
@@ -193,7 +201,7 @@ public sealed class FileSystemJobStore : IJobStore
     }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(EnumerateSummaries(filter: null));
+        Task.FromResult(EnumerateSummaries(filter: null, ct: cancellationToken));
 
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId)), cancellationToken);
@@ -424,6 +432,26 @@ public sealed class FileSystemJobStore : IJobStore
         {
             if (!matchingHeader)
                 await stream.DisposeAsync();
+        }
+    }
+
+    public async Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken cancellationToken)
+    {
+        if (job.Metadata.Owner != _owner || !JobStatuses.IsTerminal(job.Metadata.Status) ||
+            job.Metadata.CompletionRevision is not { } revision)
+            return null;
+
+        var folder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(job.RunId));
+        await using var stream = File.OpenRead(Path.Combine(folder, "reports", "report.json"));
+        try
+        {
+            var report = await JsonSerializer.DeserializeAsync<RunReport>(stream, ReportOptions, cancellationToken);
+            return report is not null && report.RunId == job.RunId && report.CompletionRevision == revision &&
+                report.TerminalStatus == job.Metadata.Status ? report : null;
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("The published run report is invalid.", ex);
         }
     }
 

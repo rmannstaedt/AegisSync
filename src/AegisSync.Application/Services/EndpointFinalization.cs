@@ -24,7 +24,7 @@ internal sealed class EndpointFinalization(
             return new($"Unsupported finalization intent version {intent.Version}. Payload files were preserved.");
 
         if (intent.StagedIdentity is null ||
-            intent != CreateIntent(request, actionId, attempt, intent.StagedIdentity,
+            (intent with { VerifiedCopyRoots = null }) != CreateIntent(request, actionId, attempt, intent.StagedIdentity,
                 intent.StagedLastModifiedUtc, intent.PriorDestinationIdentity))
         {
             return new("The finalization intent does not match the authorized work. Both paths were preserved.");
@@ -84,7 +84,7 @@ internal sealed class EndpointFinalization(
     public async Task<string?> CommitAsync(
         string jobsRoot, EndpointWorkRequest request, string? actionId, int attempt,
         FileObjectIdentity? verifiedIdentity, FileMetadataSnapshot verifiedMetadata, EndpointFinalizationIntent? existingIntent,
-        IPathAllowlist policy, CancellationToken cancellationToken)
+        IPathAllowlist policy, CancellationToken cancellationToken, VerifiedCopyRoots? verifiedCopyRoots = null)
     {
         if (verifiedIdentity is null)
             return "The staged file has no verifiable filesystem identity.";
@@ -102,10 +102,11 @@ internal sealed class EndpointFinalization(
 
         var intent = CreateIntent(request, actionId, attempt, verifiedIdentity,
             verifiedMetadata.LastModifiedUtc, priorDestinationIdentity);
-        if (existingIntent is not null && intent != existingIntent)
+        if (existingIntent is not null && intent != (existingIntent with { VerifiedCopyRoots = null }))
             return "The verified staged file differs from the pending finalization intent.";
 
-        if (existingIntent is null)
+        intent = intent with { VerifiedCopyRoots = verifiedCopyRoots };
+        if (existingIntent != intent)
             await artifacts.WriteFinalizationIntentAsync(intent, IntentPath(jobsRoot, request, actionId), cancellationToken);
 
         cancellationToken.ThrowIfCancellationRequested();
