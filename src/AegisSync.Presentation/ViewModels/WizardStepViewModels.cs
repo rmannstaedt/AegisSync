@@ -1952,7 +1952,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         Plan = null;
         ClearActions();
         FilteredActions.Clear();
-        ReviewRows.Clear();
+        ClearReviewRows();
         _collapsedTreeFolders.Clear();
         SelectedReviewRow = null;
         ViewportReviewRow = null;
@@ -2219,29 +2219,29 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
     {
-        if (row.Action is not null)
+        var target = row.Target;
+        if (!target.IsFolder)
         {
-            yield return row.Action;
+            if (row.Action is { } action)
+                yield return action;
             yield break;
         }
 
-        if (row is not FolderTreeHeaderRowViewModel folder)
-            yield break;
-
-        foreach (var action in FilteredActions.Where(action => IsInFolder(folder.RelativeFolderPath, action.ParentPath)))
+        // Filters project the plan for display. A folder choice covers the whole subtree.
+        foreach (var action in Actions.Where(action => action.PlanIndex == target.PlanIndex &&
+                     IsInFolder(target.Path, ReviewTarget.FromAction(action))))
             yield return action;
     }
 
-    private static bool IsInFolder(string folderPath, string actionParentPath)
+    private static bool IsInFolder(string folderPath, ReviewTarget action)
     {
-        var folder = NormalizeReviewFolderPath(folderPath);
-        var parent = NormalizeReviewFolderPath(actionParentPath);
-
-        if (string.IsNullOrWhiteSpace(folder))
+        if (folderPath == ".")
             return true;
 
-        return string.Equals(parent, folder, StringComparison.OrdinalIgnoreCase) ||
-            parent.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
+        var folder = NormalizeReviewFolderPath(folderPath);
+        var path = NormalizeReviewFolderPath(action.Path);
+        return path.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase) ||
+            (action.IsFolder && string.Equals(path, folder, StringComparison.OrdinalIgnoreCase));
     }
 
     partial void OnFilterTextChanged(string? value) => ApplyFilters();
@@ -2430,12 +2430,19 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void RebuildReviewRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
         var selectedKey = PlanReviewRowSelectionKey.From(SelectedReviewRow);
-        ReviewRows.Clear();
+        ClearReviewRows();
 
         RebuildTreeRows(actions);
 
         SelectedReviewRow = selectedKey?.Find(ReviewRows);
         UpdateDefaultViewportReviewRow();
+    }
+
+    private void ClearReviewRows()
+    {
+        foreach (var row in ReviewRows.OfType<FileSyncRowViewModel>())
+            row.DetachActionNotifications();
+        ReviewRows.Clear();
     }
 
     private void RebuildTreeRows(IReadOnlyList<PlanActionReviewViewModel> actions)
@@ -2649,6 +2656,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         LeftRoot = identity?.LeftRoot ?? "";
         RightRoot = identity?.RightRoot ?? "";
         IsTwoWay = identity?.IsTwoWay == true;
+        AllowsSkip = !IsTwoWay || identity?.AllowsSkip == true;
         ReviewedSourceSide = action.ReviewedSourceSide;
         NeedsResolution = action.NeedsResolution;
         IsTwoWayDirectory = action.IsTwoWayDirectory;
@@ -2686,6 +2694,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightRoot { get; }
     public bool IsRightToLeft { get; }
     public bool IsTwoWay { get; }
+    public bool AllowsSkip { get; }
     public string? ReviewedSourceSide { get; }
     public bool NeedsResolution { get; }
     public bool IsTwoWayDirectory { get; }
@@ -2759,11 +2768,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "Delete" => $"Remove {DestinationSideLabel}-only file",
         "CreateDirectory" => $"Create folder on the {DestinationSideLabel}",
         "RemoveEmptyDirectory" => $"Remove {DestinationSideLabel}-only folder if empty",
-        _ => "Report only"
+        _ => "Report"
     };
-    public string OperationToolTip => IsTwoWay
-        ? $"{OperationLabel}. Select this row to change its direction."
-        : $"{OperationLabel}. Choose whether to include this action in the run.";
+    public string OperationToolTip => $"{OperationLabel}. Open the action menu for the selected rows.";
 
     public string BuildHoverInfoText(string containingFolderDisplayName)
     {

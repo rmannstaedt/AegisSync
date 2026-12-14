@@ -61,7 +61,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         if (job.Metadata.ExecutionDispatchProof is { } proof && proof.SourceSide != job.Plan.SourceSide)
             throw new InvalidOperationException("Endpoint dispatch direction does not match the reviewed plan.");
 
-        var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
+        var copyActions = job.Plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy).ToArray();
         var mirrorActions = job.Plan.Actions.Where(MirrorActions.IsApproved).ToArray();
         if ((copyActions.Length > 0 || mirrorActions.Length > 0) && _fileSystem is not null &&
             job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
@@ -79,7 +79,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             await ExecuteMirrorBatchAsync(job, mirrorActions, dispatchPreconditions, cancellationToken);
 
         var nonBatchActions = job.Plan.Actions
-            .Where(action => !IsRunnableCopyAction(action) && !MirrorActions.IsApproved(action))
+            .Where(action => !PlanExecutionAdmission.IsApprovedCopy(action) && !MirrorActions.IsApproved(action))
             .ToArray();
         if (nonBatchActions.Length == 0)
             return;
@@ -813,12 +813,6 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         return Path.Combine(root, native);
     }
 
-    private static bool IsRunnableCopyAction(SyncAction action) =>
-        action is
-        {
-            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
-            Approval: not PlanActionApproval.Ignore
-        };
 
     // Keeps the approved row, both endpoint path views, and source proof address together during dispatch.
     private sealed record CopyBatchItemPlan(

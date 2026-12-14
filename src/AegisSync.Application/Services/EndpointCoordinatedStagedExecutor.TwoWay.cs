@@ -23,9 +23,13 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         var snapshot = await verification.ConfirmRootsAsync(job, ct);
         RequireRunnable(job.RunId);
         var state = await ReadStatesAsync(job, ct);
-        var creates = job.Plan.Actions.Where(action => action.Type == SyncActionType.CreateDirectory).ToArray();
-        var copies = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
-        var removals = job.Plan.Actions.Where(MirrorActions.IsRemoval).ToArray();
+        foreach (var action in Pending(job.Plan.Actions.Where(action => !PlanExecutionAdmission.IsApprovedWrite(action)), state))
+            await ExecuteNonBatchActionAsync(job, action, _ => { }, ct);
+        var creates = job.Plan.Actions.Where(action => action.Type == SyncActionType.CreateDirectory &&
+            PlanExecutionAdmission.IsApprovedWrite(action)).ToArray();
+        var copies = job.Plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy).ToArray();
+        var removals = job.Plan.Actions.Where(action => MirrorActions.IsRemoval(action) &&
+            PlanExecutionAdmission.IsApprovedWrite(action)).ToArray();
 
         // Every operation belongs to the same run. Parent creation settles before copy work. Directory
         // pruning runs after copies and file removals so there is no recursive unreviewed deletion.

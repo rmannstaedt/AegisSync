@@ -390,7 +390,8 @@ public sealed record PlanResultDto(
     long TotalCopyBytes,
     IReadOnlyList<PlanActionDto> Actions,
     string? PlanRevision = null,
-    bool IsInitialTwoWayComparison = false);
+    bool IsInitialTwoWayComparison = false,
+    bool AllowsSkip = false);
 
 // Projects an action's path, approval state and source and destination evidence for review.
 public sealed record PlanActionDto(

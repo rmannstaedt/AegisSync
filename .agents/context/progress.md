@@ -16,6 +16,13 @@ The solution targets .NET 11. The NuGet upgrade restored stable dependencies and
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
 acceptance test remains pending.
 
+The [Review simplification](../implementation-plans/completed/2026-12-14-review-direction-simplification.md)
+fixes Refresh retries, applies folder choices across filters, omits proven matches in Review and
+attributes ETA samples to the actual copy route. Release verification passed 1,316 standard
+tests, four separately enabled smoke tests using isolated services on one machine, and two
+opt-in scale tests.
+Attended and separate-machine acceptance of these changes remain pending.
+
 Implemented for the current product surface:
 
 - core scan, compare, plan, local execute, report, and diagnostic CLI flows;
@@ -41,8 +48,18 @@ Implemented for the current product surface:
 - [Phase 15B](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md) addresses
   all 13 code review findings. It validates replay and cancellation evidence, protects two-way
   root continuity, selection changes and cleanup, preserves failure reasons and streams reports.
-  Release passed 1,289 standard tests and six opt-in checks. Two attended desktop tests and live
-  acceptance remain. Use the same v0.96 beta kit on both hosts.
+  Release passed 1,289 standard tests and six opt-in checks. The owner reported both attended
+  desktop smoke tests passed on v0.96 beta. Installed and two-host acceptance remains open.
+- Review acceptance found the missing reload control for one-way jobs. Refresh now prepares a
+  fresh draft and keeps applicable file and folder choices in the same pair. Folder inclusion
+  commands apply only within their selected pair. Release passed 1,292 standard tests and five
+  opt-in WPF checks, including a refresh and submission through local services. Build
+  `20261214T132207Z-59640011` includes the fix. Installed acceptance is pending.
+- The owner confirmed Refresh works. The Review action menu shows three icons with hover labels.
+  The saved direction supplies defaults and the selection can use either direction or the
+  two-way baseline comparison. Refresh retains applicable overrides and skips. Release passed
+  1,298 standard tests and six opt-in WPF checks. Installed acceptance for build
+  `20261214T152402Z-05417054` is pending.
 
 - [Phase 15](../implementation-plans/completed/2026-12-14-architecture-and-safety-hardening.md) hardens
   reservation checks, endpoint storage approval, two-way root identity, claim recovery and worker

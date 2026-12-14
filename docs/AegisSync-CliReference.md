@@ -99,7 +99,7 @@ aegissync compare --left <left.jsonl> --right <right.jsonl> --mode <fast|checksu
 | --- | --- | --- |
 | `--left` | yes | Left manifest file. |
 | `--right` | yes | Right manifest file. |
-| `--mode` | yes | `fast` uses file size plus modified timestamp. `checksum` compares content hashes. |
+| `--mode` | yes | `fast` uses size and modified time when the manifests lack comparable SHA-256 evidence. `checksum` requires comparable hashes for same-size files. Matching sizes and hashes establish a match regardless of timestamps. |
 | `--out` | no | Optional JSON diff output path. |
 
 Both manifests must end with a completion footer whose counts match the records. An incomplete
@@ -124,6 +124,7 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|onewa
 `plan` requires complete, error-free manifests and returns exit code `2` if either scan is
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
+Files with matching sizes and comparable hashes require no action.
 
 `--mode oneway-lr` copies from left to right and reports right-only files.
 `--mode oneway-rl` copies from right to left and reports left-only files. Local `execute`

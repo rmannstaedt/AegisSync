@@ -1,8 +1,10 @@
 using System.Media;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -228,11 +230,11 @@ public partial class NewJobView : UserControl
             return;
         }
 
-        if (FindVisualAncestor<ToggleButton>(source) is not ToggleButton
+        if (FindVisualAncestor<ButtonBase>(source) is not
             {
                 DataContext: SyncPlanRowViewModel clickedRow,
-                Tag: string approval
-            })
+                Tag: "ReviewActionMenu" or "Ignore"
+            } button)
         {
             if (FindVisualAncestor<DataGridRow>(source) is { DataContext: SyncPlanRowViewModel row } &&
                 ReferenceEquals(vm.PlanReviewStep.SelectedReviewRow, row) &&
@@ -244,30 +246,94 @@ public partial class NewJobView : UserControl
             return;
         }
 
-        var selectedRows = GetSelectedPlanReviewActionRows();
-        var targetRows = selectedRows.Contains(clickedRow)
-            ? selectedRows
-            : [clickedRow];
-
-        vm.PlanReviewStep.ApplyApprovalToRows(targetRows, approval);
+        if (button.Tag is "ReviewActionMenu")
+            OpenReviewActionMenu(vm, button, clickedRow);
+        else
+            _ = vm.ApplyReviewActionAsync(GetTargetReviewRows(clickedRow), ReviewActionChoice.Skip);
         e.Handled = true;
     }
 
-    private void OnPlanReviewDecisionClick(object sender, RoutedEventArgs e)
+    private async void OnPlanReviewDecisionClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not NewJobWizardViewModel vm ||
-            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: string approval })
+            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: "Ignore" })
         {
             return;
         }
 
+        e.Handled = true;
+        await vm.ApplyReviewActionAsync(GetTargetReviewRows(clickedRow), ReviewActionChoice.Skip);
+    }
+
+    private void OnReviewActionMenuClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not NewJobWizardViewModel vm ||
+            sender is not Button { DataContext: SyncPlanRowViewModel clickedRow } button)
+            return;
+
+        e.Handled = true;
+        OpenReviewActionMenu(vm, button, clickedRow);
+    }
+
+    private void OpenReviewActionMenu(NewJobWizardViewModel vm, ButtonBase button, SyncPlanRowViewModel clickedRow)
+    {
+        if (!vm.CanChangeReviewActions)
+            return;
+
+        var targetRows = GetTargetReviewRows(clickedRow);
+        var options = vm.GetReviewActionOptions(targetRows);
+        if (options.Count == 0)
+            return;
+
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        foreach (var option in options)
+        {
+            var item = new MenuItem
+            {
+                Style = (Style)FindResource("ReviewDirectionMenuItemStyle"),
+                IsEnabled = option.IsEnabled,
+                ToolTip = option.Label
+            };
+            var icon = new System.Windows.Shapes.Path
+            {
+                Width = 24,
+                Height = 12,
+                Stretch = Stretch.Uniform,
+                Data = Geometry.Parse(option.Choice switch
+                {
+                    ReviewActionChoice.LeftToRight => "M 0 4 L 15 4 L 15 0 L 24 6 L 15 12 L 15 8 L 0 8 Z",
+                    ReviewActionChoice.RightToLeft => "M 24 4 L 9 4 L 9 0 L 0 6 L 9 12 L 9 8 L 24 8 Z",
+                    ReviewActionChoice.TwoWay => "M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z",
+                    _ => throw new ArgumentOutOfRangeException(nameof(option))
+                })
+            };
+            icon.SetBinding(System.Windows.Shapes.Path.FillProperty, new Binding(nameof(MenuItem.Foreground)) { Source = item });
+            item.Header = icon;
+            AutomationProperties.SetName(item, option.Label);
+            ToolTipService.SetShowOnDisabled(item, true);
+            item.Click += async (_, _) =>
+            {
+                if (ReferenceEquals(DataContext, vm))
+                    await vm.ApplyReviewActionAsync(targetRows, option.Choice);
+            };
+            menu.Items.Add(item);
+        }
+
+        button.ContextMenu = menu;
+        menu.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(button.ContextMenu, menu))
+                button.ContextMenu = null;
+        };
+        menu.IsOpen = true;
+    }
+
+    private SyncPlanRowViewModel[] GetTargetReviewRows(SyncPlanRowViewModel clickedRow)
+    {
         var selectedRows = GetSelectedPlanReviewActionRows();
-        var targetRows = selectedRows.Contains(clickedRow)
+        return selectedRows.Contains(clickedRow)
             ? selectedRows
             : [clickedRow];
-
-        vm.PlanReviewStep.ApplyApprovalToRows(targetRows, approval);
-        e.Handled = true;
     }
 
     private SyncPlanRowViewModel[] GetSelectedPlanReviewActionRows() =>

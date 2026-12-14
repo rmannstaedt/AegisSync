@@ -77,7 +77,7 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
         }
 
         if (previous?.Generation != metadata.PreviousGeneration)
-            throw new InvalidOperationException("The verified baseline changed after Review. Rescan the pair.");
+            throw new InvalidOperationException("The verified baseline changed after Review. Select Refresh in Review.");
         if (previous is null)
             await WriteJsonAsync(headPath, new Head(TwoWaySnapshotMetadata.CurrentVersion, null), false, cancellationToken);
 
@@ -128,7 +128,8 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
         var descriptor = await ReadJsonAsync<Descriptor>(Path.Combine(directory, "snapshot.json"), ct);
         if (descriptor.Metadata is not { Binding: not null } metadata ||
             metadata.Id != id || metadata.Version != TwoWaySnapshotMetadata.CurrentVersion ||
-            !Enum.IsDefined(metadata.CompareMode))
+            !Enum.IsDefined(metadata.CompareMode) ||
+            (metadata.Defaults is { } defaults && (!defaults.Mode.IsOneWay() || !Enum.IsDefined(defaults.DeletePolicy))))
             throw new InvalidDataException("The two-way snapshot identity or version is invalid.");
 
         var left = Path.Combine(directory, "left.jsonl");

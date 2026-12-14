@@ -21,7 +21,7 @@ public sealed class DeepVerificationServiceTests
             ],
             [@"D:\Right"] =
             [
-                Entry(@"D:\Right", "matched.txt", 5),
+                Entry(@"D:\Right", "Matched.txt", 5),
                 Entry(@"D:\Right", "different.txt", 5),
                 Entry(@"D:\Right", "size-different.txt", 7),
                 Entry(@"D:\Right", "right-only.txt", 5)
@@ -54,13 +54,16 @@ public sealed class DeepVerificationServiceTests
             [
                 @"C:\Left\matched.txt",
                 @"C:\Left\different.txt",
-                @"D:\Right\matched.txt",
+                @"D:\Right\Matched.txt",
                 @"D:\Right\different.txt"
             ],
             hasher.RequestedPaths);
 
         var pair = Assert.Single(report.Pairs);
-        Assert.Contains(pair.Entries, e => e.RelativePath == "matched.txt" && e.Status == DeepVerificationStatus.Matched);
+        var matched = Assert.Single(pair.Entries, entry => entry.Status == DeepVerificationStatus.Matched);
+        Assert.Equal("matched.txt", matched.RelativePath);
+        Assert.Equal(DeepVerificationSide.Both, matched.Side);
+        Assert.Equal("FAKE", matched.ChecksumAlgorithm);
         Assert.Contains(pair.Entries, e => e.RelativePath == "different.txt" && e.Status == DeepVerificationStatus.Mismatched);
         Assert.Contains(pair.Entries, e => e.RelativePath == "size-different.txt" && e.Status == DeepVerificationStatus.Mismatched);
         Assert.Contains(pair.Entries, e => e.RelativePath == "left-only.txt" && e.Status == DeepVerificationStatus.OnlyInLeft);

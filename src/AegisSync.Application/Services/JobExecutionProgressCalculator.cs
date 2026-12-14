@@ -10,7 +10,7 @@ public static class JobExecutionProgressCalculator
     public static JobExecutionProgressDto FromPendingPlan(SyncPlan plan, PerformanceHistoryRecord? history = null)
     {
         var totalBytes = plan.Actions
-            .Where(IsRunnableCopyAction)
+            .Where(PlanExecutionAdmission.IsApprovedCopy)
             .Sum(a => a.ExpectedSizeBytes ?? 0L);
         var seed = PerformanceEstimateSeeder.Seed(
             new PerformanceEstimateInputs(
@@ -20,7 +20,7 @@ public static class JobExecutionProgressCalculator
                 ObservedVerifyBytesPerSecond: null,
                 ObservedActionOverheadSeconds: null),
             history);
-        var etaSeconds = PendingEtaSeconds(totalBytes, plan.Actions.Count(IsRunnableCopyAction), seed);
+        var etaSeconds = PendingEtaSeconds(totalBytes, plan.Actions.Count(PlanExecutionAdmission.IsApprovedCopy), seed);
         var etaRange = EtaRangeFor(etaSeconds, EstimateConfidence.Low);
 
         return new JobExecutionProgressDto(
@@ -61,7 +61,7 @@ public static class JobExecutionProgressCalculator
         PerformanceHistoryRecord? history = null)
     {
         var copyActions = job.Plan.Actions
-            .Where(IsRunnableCopyAction)
+            .Where(PlanExecutionAdmission.IsApprovedCopy)
             .ToDictionary(a => a.ActionId, StringComparer.Ordinal);
 
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId, StringComparer.Ordinal);
@@ -321,12 +321,6 @@ public static class JobExecutionProgressCalculator
         return seed.CombinedSource;
     }
 
-    private static bool IsRunnableCopyAction(SyncAction action) =>
-        action is
-        {
-            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
-            Approval: not PlanActionApproval.Ignore
-        };
 
     private static long ReadCopiedBytes(ActionEvent ev, SyncAction action)
     {

@@ -50,7 +50,7 @@ public sealed class DestinationSpaceScheduler
             foreach (var action in plan.Actions)
             {
                 var actionIndex = originalIndex++;
-                if (!IsSpaceAffecting(action))
+                if (!PlanExecutionAdmission.IsApprovedCopy(action))
                     continue;
                 var destination = TwoWayOperations.SourceFor(plan, action).Opposite();
                 actions.Add(new DestinationSpaceAction(
@@ -176,7 +176,7 @@ public sealed class DestinationSpaceScheduler
     }
 
     public static bool HasSpaceAffectingActions(SyncPlan plan) =>
-        plan.Actions.Any(IsSpaceAffecting);
+        plan.Actions.Any(PlanExecutionAdmission.IsApprovedCopy);
 
     public static string FormatBlockReason(DestinationSpaceScheduleResult result)
     {
@@ -191,10 +191,6 @@ public sealed class DestinationSpaceScheduler
         return "Destination-space safety could not be proved: " +
             string.Join("; ", result.Findings.Select(f => f.Message));
     }
-
-    private static bool IsSpaceAffecting(SyncAction action) =>
-        action.Approval == PlanActionApproval.Process &&
-        action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 
     private static bool IsSpaceAffecting(DestinationSpaceAction action) =>
         action.Approval == PlanActionApproval.Process &&

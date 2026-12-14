@@ -13,11 +13,15 @@ public static class PerformanceHistoryPolicy
 
     public static bool IsEligible(PerformanceObservation observation)
     {
-        if (!HasMinimumWork(observation))
+        if (!CanUseForHistory(observation.Key) || !HasMinimumWork(observation))
             return false;
 
         return !IsFailureDominated(observation);
     }
+
+    // Older TwoWay records and pooled mixed-route timings cannot describe a single route.
+    internal static bool CanUseForHistory(PerformanceHistoryKey key) =>
+        key.SyncDirection is not (nameof(SyncMode.TwoWay) or PerformanceHistoryKeyBuilder.MixedDirection);
 
     public static PerformanceHistoryRecord? ApplyObservation(
         PerformanceHistoryRecord? existing,

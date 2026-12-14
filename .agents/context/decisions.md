@@ -214,6 +214,10 @@ Implications:
   applied to every enabled folder pair.
 - Two-way Checksum records the full inventory with hashes. Two-way Fast classifies from metadata
   and hashes differing files whose reviewed actions may write or remove data.
+- Review omits counterparts with matching sizes and comparable content hashes regardless of
+  modification times. Fast Review uses SHA-256 evidence when both current versions have it.
+  New two-way Review snapshots use version 7 UUIDs within the existing format so older
+  version 4 snapshots can replay the previous comparison exactly.
 
 ## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
 
@@ -320,14 +324,20 @@ provisional estimate while fresh samples accumulate. See the
 The Orchestrator serves compact progress snapshots and bounded journal pages. The endpoints
 publish monotonic timing for copy and verify in the existing file-size buckets. Only eligible
 normal work seeds the matching route's history. Unproven overlap uses a conservative sum.
+Single-route two-way history follows the approved copies. Mixed routes still produce run
+measurements, and mixed or older undirected samples are excluded from ETA seeding.
 
-## ADR-021 - One-way direction selects endpoint roles
+## ADR-021 - Saved direction supplies the Review default
 
-FIREBIRD owns the left and AEGIS owns the right. The reviewed mode selects the authoritative side
-and receiving endpoint per pair. Plan revisions and durable dispatch bind that direction.
-The same signed work and checksum gates apply in both directions. Capacity and staging use the
-receiving volume, with optional per-endpoint staging directories in each process's path namespace.
-Keep preserves destination extras. Mirror requires Review approval for each included removal.
+FIREBIRD owns the left and AEGIS owns the right. The saved mode supplies the direction for
+items without an explicit Review choice. On a one-way pair, the first direction override uses
+the managed two-way inventory path, with the original defaults bound to the review snapshot.
+Unselected items retain their Keep or Mirror defaults. This reuses the per-direction dispatch
+proof, capacity checks and destination checksums for both receivers. The saved pair keeps
+its default direction and policy. **Run** approves each included removal.
+Filters affect display only. Folder direction and Skip commands cover the full subtree. Refresh
+keeps compatible choices on previously reviewed items per pair and gives new differences the
+saved job default. A partial failure retains the latest compatible choices for retry.
 
 ## ADR-022 - Review belongs to a specific saved pair
 

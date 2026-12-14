@@ -414,13 +414,13 @@ public sealed class OrchestratorPlanSubmissionService
             return false;
 
         return proof.VolumeReservations.Sum(volume => volume.Bytes) ==
-            plan.Actions.Where(IsRunnableCopyAction).Sum(action => action.ExpectedSizeBytes ?? 0);
+            plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy).Sum(action => action.ExpectedSizeBytes ?? 0);
     }
 
     private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)
     {
         var operations = new List<string>(4);
-        if (plan.Actions.Any(IsRunnableCopyAction))
+        if (plan.Actions.Any(PlanExecutionAdmission.IsApprovedCopy))
         {
             operations.Add(EndpointCopyBatchOperations.SourceFor(plan.RunIdCandidate).Value);
             operations.Add(EndpointCopyBatchOperations.DestinationFor(plan.RunIdCandidate).Value);
@@ -433,10 +433,4 @@ public sealed class OrchestratorPlanSubmissionService
         return operations;
     }
 
-    private static bool IsRunnableCopyAction(SyncAction action) =>
-        action is
-        {
-            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
-            Approval: not PlanActionApproval.Ignore
-        };
 }

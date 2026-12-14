@@ -18,13 +18,13 @@ public sealed class PerformanceObservationBuilder
 
     internal Accumulator? Begin(JobHandle job) =>
         string.IsNullOrWhiteSpace(job.Metadata.ProfileId) || string.IsNullOrWhiteSpace(job.Metadata.FolderPairId) ||
-        !job.Plan.Actions.Any(IsRunnableCopyAction) ? null : new(job);
+        !job.Plan.Actions.Any(PlanExecutionAdmission.IsApprovedCopy) ? null : new(job);
 
     // Folds timing evidence into the same pass used for current state and report generation.
     internal sealed class Accumulator(JobHandle job)
     {
         private readonly Dictionary<string, ActionTiming> timings = job.Plan.Actions
-            .Where(IsRunnableCopyAction).ToDictionary(action => action.ActionId, action => new ActionTiming(action),
+            .Where(PlanExecutionAdmission.IsApprovedCopy).ToDictionary(action => action.ActionId, action => new ActionTiming(action),
                 StringComparer.Ordinal);
 
         public void Observe(ActionEvent ev)
@@ -89,12 +89,6 @@ public sealed class PerformanceObservationBuilder
         }
     }
 
-    private static bool IsRunnableCopyAction(SyncAction action) =>
-        action is
-        {
-            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
-            Approval: not PlanActionApproval.Ignore
-        };
 
     private static string TransferModeFor(JobHandle job) =>
         string.IsNullOrWhiteSpace(job.Metadata.ExecutionDispatchProof?.ExecutorKind)

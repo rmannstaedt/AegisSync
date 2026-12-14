@@ -134,6 +134,10 @@ revision and publishes a sealed plan in its submit folder before publishing the 
 record. The worker verifies the snapshot and any approved suspicious-batch findings before
 signing work. For one-way execution the job's dispatch proof records the authoritative side.
 For two-way execution it records the endpoint for each approved operation.
+An attended Review override on a one-way pair uses this per-operation routing too. Preparation
+captures both inventories and binds the saved one-way defaults to the comparison snapshot.
+Admission validates the saved pair, reserves both roots and proves the receiver for each approved
+effect. The saved definition continues to supply defaults on future runs.
 
 Two-way plans use schema 3. Their revision binds the captured snapshot, expected generation,
 root observations, Review choices, and each approved action's source side. The same run ID

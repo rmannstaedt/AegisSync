@@ -202,7 +202,7 @@ Wait for the Orchestrator status to read **Ok**. Save an isolated job with **Syn
 1. Prepare initial two-way runs using both Fast and Checksum pairs. Check that Review lists differing
    files with reasons and both folder and file choices. For a test file only on the right, choose
    **Left-to-right sync** and verify that Review shows a deletion. Modify another test file manually,
-   click **Rescan**, and verify the differences and choices reflect the new scan. Resolve the differences
+   click **Refresh** in the updated Review, and verify the differences and choices reflect the new scan. Resolve the differences
    and approve the run. Try the choice buttons with Tab and Space after selecting a file or folder
    with the arrow keys.
 2. Edit one file on the left, another on the right, and a third differently on both sides. Check that
@@ -221,7 +221,7 @@ Wait for the Orchestrator status to read **Ok**. Save an isolated job with **Syn
    removal of the complete tree and confirm both roots are absent and the same pair remains configured.
    Recreate an empty root on one side and approve the counterpart creation in Review. Repeat from the
    other side with a file in the recreated root. Separately test an unavailable drive, which blocks the
-   run. Restore the drive or save a corrected path in **Jobs**, then select **Rescan** and inspect the
+   run. Restore the drive or save a corrected path in **Jobs**, then select **Refresh** and inspect the
    new Review. Repeat on the separately hosted test setup.
 5. Switch a Fast pair with no valid saved checksum baseline to Checksum. Check that Review shows a
    fresh baseline comparison. Resolve differences, approve the run, and verify that the settled

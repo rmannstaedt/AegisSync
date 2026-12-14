@@ -18,7 +18,7 @@ internal static class EndpointSyncRoot
         if (!SameStorage(expected, actual) || (mustBePresent && (!expected.Present || !actual.Present)) ||
             (expected.Present && expected.DirectoryIdentity != actual.DirectoryIdentity &&
              !(settledRemoval && !actual.Present)))
-            throw new InvalidDataException($"The two-way root '{path}' changed after Review. Rescan the pair.");
+            throw new InvalidDataException($"The two-way root '{path}' changed after Review. Select Refresh in Review.");
     }
 
     public static bool SameStorage(ObservedSyncRoot expected, ObservedSyncRoot actual) =>

@@ -81,6 +81,20 @@ Set **Sync** to **Left to right** to copy from FIREBIRD to AEGIS or **Right to l
 AEGIS to FIREBIRD. The arrow shows the receiving side. The same named job can have independent
 pairs in both directions. Review shows each pair's direction and the paths it will change.
 
+Select files and folders with Ctrl or Shift, then click an action icon on a selected row.
+The menu shows three icons. Hover over an icon to read its label. Either direction overrides
+the job default for the selection. The two-way arrow compares the selection against the verified
+baseline and may leave conflicts for Review. Use **–** to skip an action where available. A
+folder choice applies to its contents, including files hidden by a filter. To limit a change
+to specific files, select those file rows. A submitted run records skipped items.
+
+Select **Refresh** next to **Close** in Review after changing either folder tree or saving a correction
+in **Jobs**. Review compares the current trees and keeps applicable direction and Skip choices
+for files and folders that still have actions in the same pair. That includes choices made
+while another pair is unavailable. New rows use the saved defaults, including new files inside
+a folder with an earlier direction or Skip choice. If preparation failed while applying a
+direction change, choose that direction again after the folder pair returns to Review.
+
 ### Mirroring a folder pair
 
 1. In **Jobs**, check **Dest. only** on the folder pair. New pairs start with
@@ -88,8 +102,8 @@ pairs in both directions. Review shows each pair's direction and the paths it wi
 2. Open **Run** to prepare a new plan. Mirror uses checksums and compares the directory tree, including
    empty folders. Review the removal rows and skip any items you want to keep.
 3. Click **Run** in Review to approve the included actions. The receiving endpoint removes the
-   approved destination-only files and prunes the approved directories once empty. A skipped item keeps
-   the folders that contain it.
+   approved destination-only files and prunes the approved directories once empty. A skipped
+   item keeps the folders that contain it.
 
 The receiving endpoint sends eligible files to its Windows account's Recycle Bin. When
 recycling is unavailable, that endpoint permanently deletes the approved files. Empty directories are removed
@@ -108,21 +122,25 @@ on the same volume, outside the mirrored tree. A destination file that changes a
    The **Dest. only** column shows **In Review** because removals can occur on either side.
 2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
    on each differing file. Later comparisons propose the changes from either side since the last
-   verified run. Fast compares sizes and modification times. Checksum compares contents and can
-   acquire a fresh baseline when switching from Fast, including through **Run with deep verify**.
-3. Select a file or folder in Review and choose **Left-to-right sync**, **Right-to-left sync**, or
-   **Keep last modified**. Folder choices apply to differing descendants. Individual file choices
-   take precedence. Choose a direction from a missing side to approve removal of the counterpart.
-   **Keep last modified** restores an edited file after deletion on the other side. Equal modification
-   times on different files require a directional choice or manual correction.
+   verified run. Fast compares sizes and modification times when only metadata is available.
+   Matching sizes and content hashes keep a file out of Review in every sync type.
+   Checksum can acquire a fresh baseline when switching from Fast, including through
+   **Run with deep verify**.
+3. Select one or more files or folders in Review and click an action icon on a selected row.
+   The left and right arrows choose the source side. The double arrow uses the normal two-way
+   comparison. Folder choices apply to differing descendants. Individual file choices take
+   precedence. A direction from a missing side proposes removal of the counterpart. A
+   conflict under the two-way comparison still needs an explicit choice or a manual correction.
 4. Inspect the exact effects and press **Run**. Review lists deletions individually. To keep a file
    proposed for deletion, choose the direction from the surviving file to the missing side. The
    plan keeps its parent folders and adds any needed folder creation. If both sides already match,
    **Run** verifies and records the baseline without changing either tree.
 
-**Rescan** compares the current trees against the last successful baseline after manual changes.
+**Refresh** compares the current trees against the last successful baseline after manual changes.
+Review keeps direction choices that still apply to the same items with the same effect. If a folder
+has new differences, the earlier choice does not decide those new rows.
 An unavailable drive or incomplete scan blocks the combined run. Restore access or save corrected
-paths in **Jobs**, then select **Rescan**. A missing folder on a verified reachable
+paths in **Jobs**, then select **Refresh**. A missing folder on a verified reachable
 drive counts as a deletion. When the complete counterpart tree qualifies, Review can include removal
 of the configured root itself. The saved pair remains available. When either root reappears, the next
 Review can create its counterpart, including an empty directory.
@@ -135,7 +153,8 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 ## Safety model
 
 - Plans before actions.
-- One-way sync does not modify the authoritative side.
+- The saved direction supplies the default receiver. An explicit Review override can choose either
+  receiver for the selected files or folders.
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.

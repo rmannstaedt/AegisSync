@@ -35,7 +35,10 @@ internal sealed class JobCompletionService(
                     return null;
                 try
                 {
-                    if (states.Any(state => state.State != ActionState.Finalized))
+                    var skipped = job.Plan.Actions.Where(action => action.Approval == PlanActionApproval.Ignore)
+                        .Select(action => action.ActionId).ToHashSet(StringComparer.Ordinal);
+                    if (states.Any(state => state.State != ActionState.Finalized &&
+                            !(state.State == ActionState.Skipped && skipped.Contains(state.ActionId))))
                         throw new InvalidDataException("A two-way action lacks verified finalization evidence.");
                     generation = await verification.StageVerifiedSettlementAsync(job, ct);
                 }
@@ -153,7 +156,7 @@ internal sealed class JobCompletionService(
         if (_performanceHistoryStore is null)
             return records;
 
-        foreach (var key in observations.Select(o => o.Key).Distinct())
+        foreach (var key in observations.Select(o => o.Key).Where(PerformanceHistoryPolicy.CanUseForHistory).Distinct())
         {
             try
             {

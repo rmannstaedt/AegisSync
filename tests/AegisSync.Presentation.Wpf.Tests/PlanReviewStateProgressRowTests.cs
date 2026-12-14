@@ -1,8 +1,11 @@
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AegisSync.Application;
 using AegisSync.Domain;
@@ -17,7 +20,7 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class PlanReviewStateProgressRowTests
 {
     [Fact]
-    public void TwoWayDirectionChoiceIsKeyboardTargetableAfterSelectingAReviewRow()
+    public void TwoWayRowActionMenuIsKeyboardTargetableAndOffersDirectionChoices()
     {
         RunOnStaThread(() =>
         {
@@ -29,25 +32,38 @@ public sealed class PlanReviewStateProgressRowTests
             wizard.PlanReviewStep.SelectedReviewRow = null;
             var view = new NewJobView { DataContext = wizard };
             var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
-            var choice = Assert.IsType<Button>(view.FindName("LeftToRightChoiceButton"));
             var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
             try
             {
                 window.Show();
                 PumpDispatcher();
-                Assert.False(choice.IsEnabled);
                 var source = PresentationSource.FromVisual(grid);
                 Assert.NotNull(source);
                 PlanReviewViewportContext.HandleReviewGridKeyDown(grid,
                     new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Home));
-                Assert.IsType<FolderTreeHeaderRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
+                var folder = Assert.IsType<FolderTreeHeaderRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
                 Assert.True(PlanReviewViewportContext.HandleReviewGridKeyDown(grid,
                     new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Down)));
                 var row = Assert.IsType<FileSyncRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
                 Assert.Equal("file.txt", row.RelativePath);
-                Assert.True(choice.IsEnabled);
-                Assert.True(choice.Focusable);
-                Assert.True(choice.IsTabStop);
+                grid.SelectedItems.Add(folder);
+                var button = FindActionMenuButton(GetGeneratedRow(grid, row));
+                Assert.True(button.IsEnabled);
+                Assert.True(button.Focusable);
+                Assert.True(button.IsTabStop);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var popup = Assert.IsType<ContextMenu>(button.ContextMenu);
+                Assert.True(popup.IsOpen);
+                var items = popup.Items.Cast<MenuItem>().ToArray();
+                Assert.Equal(["Left to right", "Right to left", "Two-way sync"],
+                    items.Select(item => Assert.IsType<string>(item.ToolTip)).ToArray());
+                Assert.All(items, item =>
+                {
+                    Assert.IsType<System.Windows.Shapes.Path>(item.Header);
+                    Assert.Equal(item.ToolTip, AutomationProperties.GetName(item));
+                    Assert.True(item.IsEnabled);
+                });
+                popup.IsOpen = false;
             }
             finally
             {
@@ -201,6 +217,21 @@ public sealed class PlanReviewStateProgressRowTests
     {
         var row = (DataGridRow?)grid.ItemContainerGenerator.ContainerFromItem(item);
         return row ?? throw new InvalidOperationException("The plan review row was not generated.");
+    }
+
+    private static Button FindActionMenuButton(DependencyObject root) =>
+        Find(root) ?? throw new InvalidOperationException("The Review action menu button was not generated.");
+
+    private static Button? Find(DependencyObject element)
+    {
+        if (element is Button { Name: "ReviewActionMenuButton" } button)
+            return button;
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+        {
+            if (Find(VisualTreeHelper.GetChild(element, index)) is { } child)
+                return child;
+        }
+        return null;
     }
 
     private static void RunOnStaThread(Action action)

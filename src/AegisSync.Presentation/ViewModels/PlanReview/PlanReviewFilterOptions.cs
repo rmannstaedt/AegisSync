@@ -9,7 +9,7 @@ internal static class PlanReviewFilterOptions
         new("CopyNew", "Copy new"),
         new("CopyOverwrite", "Overwrite"),
         new("Verify", "Verify"),
-        new("Report", "Report only")
+        new("Report", "Report")
     ];
 
     public static IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =

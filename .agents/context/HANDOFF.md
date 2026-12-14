@@ -3,11 +3,21 @@
 ## Current Objective
 
 [Phase 15B implementation](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md) is complete.
-Use the same 0.96 beta Windows x64 acceptance kit on both machines. Verify the setup against its
-SHA-256 sidecar. Follow the [acceptance checklist](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md#final-user-test-instructions) using the new kit’s build ID and hash.
-The Release build was clean. 1,289 standard tests and six opt-in checks passed. Two interactive
-desktop tests, installed service lifecycle, actual SMB accounts, restart and sustained throughput
-on FIREBIRD and AEGIS still require acceptance. Preserve evidence and drain jobs before replacing roles.
+The earlier Phase 15B acceptance uses v0.96 beta Windows x64 build `20261214T152402Z-05417054` on both machines.
+It contains Review Refresh and per-item direction overrides after `3af51f5c`. Verify the setup against its
+SHA-256 sidecar. Follow the [acceptance checklist](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md#final-user-test-instructions) with this build ID.
+The owner reported both attended desktop smoke tests passed on v0.96 beta. Installed service
+lifecycle, actual SMB accounts, restart and sustained throughput on FIREBIRD and AEGIS still
+require acceptance. Preserve evidence and drain jobs before replacing roles.
+The owner confirmed Refresh works. The Review menu now shows three direction icons with hover
+labels. The saved job direction supplies the default. Operators can override it for selected
+files and folders. Verify the menu and mixed-direction execution in the
+[direction override walkthrough](../implementation-plans/completed/2026-12-14-review-direction-overrides.md#final-user-test-instructions).
+The current source also includes the [Review simplification](../implementation-plans/completed/2026-12-14-review-direction-simplification.md).
+The checks cover the partial Refresh retry, proven content matches and a filtered folder override
+through real local service processes. Use matching builds from the updated source for the new
+[acceptance cases](../implementation-plans/completed/2026-12-14-review-direction-simplification.md#final-user-test-instructions).
+The acceptance kit listed above predates these fixes.
 When a running job loses its dispatch proof, new reservations may be blocked even for unrelated
 work. Preserve the job and endpoint spools until the original evidence is available. See the
 [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#5-orchestrator-recovery).

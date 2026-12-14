@@ -400,17 +400,24 @@ public sealed class RunPreparationDirectorTests
         Assert.Empty(hashRequests);
     }
 
-    [Fact]
-    public async Task PrepareAsync_ChecksumCompareHashesBothSidesWhenSameSizeModifiedDateDiffers()
+    [Theory]
+    [InlineData("OneWayLeftToRight", "ReportOnly")]
+    [InlineData("OneWayRightToLeft", "Delete")]
+    public async Task PrepareAsync_ChecksumCompareHashesBothSidesAndOmitsIdenticalContentWithDifferentModifiedTimes(
+        string mode, string deletePolicy)
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         worker.SetEntries("photos", EndpointSide.Left, Entry("changed.txt", 10, Now.AddMinutes(1), "left-hash"));
-        worker.SetEntries("photos", EndpointSide.Right, Entry("changed.txt", 10, Now, "right-hash"));
+        worker.SetEntries("photos", EndpointSide.Right, Entry("changed.txt", 10, Now, "left-hash"));
         var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
 
-        await service.PrepareAsync(
-            Request(singlePairId: "photos", compareMode: "Checksum"),
-            Workspace());
+        var request = Request(singlePairId: "photos", compareMode: "Checksum");
+        var pair = Assert.Single(request.FolderPairs) with { SyncMode = mode, DeletePolicy = deletePolicy };
+        var result = await service.PrepareAsync(request with
+        {
+            FolderPairs = [pair],
+            JobDefinitionId = "saved-backup"
+        }, Workspace());
 
         var hashRequests = worker.Requests
             .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
@@ -422,6 +429,9 @@ public sealed class RunPreparationDirectorTests
         Assert.Contains(hashRequests, request =>
             request.Side == EndpointSide.Right &&
             Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["changed.txt"]));
+        var prepared = Assert.Single(result.PairResults);
+        Assert.True(prepared.Plan is not null, prepared.FailureMessage);
+        Assert.Empty(prepared.Plan.Actions);
     }
 
     [Fact]
@@ -842,6 +852,7 @@ public sealed class RunPreparationDirectorTests
                 new ManifestFooter
                 {
                     TotalFiles = written.Length,
+                    TotalDirectories = root.IncludeDirectories ? 0 : null,
                     TotalErrors = 0,
                     CompletedAt = now
                 });

@@ -237,6 +237,50 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
+    public async Task MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "OverrideLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "OverrideRight"));
+        Directory.CreateDirectory(Path.Combine(left, "keep"));
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "remove.txt"), "default receiver extra", ct);
+        await File.WriteAllTextAsync(Path.Combine(left, "reverse.txt"), "copy to the other side", ct);
+        await File.WriteAllTextAsync(Path.Combine(left, "keep", "skip.txt"), "retain and keep its parent", ct);
+        await File.WriteAllTextAsync(Path.Combine(right, "default.txt"), "default copy", ct);
+        await SaveProfileAsync(client, "override-mirror", "Mirror", left, right, "Delete", SyncMode.OneWayRightToLeft);
+
+        var prepared = await client.PrepareRunAsync(new("Mirror",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayRightToLeft", "Fast", "Delete",
+                [new("reverse.txt", false, nameof(TwoWayChoice.LeftToRight)), new("keep/skip.txt", false, nameof(TwoWayChoice.Skip))])],
+            JobDefinitionName: "override-mirror"), ct);
+        var review = Assert.Single(prepared.Plans);
+        Assert.Equal("Checksum", review.CompareMode);
+        var plan = await new JsonSyncPlanReader().ReadAsync(review.PlanPath, ct);
+        Assert.Equal("remove.txt", Assert.Single(plan.Actions,
+            action => action.Type == SyncActionType.Delete && action.Approval == PlanActionApproval.Process).RelativePath.Value);
+        var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
+        var submitted = await client.SubmitAsync(new SubmitDto(review.PlanPath, true, "override-mirror", "Mirror", "pair-1",
+            review.PlanRevision, PlanRevision.ComputeSafetyAssessment(safety), Guid.NewGuid()), ct);
+        while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+                   job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+
+        var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
+        Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+        Assert.False(File.Exists(Path.Combine(left, "remove.txt")));
+        Assert.Equal("copy to the other side", await File.ReadAllTextAsync(Path.Combine(right, "reverse.txt"), ct));
+        Assert.Equal("default copy", await File.ReadAllTextAsync(Path.Combine(left, "default.txt"), ct));
+        Assert.Equal("retain and keep its parent", await File.ReadAllTextAsync(Path.Combine(left, "keep", "skip.txt"), ct));
+        Assert.False(Directory.Exists(Path.Combine(right, "keep")));
+    }
+
+    [Fact]
     public async Task WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
@@ -719,6 +763,72 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(PlanActionApproval.Ignore, Assert.Single(reloaded.Actions).Approval);
         var reviewed = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath);
         Assert.Equal(PlanActionApproval.Process, Assert.Single(reviewed.Actions).Approval);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Mirror_RetainedItemKeepsItsParents(bool previouslyReported)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Path.Combine(host.ScratchFolder, "mirror-left");
+        var right = Path.Combine(host.ScratchFolder, "mirror-right");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(Path.Combine(right, "extra", "nested"));
+        var retained = Path.Combine(right, "extra", "nested", "keep.txt");
+        await File.WriteAllTextAsync(retained, "keep the receiver's file", ct);
+        await File.WriteAllTextAsync(Path.Combine(left, "copy.txt"), "copy from source", ct);
+        await SaveProfileAsync(client, "mirror", "Mirror", left, right, "Delete");
+        var preparation = await client.PrepareRunAsync(new("Mirror",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast", "Delete")],
+            JobDefinitionName: "mirror"), ct);
+        var initial = Assert.Single(preparation.Plans);
+        var removal = Assert.Single(initial.Actions, item => item.Type == "Delete");
+
+        var reader = new JsonSyncPlanReader();
+        SyncPlan approved;
+        string path;
+        if (previouslyReported)
+        {
+            // An earlier beta could save a non-mutating Report in place of a removal.
+            var original = await reader.ReadAsync(initial.PlanPath, ct);
+            approved = original with
+            {
+                Actions = original.Actions.Select(action => action.ActionId == removal.ActionId
+                    ? action with { Type = SyncActionType.Report }
+                    : action).ToArray()
+            };
+            path = Path.Combine(host.ScratchFolder, "previously-reviewed-mirror.json");
+            await new JsonSyncPlanWriter().WriteAsync(approved, path, ct);
+        }
+        else
+        {
+            var changed = await client.SavePlanApprovalsAsync(
+                new(initial.PlanPath, [new(removal.ActionId, "Ignore")], initial.PlanRevision), ct);
+            path = changed.PlanPath;
+            approved = await reader.ReadAsync(path, ct);
+        }
+        var safety = new SuspiciousBatchPlanSafetyGuard().Assess(approved);
+        var run = await client.SubmitAsync(new SubmitDto(path, true, "mirror", "Mirror", "pair-1",
+            PlanRevision.Compute(approved), PlanRevision.ComputeSafetyAssessment(safety), Guid.NewGuid()), ct);
+        while (!(await host.JobStore.ListJobsAsync(ct)).Any(job => job.RunId == run.RunId && JobStatuses.IsTerminal(job.Status)))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+
+        var report = Assert.IsType<RunReport>(await client.GetReportAsync(run.RunId, ct));
+        Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+        var keptFile = Assert.Single(report.Actions, action => action.ActionId == removal.ActionId);
+        Assert.Equal(previouslyReported ? SyncActionType.Report : SyncActionType.Delete, keptFile.Type);
+        Assert.Equal(previouslyReported ? ActionState.Finalized : ActionState.Skipped, keptFile.FinalState);
+        var folders = report.Actions.Where(action => action.Type == SyncActionType.RemoveEmptyDirectory).ToArray();
+        Assert.Equal(2, folders.Length);
+        Assert.All(folders, action => Assert.Equal(ActionState.Skipped, action.FinalState));
+        Assert.Equal("keep the receiver's file", await File.ReadAllTextAsync(retained, ct));
+        Assert.Equal("copy from source", await File.ReadAllTextAsync(Path.Combine(right, "copy.txt"), ct));
     }
 
     [Fact]

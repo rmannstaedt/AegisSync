@@ -23,9 +23,9 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 ```
 
 The orchestrator is not a special endpoint. FIREBIRD and AEGIS both have endpoint services for
-local filesystem work. FIREBIRD owns the left and AEGIS owns the right. One-way direction applies
-to the pair. Two-way direction applies to each approved action. The orchestrator owns policy, dispatch,
-observation, reconciliation, and reports.
+local filesystem work. FIREBIRD owns the left and AEGIS owns the right. A saved one-way direction
+supplies the default for its pair. Review can vary the direction of individual actions. The
+Orchestrator owns policy, dispatch, observation, reconciliation, and reports.
 
 ## User workflow
 
@@ -119,13 +119,15 @@ reviewed differences in the destination tree. [Mirror recovery](AegisSync-Resume
 For two-way preparation both endpoints prove root presence and storage identity and enumerate the
 complete file and directory tree. Fast classifies from metadata and obtains hashes for differing
 files that could be written or removed. Checksum records the full file inventory with digests.
+Review omits files whose current sizes and content hashes match, regardless of modification times.
 The Orchestrator compares with the verified generation for the saved pair, recalculates effects
 after each Review choice, and rejects unresolved or stale plans. The post-run inventories must
 match the approved effects before settlement publishes a generation.
 
 ## Safety model
 
-- One-way sync does not modify the authoritative side.
+- The saved direction supplies the default. Review can choose either receiver or use baseline
+  comparison for selected items, with authenticated evidence from both endpoints.
 - Destructive actions are never implicit.
 - Suspicious batches are blocked or escalated.
 - Destination-space proof runs before copy actions.

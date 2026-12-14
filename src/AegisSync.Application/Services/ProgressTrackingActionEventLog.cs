@@ -79,7 +79,7 @@ public sealed class ProgressTrackingActionEventLog(
             checkpoint.Counts[old] = Math.Max(0, checkpoint.Counts[old] - 1);
             checkpoint.Counts[(int)ev.ToState]++;
         }
-        if (!_actions!.TryGetValue(ev.ActionId, out var action) || !JobProgressCheckpoint.RunnableCopy(action))
+        if (!_actions!.TryGetValue(ev.ActionId, out var action) || !PlanExecutionAdmission.IsApprovedCopy(action))
             return;
         var size = Math.Max(0, action.ExpectedSizeBytes ?? 0);
 
