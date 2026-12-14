@@ -6,7 +6,8 @@ public sealed class TwoWayReviewService(
     IProfileRepository? profiles = null, WizardWorkspaceOptions? workspace = null)
 {
     public async Task<SyncPlan> PrepareAsync(FolderPair pair, string? definitionId,
-        ManifestDocument left, ManifestDocument right, SyncPlan? previousReview, CancellationToken ct)
+        ManifestDocument left, ManifestDocument right, SyncPlan? previousReview, CancellationToken ct,
+        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null)
     {
         if (string.IsNullOrWhiteSpace(definitionId))
             throw new WizardEngineValidationException("two-way-job-required", "Save the job before preparing a two-way folder pair.");
@@ -21,21 +22,28 @@ public sealed class TwoWayReviewService(
             definitionId, pair.Id, endpointPaths.Revision ?? "", left.Header.RootPath, right.Header.RootPath,
             leftRoot.PhysicalPath, rightRoot.PhysicalPath, leftRoot.VolumeIdentity, rightRoot.VolumeIdentity);
         var head = await store.ReadCurrentAsync(binding, ct);
+        var capturedAt = clock.UtcNow;
+        // Version 7 identifies reviews prepared with the current comparison rules. Version 4
+        // reviews still reconstruct their original actions, including after an upgrade.
         var snapshot = new TwoWaySnapshot(
-            new(TwoWaySnapshotMetadata.CurrentVersion, Guid.NewGuid().ToString("N"), head?.Metadata.Id,
-                SettlementRunId: null, binding, pair.CompareMode, clock.UtcNow),
+            new(TwoWaySnapshotMetadata.CurrentVersion, Guid.CreateVersion7(capturedAt).ToString("N"), head?.Metadata.Id,
+                SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults),
             left, right);
         var usable = UsableBaseline(snapshot, head);
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
-        if (previousReview?.TwoWayReview is { } earlier &&
+        if (previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
             previousReview.JobDefinitionId == definitionId && earlier.ExpectedGeneration == head?.Metadata.Id &&
+            previousReview.CompareMode == pair.CompareMode && earlier.RootRevision == current.RootRevision &&
             await SameBindingAsync(earlier.SnapshotId, binding, ct))
         {
-            var carry = ReuseUnchangedChoices(previousReview, plan);
+            var carry = planner.ReuseChoices(previousReview, plan);
             if (carry.Length != 0)
                 plan = planner.Generate(carry);
         }
+
+        if (directions is { Count: > 0 })
+            plan = planner.Generate(TwoWayPlanner.KeepVisibleChoices(plan, MergeChoices(plan, directions)));
 
         await store.SaveReviewAsync(snapshot, ct);
         return plan;
@@ -44,6 +52,11 @@ public sealed class TwoWayReviewService(
     public async Task<SyncPlan> ReviseAsync(SyncPlan plan, IReadOnlyList<TwoWayChoiceDto> changes, CancellationToken ct)
     {
         var (_, planner) = await OpenAsync(plan, ct);
+        return planner.Generate(MergeChoices(plan, changes));
+    }
+
+    private static TwoWayResolution[] MergeChoices(SyncPlan plan, IReadOnlyList<TwoWayChoiceDto> changes)
+    {
         var selected = plan.TwoWayReview!.Resolutions.ToDictionary(
             item => (item.Path.ToUpperInvariant(), item.IsFolder));
         foreach (var change in changes)
@@ -59,11 +72,18 @@ public sealed class TwoWayReviewService(
             {
                 throw new WizardEngineValidationException("invalid-two-way-choice", "Select an existing path in Review.");
             }
+            if (change.IsFolder)
+            {
+                var prefix = path == RelativeFilePath.ConfiguredRoot ? "" : path.Value + "/";
+                foreach (var key in selected.Keys.Where(key => key.Item1 != "." &&
+                             key.Item1.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray())
+                    selected.Remove(key);
+            }
             selected[(path.Value.ToUpperInvariant(), change.IsFolder)] = new(path.Value, change.IsFolder, decision);
         }
 
-        return planner.Generate(selected.Values.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.IsFolder).ToArray());
+        return selected.Values.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.IsFolder).ToArray();
     }
 
     public async Task<TwoWaySnapshot> ValidateAsync(SyncPlan plan, CancellationToken ct)
@@ -80,11 +100,14 @@ public sealed class TwoWayReviewService(
         var binding = snapshot.Metadata.Binding;
         var profile = await ReadDefinitionAsync(definitionName, ct);
         var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId && pair.IsEnabled);
+        var defaults = snapshot.Metadata.Defaults;
         if (profile.Id != binding.JobDefinitionId || folderPairId != binding.FolderPairId ||
-            pair is not { SyncMode: SyncMode.TwoWay } || !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
+            pair is null || pair.SyncMode != (defaults?.Mode ?? SyncMode.TwoWay) ||
+            (defaults is not null && pair.DeletePolicy != defaults.DeletePolicy) ||
+            !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
             !PathEquals(pair.LeftPath, binding.LeftPath) || !PathEquals(pair.RightPath, binding.RightPath) ||
             (pair.CompareMode != plan.CompareMode && plan.CompareMode != CompareMode.Checksum))
-            throw new WizardEngineValidationException("two-way-definition-changed", "The saved job or folder pair changed. Rescan the pair.");
+            throw new WizardEngineValidationException("two-way-definition-changed", "The saved job or folder pair changed. Select Refresh in Review.");
         return snapshot;
     }
 
@@ -103,12 +126,12 @@ public sealed class TwoWayReviewService(
         var head = await store.ReadCurrentAsync(snapshot.Metadata.Binding, ct);
         if (review.ExpectedGeneration != head?.Metadata.Id || review.ExpectedGeneration != snapshot.Metadata.PreviousGeneration ||
             snapshot.Metadata.Binding.EndpointPathRevision != (endpointPaths.Revision ?? ""))
-            throw new WizardEngineValidationException("two-way-review-stale", "The baseline or endpoint path configuration changed. Rescan the pair.");
+            throw new WizardEngineValidationException("two-way-review-stale", "The baseline or endpoint path configuration changed. Select Refresh in Review.");
 
         var planner = new TwoWayPlanner(snapshot, UsableBaseline(snapshot, head));
         var original = planner.Generate(review.Resolutions);
         if (PlanRevision.Compute(original) != PlanRevision.Compute(plan))
-            throw new WizardEngineValidationException("two-way-review-changed", "The plan differs from its stored comparison and choices. Rescan the pair.");
+            throw new WizardEngineValidationException("two-way-review-changed", "The plan differs from its stored comparison and choices. Select Refresh in Review.");
         return (snapshot, planner);
     }
 
@@ -133,7 +156,7 @@ public sealed class TwoWayReviewService(
             !PathEquals(current.RightPhysicalPath, previous.RightPhysicalPath) ||
             current.LeftVolumeIdentity != previous.LeftVolumeIdentity ||
             current.RightVolumeIdentity != previous.RightVolumeIdentity)
-            throw new InvalidDataException("The configured root resolves to different physical storage. Restore the original storage or correct the saved pair, then Rescan.");
+            throw new InvalidDataException("The configured root resolves to different physical storage. Restore the original storage or correct the saved pair, then select Refresh in Review.");
         // Only a confirmed absence can enter deletion comparison without a continuing directory ID.
         RequireContinuity(snapshot.Left.Header.ObservedRoot, head.Left.Header.ObservedRoot);
         RequireContinuity(snapshot.Right.Header.ObservedRoot, head.Right.Header.ObservedRoot);
@@ -147,18 +170,8 @@ public sealed class TwoWayReviewService(
             if (observed is null || previous is null ||
                 observed.Present && previous.Present &&
                 (string.IsNullOrWhiteSpace(observed.DirectoryIdentity) || observed.DirectoryIdentity != previous.DirectoryIdentity))
-                throw new InvalidDataException("A two-way root was replaced or cannot be identified. Restore the original folder or configure a new pair, then Rescan.");
+                throw new InvalidDataException("A two-way root was replaced or cannot be identified. Restore the original folder or configure a new pair, then select Refresh in Review.");
         }
-    }
-
-    private static TwoWayResolution[] ReuseUnchangedChoices(SyncPlan previous, SyncPlan current)
-    {
-        var past = previous.Actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
-        return current.Actions.Where(action => past.TryGetValue(action.ActionId, out var old) &&
-                action.TwoWayReview is { IsDirectory: false } review &&
-                old.TwoWayReview is { Choice: not null } prior && prior.ObservationRevision == review.ObservationRevision)
-            .Select(action => new TwoWayResolution(action.RelativePath.Value, false,
-                past[action.ActionId].TwoWayReview!.Choice!.Value)).ToArray();
     }
 
     private static bool PathEquals(string left, string right) =>

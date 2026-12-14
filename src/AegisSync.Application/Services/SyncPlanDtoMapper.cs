@@ -5,6 +5,7 @@ public static class SyncPlanDtoMapper
 {
     public static PlanResultDto ToDto(SyncPlan plan, string planPath)
     {
+        var twoWayReview = plan.TwoWayReview;
         var byType = plan.Actions.GroupBy(a => a.Type).ToDictionary(g => g.Key, g => g.Count());
         var totalCopyBytes = plan.Actions
             .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
@@ -42,6 +43,7 @@ public static class SyncPlanDtoMapper
                 a.TwoWayReview?.IsDirectory == true,
                 a.TwoWayReview?.Choice?.ToString())).ToArray(),
             PlanRevision: PlanRevision.Compute(plan),
-            IsInitialTwoWayComparison: plan.TwoWayReview?.IsInitialComparison == true);
+            IsInitialTwoWayComparison: twoWayReview?.IsInitialComparison == true,
+            AllowsSkip: twoWayReview is not null && plan.ReviewedDeletePolicy is not null);
     }
 }

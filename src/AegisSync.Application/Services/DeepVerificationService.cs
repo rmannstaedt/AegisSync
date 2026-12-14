@@ -40,7 +40,7 @@ public sealed class DeepVerificationService
             GeneratedAt = _clock.UtcNow,
             ProfileId = string.IsNullOrWhiteSpace(profile.Id) ? null : profile.Id,
             ProfileName = string.IsNullOrWhiteSpace(profile.Name) ? null : profile.Name,
-            Summary = BuildSummary(pairs),
+            Summary = DeepVerificationReportBuilder.BuildSummary(pairs),
             Pairs = pairs
         };
     }
@@ -60,49 +60,7 @@ public sealed class DeepVerificationService
             ? rightMetadata
             : await ScanSideAsync(pair.Id, pair.RightPath, DeepVerificationSide.Right, hashRelativePaths, cancellationToken, progress);
 
-        var entries = new List<DeepVerificationEntry>(left.Errors.Count + right.Errors.Count);
-        entries.AddRange(left.Errors);
-        entries.AddRange(right.Errors);
-        var errorPaths = entries
-            .Where(entry => entry.Status == DeepVerificationStatus.Error)
-            .Select(entry => RelativeFilePath.Parse(entry.RelativePath))
-            .ToHashSet(StringComparerAdapter.Instance);
-
-        var paths = left.Files.Keys
-            .Concat(right.Files.Keys)
-            .Distinct()
-            .Where(path => !errorPaths.Contains(path))
-            .OrderBy(p => p)
-            .ToArray();
-
-        foreach (var path in paths)
-        {
-            var hasLeft = left.Files.TryGetValue(path, out var l);
-            var hasRight = right.Files.TryGetValue(path, out var r);
-
-            entries.Add((hasLeft, hasRight) switch
-            {
-                (true, true) => ComparePair(path, l!, r!),
-                (true, false) => OnlyIn(path, l!, DeepVerificationStatus.OnlyInLeft),
-                (false, true) => OnlyIn(path, r!, DeepVerificationStatus.OnlyInRight),
-                _ => throw new InvalidOperationException("Deep verification path set contained no side.")
-            });
-        }
-
-        entries = entries.OrderBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(e => e.Status)
-            .ThenBy(e => e.Side)
-            .ToList();
-
-        return new DeepVerificationPairReport
-        {
-            PairId = pair.Id,
-            DisplayName = pair.DisplayName,
-            LeftRoot = pair.LeftPath,
-            RightRoot = pair.RightPath,
-            Summary = BuildSummary(entries),
-            Entries = entries
-        };
+        return DeepVerificationReportBuilder.BuildPair(pair, left.Files, right.Files, left.Errors.Concat(right.Errors));
     }
 
     private async Task<SideScan> ScanSideAsync(
@@ -113,7 +71,7 @@ public sealed class DeepVerificationService
         CancellationToken cancellationToken,
         IProgress<DeepVerificationProgress>? progress)
     {
-        var files = new Dictionary<RelativeFilePath, SideFile>(StringComparerAdapter.Instance);
+        var files = new Dictionary<RelativeFilePath, ManifestFileEntry>();
         var errors = new List<DeepVerificationEntry>();
         var processed = 0;
         var errorCount = 0;
@@ -125,7 +83,7 @@ public sealed class DeepVerificationService
 
             if (entry.IsError)
             {
-                errors.Add(ErrorEntry(entry.RelativePath, side, entry.Error));
+                errors.Add(DeepVerificationReportBuilder.ErrorEntry(entry.RelativePath, side, entry.Error));
                 errorCount++;
                 progress?.Report(new DeepVerificationProgress(
                     pairId, side, processed, errorCount, bytes, entry.RelativePath.Value));
@@ -138,12 +96,15 @@ public sealed class DeepVerificationService
                 try
                 {
                     var outcome = await _hashCalculator.ComputeAsync(entry.AbsolutePath, cancellationToken);
-                    files[entry.RelativePath] = new SideFile(
-                        entry.SizeBytes,
-                        entry.LastModifiedUtc,
-                        outcome.AlgorithmName,
-                        outcome.Hash,
-                        outcome.Status);
+                    files[entry.RelativePath] = new ManifestFileEntry
+                    {
+                        RelativePath = entry.RelativePath,
+                        SizeBytes = entry.SizeBytes,
+                        LastModifiedUtc = entry.LastModifiedUtc,
+                        ChecksumAlgorithm = outcome.AlgorithmName,
+                        Checksum = outcome.Hash,
+                        Status = outcome.Status
+                    };
                     processed++;
                     bytes += entry.SizeBytes;
                 }
@@ -153,19 +114,20 @@ public sealed class DeepVerificationService
                 }
                 catch (Exception ex)
                 {
-                    errors.Add(ErrorEntry(entry.RelativePath, side, ex.Message));
+                    errors.Add(DeepVerificationReportBuilder.ErrorEntry(entry.RelativePath, side, ex.Message));
                     errorCount++;
                     bytes += entry.SizeBytes;
                 }
             }
             else
             {
-                files[entry.RelativePath] = new SideFile(
-                    entry.SizeBytes,
-                    entry.LastModifiedUtc,
-                    null,
-                    null,
-                    FileStatus.Ok);
+                files[entry.RelativePath] = new ManifestFileEntry
+                {
+                    RelativePath = entry.RelativePath,
+                    SizeBytes = entry.SizeBytes,
+                    LastModifiedUtc = entry.LastModifiedUtc,
+                    Status = FileStatus.Ok
+                };
                 processed++;
                 bytes += entry.SizeBytes;
             }
@@ -181,7 +143,7 @@ public sealed class DeepVerificationService
         SideScan left,
         SideScan right)
     {
-        var paths = new HashSet<RelativeFilePath>(StringComparerAdapter.Instance);
+        var paths = new HashSet<RelativeFilePath>();
         foreach (var (path, leftFile) in left.Files)
         {
             if (right.Files.TryGetValue(path, out var rightFile) &&
@@ -194,133 +156,8 @@ public sealed class DeepVerificationService
         return paths;
     }
 
-    private static DeepVerificationEntry ComparePair(RelativeFilePath path, SideFile left, SideFile right)
-    {
-        if (left.Status == FileStatus.Unstable || right.Status == FileStatus.Unstable)
-        {
-            return Entry(path, DeepVerificationStatus.Unstable, left, right,
-                "At least one side changed while it was being hashed.");
-        }
-
-        var sameSize = left.SizeBytes == right.SizeBytes;
-        if (!sameSize)
-            return Entry(path, DeepVerificationStatus.Mismatched, left, right, "File sizes differ.");
-
-        var sameChecksum = !string.IsNullOrEmpty(left.Checksum)
-            && !string.IsNullOrEmpty(right.Checksum)
-            && string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase);
-
-        if (sameChecksum)
-            return Entry(path, DeepVerificationStatus.Matched, left, right, "Checksums match.");
-
-        return Entry(path, DeepVerificationStatus.Mismatched, left, right, "Checksums differ.");
-    }
-
-    private static DeepVerificationEntry OnlyIn(
-        RelativeFilePath path,
-        SideFile file,
-        DeepVerificationStatus status)
-    {
-        var side = status == DeepVerificationStatus.OnlyInLeft
-            ? DeepVerificationSide.Left
-            : DeepVerificationSide.Right;
-
-        return new DeepVerificationEntry
-        {
-            RelativePath = path.Value,
-            Status = status,
-            Side = side,
-            LeftSizeBytes = side == DeepVerificationSide.Left ? file.SizeBytes : null,
-            RightSizeBytes = side == DeepVerificationSide.Right ? file.SizeBytes : null,
-            LeftLastModifiedUtc = side == DeepVerificationSide.Left ? file.LastModifiedUtc : null,
-            RightLastModifiedUtc = side == DeepVerificationSide.Right ? file.LastModifiedUtc : null,
-            LeftChecksum = side == DeepVerificationSide.Left ? file.Checksum : null,
-            RightChecksum = side == DeepVerificationSide.Right ? file.Checksum : null,
-            ChecksumAlgorithm = file.AlgorithmName,
-            Message = side == DeepVerificationSide.Left
-                ? "File exists only on the left side."
-                : "File exists only on the right side."
-        };
-    }
-
-    private static DeepVerificationEntry Entry(
-        RelativeFilePath path,
-        DeepVerificationStatus status,
-        SideFile left,
-        SideFile right,
-        string message) => new()
-        {
-            RelativePath = path.Value,
-            Status = status,
-            Side = DeepVerificationSide.Both,
-            LeftSizeBytes = left.SizeBytes,
-            RightSizeBytes = right.SizeBytes,
-            LeftLastModifiedUtc = left.LastModifiedUtc,
-            RightLastModifiedUtc = right.LastModifiedUtc,
-            LeftChecksum = left.Checksum,
-            RightChecksum = right.Checksum,
-            ChecksumAlgorithm = left.AlgorithmName == right.AlgorithmName
-                ? left.AlgorithmName
-                : $"{left.AlgorithmName}/{right.AlgorithmName}",
-            Message = message
-        };
-
-    private static DeepVerificationEntry ErrorEntry(
-        RelativeFilePath path,
-        DeepVerificationSide side,
-        string? message) => new()
-        {
-            RelativePath = path.Value,
-            Status = DeepVerificationStatus.Error,
-            Side = side,
-            Message = string.IsNullOrWhiteSpace(message) ? "Unable to read or hash file." : message
-        };
-
-    private static DeepVerificationSummary BuildSummary(IReadOnlyCollection<DeepVerificationPairReport> pairs)
-    {
-        var summaries = pairs.Select(p => p.Summary).ToArray();
-        return new DeepVerificationSummary
-        {
-            PairCount = pairs.Count,
-            Matched = summaries.Sum(s => s.Matched),
-            Mismatched = summaries.Sum(s => s.Mismatched),
-            OnlyInLeft = summaries.Sum(s => s.OnlyInLeft),
-            OnlyInRight = summaries.Sum(s => s.OnlyInRight),
-            Unstable = summaries.Sum(s => s.Unstable),
-            Errors = summaries.Sum(s => s.Errors)
-        };
-    }
-
-    private static DeepVerificationSummary BuildSummary(IReadOnlyCollection<DeepVerificationEntry> entries) => new()
-    {
-        PairCount = 1,
-        Matched = entries.Count(e => e.Status == DeepVerificationStatus.Matched),
-        Mismatched = entries.Count(e => e.Status == DeepVerificationStatus.Mismatched),
-        OnlyInLeft = entries.Count(e => e.Status == DeepVerificationStatus.OnlyInLeft),
-        OnlyInRight = entries.Count(e => e.Status == DeepVerificationStatus.OnlyInRight),
-        Unstable = entries.Count(e => e.Status == DeepVerificationStatus.Unstable),
-        Errors = entries.Count(e => e.Status == DeepVerificationStatus.Error)
-    };
-
-    // Keeps discovered metadata and optional hash together for one side of verification.
-    private sealed record SideFile(
-        long SizeBytes,
-        DateTimeOffset LastModifiedUtc,
-        string? AlgorithmName,
-        string? Checksum,
-        FileStatus Status);
-
     // Keeps a verification scan's files and discovery errors distinct.
     private sealed record SideScan(
-        Dictionary<RelativeFilePath, SideFile> Files,
+        Dictionary<RelativeFilePath, ManifestFileEntry> Files,
         IReadOnlyList<DeepVerificationEntry> Errors);
-
-    // Compares path keys using the case-insensitive semantics expected by verification.
-    private sealed class StringComparerAdapter : IEqualityComparer<RelativeFilePath>
-    {
-        public static StringComparerAdapter Instance { get; } = new();
-
-        public bool Equals(RelativeFilePath? x, RelativeFilePath? y) => x?.Equals(y) ?? y is null;
-        public int GetHashCode(RelativeFilePath obj) => obj.GetHashCode();
-    }
 }

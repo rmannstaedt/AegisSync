@@ -9,9 +9,21 @@ public enum SyncPlanRowKind
     FolderTreeHeader
 }
 
+// A row can represent a file, an explicit directory action, or a displayed folder subtree.
+internal readonly record struct ReviewTarget(int PlanIndex, string Path, bool IsFolder)
+{
+    public static ReviewTarget Folder(int planIndex, string path) =>
+        new(planIndex, string.IsNullOrEmpty(path) ? "." : path, true);
+
+    public static ReviewTarget FromAction(PlanActionReviewViewModel action) =>
+        new(action.PlanIndex, action.RelativePath, action.IsTwoWayDirectory ||
+            action.Type is nameof(SyncActionType.CreateDirectory) or nameof(SyncActionType.RemoveEmptyDirectory));
+}
+
 // Projects sync plan into a row for WPF binding.
 public abstract partial class SyncPlanRowViewModel : ObservableObject
 {
+    internal abstract ReviewTarget Target { get; }
     public abstract SyncPlanRowKind Kind { get; }
 
     public bool IsFile => Kind == SyncPlanRowKind.File;
@@ -61,7 +73,7 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string StateHoverInfoText => "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
-    public virtual bool CanEditInclusion => Action?.IsTwoWay != true;
+    public virtual bool CanEditInclusion => Action?.AllowsSkip != false;
     public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
     public virtual ActionState? ExecutionState => Action?.ExecutionState;
     public virtual string ExecutionStateText => Action?.ExecutionStateText ?? "";
@@ -120,6 +132,10 @@ public sealed class FolderSummary
         CopyOverwrite = CountType(allActions, "CopyOverwrite");
         Verify = CountType(allActions, "Verify");
         Report = CountType(allActions, "Report");
+        HasUnresolvedChoices = allActions.Any(action => action.NeedsResolution);
+        AllowsSkip = allActions.All(action => action.AllowsSkip);
+        UsesLeftSide = allActions.Any(action => action.ReviewedSourceSide == "Left");
+        UsesRightSide = allActions.Any(action => action.ReviewedSourceSide == "Right");
         IncludedBytes = allActions
             .Where(a => a.IsIncluded)
             .Sum(a => a.ExpectedSizeBytes ?? 0);
@@ -127,6 +143,7 @@ public sealed class FolderSummary
     }
 
     public int DirectFiles { get; }
+    public bool AllowsSkip { get; }
     public int TotalFiles { get; }
     public int ChildFolders { get; }
     public int IncludedFiles { get; }
@@ -135,6 +152,9 @@ public sealed class FolderSummary
     public int CopyOverwrite { get; }
     public int Verify { get; }
     public int Report { get; }
+    public bool HasUnresolvedChoices { get; }
+    public bool UsesLeftSide { get; }
+    public bool UsesRightSide { get; }
     public long IncludedBytes { get; }
     public bool HasRightSideEntries { get; }
 
@@ -204,18 +224,19 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         Depth = depth;
         IsExpanded = isExpanded;
         Summary = summary;
-        IsRightToLeft = isRightToLeft;
+        IsRightToLeft = isTwoWay ? summary.UsesRightSide && !summary.UsesLeftSide : isRightToLeft;
         PlanIndex = planIndex;
         IsTwoWay = isTwoWay;
         ToggleExpandedCommand = new RelayCommand(() => toggleFolder(FolderKey));
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.FolderTreeHeader;
+    internal override ReviewTarget Target => ReviewTarget.Folder(PlanIndex, RelativeFolderPath);
     public string FolderKey { get; }
     public string RelativeFolderPath { get; }
     public int PlanIndex { get; }
     public bool IsTwoWay { get; }
-    public override bool CanEditInclusion => !IsTwoWay;
+    public override bool CanEditInclusion => Summary.AllowsSkip;
     public override int Depth { get; }
     public bool IsExpanded { get; }
     public FolderSummary Summary { get; }
@@ -230,11 +251,15 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
-    public override string Type => "CopyNew";
+    public override string Type => IsTwoWay
+        ? Summary.HasUnresolvedChoices ? "Unresolved" :
+            Summary.UsesLeftSide && Summary.UsesRightSide ? "MixedDirection" : nameof(SyncActionType.CopyNew)
+        : Summary.TotalFiles > 0 && Summary.Report == Summary.TotalFiles
+            ? nameof(SyncActionType.Report) : nameof(SyncActionType.CopyNew);
     public override bool IsRightToLeft { get; }
     public override string OperationToolTip => IsTwoWay
-        ? "Select this folder to apply a direction to its differing files and folders."
-        : "Apply this decision to every planned action currently shown in this folder.";
+        ? "Open the action menu to choose a direction for this folder's differences."
+        : "Open the action menu for the planned items shown in this folder.";
     public override bool IsIncluded
     {
         get => Summary.TotalFiles > 0 && Summary.IncludedFiles == Summary.TotalFiles;
@@ -273,6 +298,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.File;
     public override PlanActionReviewViewModel Action { get; }
+    internal override ReviewTarget Target => ReviewTarget.FromAction(Action);
     public override int Depth { get; }
     public override string ContainingFolderDisplayName { get; }
     public override string FolderPathLabel => string.IsNullOrWhiteSpace(Action.ParentPath) ? "Root folder" : Action.ParentPath;
@@ -300,14 +326,6 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override string OperationLabel => Action.OperationLabel;
     public override string OperationToolTip => Action.OperationToolTip;
     public override string HoverInfoText => Action.BuildHoverInfoText(ContainingFolderDisplayName);
-    public override bool HasExecutionState => Action.HasExecutionState;
-    public override ActionState? ExecutionState => Action.ExecutionState;
-    public override string ExecutionStateText => Action.ExecutionStateText;
-    public override string ExecutionStateTone => Action.ExecutionStateTone;
-    public override string ExecutionToolTip => Action.ExecutionToolTip;
-    public override bool ShowStateProgressBar => Action.ShowStateProgressBar;
-    public override double StateProgressPercent => Action.StateProgressPercent;
-
     public override bool IsIncluded
     {
         get => Action.IsIncluded;
@@ -335,6 +353,8 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         OnPropertyChanged(nameof(ReasonLabel));
         OnPropertyChanged(nameof(StateLabel));
     }
+
+    internal void DetachActionNotifications() => Action.PropertyChanged -= OnActionPropertyChanged;
 
     private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -422,11 +442,12 @@ public sealed record SyncPlanActionIdentity(
     string LeftRoot,
     string RightRoot,
     bool IsRightToLeft = false,
-    bool IsTwoWay = false)
+    bool IsTwoWay = false,
+    bool AllowsSkip = false)
 {
     public static SyncPlanActionIdentity Single(PlanResultDto plan) =>
         new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot,
-            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay));
+            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay), plan.AllowsSkip);
 }
 
 // Exposes sync plan review plan state and commands to WPF.
@@ -564,6 +585,9 @@ public partial class SyncPlanReviewViewModel : ObservableObject
             if (modes.Length > 1)
                 return "Folder pairs use different sync modes. Check each pair’s direction before approving.";
 
+            if (_plans.Any(plan => plan.Plan.AllowsSkip))
+                return "Review the direction of each planned change. Resolve any open conflicts before running.";
+
             if (_plans.Any(plan => plan.Plan.IsInitialTwoWayComparison))
                 return "Initial two-way comparison. Choose a direction for every difference before running.";
 
@@ -579,6 +603,10 @@ public partial class SyncPlanReviewViewModel : ObservableObject
 
     private string OneWayRunText(string mode)
     {
+        if (Actions.Any(action => action.IsIncluded && action.Type == nameof(SyncActionType.Report)) &&
+            !Actions.Any(action => action.IsIncluded && action.Type != nameof(SyncActionType.Report)))
+            return "Run records the included items in the report without changing files.";
+
         var direction = PlanReviewDisplayFormatter.IsRightToLeft(mode) ? "right to left" : "left to right";
         return Actions.Any(action => action.IsIncluded && action.IsMirrorAction)
             ? $"Run applies the included mirror changes from {direction}."

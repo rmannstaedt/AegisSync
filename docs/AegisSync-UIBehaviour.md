@@ -58,8 +58,8 @@ If a folder pair is saved in a named job, it is active for that job. Removing a 
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
-For one-way sync, the UI must make the authoritative side and direction clear. Copy arrows,
-side-by-side metadata, and removal labels in Review follow the direction of their folder pair.
+For one-way sync, the UI must make the saved default clear. Copy arrows, side-by-side metadata,
+and removal labels in Review reflect the resulting action, including any explicit direction choice.
 
 ## Prepare-run behaviour
 
@@ -158,18 +158,27 @@ should be shown in human-readable units such as KB, MB, or GB.
 The UI should allow filtering by action type, folder/location scope, reason, approval/status,
 conflict state, and error state. Filtering by internal folder-pair identity may be available in
 diagnostics or advanced details, but it should not be the primary way a user reviews the plan.
-The UI should show counts and byte totals for the current visible action set.
+The UI should show counts and byte totals for the current visible action set. Filters control
+display. Approval and execution use the full Review plan, including actions hidden by a filter.
 
 ### UI-PLAN-004 — Safe action editing only
 
-The UI permits only safe plan edits such as approve, skip, quarantine, rename incoming, or leave conflict unresolved.
+Before submission, select files or folders and click an action icon on one of the selected
+rows. The menu shows only the **Left to right**, **Right to left**, and **Two-way sync** icons.
+Their labels appear on hover and are available to assistive technology. The menu applies the
+choice to the selection across pairs. The saved direction supplies the defaults for other rows.
+The separate **–** button skips an item where available. Either direction chooses which side
+supplies the result, and **Two-way sync** uses the baseline comparison. Selecting a folder
+applies the direction or Skip to its contents, including nested items hidden by a filter. A later
+file choice applies only to that file. Review shows the resulting receiver, overwrite or removal.
+**Run** waits for remaining conflicts to be resolved.
 
-For two-way Review, selecting a file or folder enables **Left-to-right sync**,
-**Right-to-left sync**, and **Keep last modified**. File choices override folder choices.
-The selection and buttons are keyboard accessible. Review shows the resulting receiver,
-overwrite or removal. **Rescan** reloads the saved folder pairs and refreshes the Review revision. Equal
-modification times on different files keep a conflict open until a direction is chosen or the
-files are corrected. The combined **Run** button stays disabled while any conflict remains.
+Before submission, **Refresh** reloads the saved folder pairs and prepares a fresh revision.
+Items no longer eligible for Review disappear. Skip choices and applicable directions stay with
+the same paths and kinds in the same pair, including when a partial failure requires another
+Refresh. New differences use the saved defaults, including new items inside a previously edited
+folder. If a direction change could not prepare a Review revision, select it again after access
+is restored and the pair is visible. The operator approves the refreshed plan with **Run**.
 
 ### UI-PLAN-005 — Action reasons are visible
 

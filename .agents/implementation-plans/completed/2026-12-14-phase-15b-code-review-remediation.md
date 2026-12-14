@@ -25,8 +25,10 @@ From the repository root run `dotnet build AegisSync.slnx -c Release -m:1 -nodeR
 
 ## Final User Test Instructions
 
-**Installed and attended acceptance is pending.** Use disposable test data, consenting access to
-an idle Windows desktop and the same v0.95 beta Windows x64 kit on both machines. Preserve any
+**Installed acceptance is pending.** The owner reported both attended desktop smoke tests passed
+on v0.96 beta. Use disposable test data and the same acceptance kit on both machines. Check
+the [current handoff](../../context/HANDOFF.md) for the kit. The v0.95 commands below identify
+the earlier Phase 15B candidate. Preserve any
 previous evidence and let all jobs settle before replacing a role. Never remove live evidence to
 simulate a failure. The [acceptance guide](../../../docs/AegisSync-AcceptanceInstallation.md)
 covers role installation, pairing, credentials, protected settings, upgrades and removal.
@@ -50,7 +52,7 @@ covers role installation, pairing, credentials, protected settings, upgrades and
    Expect completed startup recovery, recent polls, two reachable spools and Idle on a quiet setup.
    Check the role accounts and actual restricted paths, including refusal of an unapproved path.
 2. Run a checksum two-way pair. Verify hashes and the published baseline. Set aside one present
-   root and create an empty folder in its place. Rescan must block without preselecting deletions.
+   root and create an empty folder in its place. Refresh must block without preselecting deletions.
    Restore the original folder. Separately test an absent folder on a reachable volume, Review,
    copy-back and conflict choices. Disconnecting the volume should block the scan.
 3. Switch Jobs rows while edits save before Cancel. The newly selected run must receive no command.
@@ -70,7 +72,18 @@ covers role installation, pairing, credentials, protected settings, upgrades and
    Use [the operator guide](../../../docs/AegisSync-Operations.md#preview-and-clear-setup).
    Stop the isolated test roles and restore the test environment per the installation guide.
 
-From the repository root, run the two desktop automation checks only during an attended session.
+On a build with the Review refresh fix, prepare a one-way job with two disposable pairs that
+both contain a folder with the same relative name. Skip one of those folders and re-include
+one of its files. Change a file outside AegisSync, add a file and remove one shown in Review.
+Select **Refresh** next to **Close**. Verify that surviving choices remain on the intended
+pair, the removed difference disappears and the new file appears with the fresh plan's default.
+Select several rows in a one-way pair and press the dash on a selected row. The selected items
+should be skipped. Open the action menu and check the three icons in order. In both one-way and
+two-way Review, test either direction and the double arrow.
+Check the resulting actions and unresolved conflicts, and confirm unrelated rows remain
+unchanged before clicking **Run**.
+
+To repeat the two desktop automation checks, run them from the repository root during an attended session.
 Use a fresh PowerShell window and close it afterward to end the opt-in setting.
 
 ```powershell

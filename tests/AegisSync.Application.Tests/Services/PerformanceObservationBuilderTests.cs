@@ -42,6 +42,75 @@ public sealed class PerformanceObservationBuilderTests
     }
 
     [Fact]
+    public async Task BuildAsync_TwoWayHistoryUsesOnlyTheActualApprovedRoute()
+    {
+        var plan = Plan(actionCount: 6, actionSizeBytes: 128 * MiB) with { SyncMode = SyncMode.TwoWay };
+        var left = plan.Actions.Select(action => WithSource(action, EndpointSide.Left)).ToArray();
+        var right = plan.Actions.Select(action => WithSource(action, EndpointSide.Right)).ToArray();
+        var leftPlan = plan with { Actions = left };
+        var rightPlan = plan with { Actions = right };
+        var mixedPlan = plan with { Actions = [.. left.Take(5), right[^1]] };
+        var skipOpposite = mixedPlan with { Actions = [.. left.Take(5), right[^1] with { Approval = PlanActionApproval.Ignore }] };
+
+        var leftSample = await Observe(leftPlan);
+        var rightSample = await Observe(rightPlan);
+        var mixed = await Observe(mixedPlan);
+        var skipped = await Observe(skipOpposite);
+
+        Assert.NotEqual(leftSample.Key, rightSample.Key);
+        Assert.Equal(leftSample.Key, skipped.Key);
+        Assert.Equal(5, skipped.CompletedFileActions);
+        Assert.Equal(6, mixed.CompletedFileActions);
+        Assert.Equal(@"H:\right", rightSample.Key.SourceRootIdentity);
+        Assert.Equal(@"C:\left", rightSample.Key.DestinationRootIdentity);
+        Assert.Equal(plan.RightEndpointId, rightSample.Key.SourceEndpointId);
+        Assert.Equal(plan.LeftEndpointId, rightSample.Key.DestinationEndpointId);
+        Assert.Equal(new PerformanceHistoryDescription(plan.RightRoot, plan.LeftRoot), rightSample.Description);
+        Assert.True(PerformanceHistoryPolicy.IsEligible(rightSample));
+        Assert.False(PerformanceHistoryPolicy.IsEligible(mixed));
+        Assert.False(PerformanceHistoryPolicy.IsEligible(leftSample with
+        {
+            Key = leftSample.Key with { SyncDirection = nameof(SyncMode.TwoWay) }
+        }));
+
+        async Task<PerformanceObservation> Observe(SyncPlan reviewed)
+        {
+            var log = new FakeActionEventLog();
+            await AppendCompletedActionsAsync(log, reviewed);
+            return Assert.Single(await new PerformanceObservationBuilder().BuildAsync(
+                Job(reviewed, log, "backup", "photos"), JobStatus.Completed));
+        }
+
+        static SyncAction WithSource(SyncAction action, EndpointSide source) =>
+            action with { TwoWayReview = new(source, false, false, null, "observation") };
+    }
+
+    [Fact]
+    public async Task ProgressAndTimingCountOnlyApprovedCopies()
+    {
+        var plan = Plan(5, MiB);
+        plan = plan with
+        {
+            Actions = [
+                plan.Actions[0],
+                plan.Actions[1] with { Approval = PlanActionApproval.Ignore },
+                plan.Actions[2] with { Approval = PlanActionApproval.RightToLeft },
+                plan.Actions[3] with { Approval = PlanActionApproval.LeftToRight },
+                plan.Actions[4] with { Type = SyncActionType.Report }
+            ]
+        };
+        Assert.Contains("unsupported approval", PlanExecutionAdmission.CheckShape(plan, endpointExecution: true)?.Message);
+        Assert.Equal(MiB, JobProgressCheckpoint.MeasureBacklog(plan).Bytes);
+
+        var log = new FakeActionEventLog();
+        await AppendCompletedActionsAsync(log, plan);
+        var observation = Assert.Single(await new PerformanceObservationBuilder().BuildAsync(
+            Job(plan, log, "backup", "photos"), JobStatus.Completed));
+        Assert.Equal(1, observation.CompletedFileActions);
+        Assert.Equal(MiB, observation.CopyBytes);
+    }
+
+    [Fact]
     public async Task BuildAsync_WithoutSavedProfileOrFolderPair_ReturnsNoObservations()
     {
         var log = new FakeActionEventLog();
@@ -99,6 +168,7 @@ public sealed class PerformanceObservationBuilderTests
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = actionSizeBytes,
+                ExpectedLastModifiedUtc = StartedAt,
                 ExpectedChecksumAlgorithm = "SHA-256"
             })
             .ToArray()

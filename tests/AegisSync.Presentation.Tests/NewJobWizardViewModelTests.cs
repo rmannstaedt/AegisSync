@@ -22,7 +22,7 @@ public sealed class NewJobWizardViewModelTests
         client.RunPreparationResultFactory = request =>
         {
             var requested = Assert.Single(request.FolderPairs);
-            var displayed = request.PreviousTwoWayReviews is null ? initial : resolved with { RightRoot = requested.RightPath };
+            var displayed = initial with { RightRoot = requested.RightPath };
             client.PlansByPath[displayed.PlanPath] = displayed;
             return PreparationResult(request, [displayed],
                 pairResults: [new(pair.Id, pair.DisplayName, requested.LeftPath, requested.RightPath, "Planned", displayed)]);
@@ -30,15 +30,16 @@ public sealed class NewJobWizardViewModelTests
         client.SavePlanApprovalRevision = _ => resolved;
         var vm = new NewJobWizardViewModel(client);
         await vm.StartRunFromProfileWithDeepVerifyAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
-        Assert.True(vm.ShowTwoWayReviewTools);
+        Assert.True(vm.CanChangeReviewActions);
         Assert.True(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
         await vm.SubmitAsync();
         Assert.Empty(client.Submissions);
 
         vm.PlanReviewStep.SelectedReviewRow = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
-        Assert.True(vm.ChooseTwoWayDirectionCommand.CanExecute("RightToLeft"));
-        await vm.ChooseTwoWayDirectionCommand.ExecuteAsync("RightToLeft");
+        var target = Assert.IsType<FileSyncRowViewModel>(vm.PlanReviewStep.SelectedReviewRow);
+        Assert.Contains(vm.GetReviewActionOptions([target]), option => option.Choice == ReviewActionChoice.RightToLeft);
+        await vm.ApplyReviewActionAsync([target], ReviewActionChoice.RightToLeft);
         var approval = Assert.Single(client.PlanApprovalCalls);
         Assert.Equal("initial", approval.PlanRevision);
         Assert.Equal("song.flac", Assert.Single(approval.TwoWayChoices!).Path);
@@ -50,14 +51,72 @@ public sealed class NewJobWizardViewModelTests
         {
             FolderPairs = [pair with { RightPath = correctedRoot }]
         };
-        await vm.RescanTwoWayCommand.ExecuteAsync(null);
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
         var rescanned = client.RunPreparationCalls.Last();
-        Assert.Equal("resolved", rescanned.PreviousTwoWayReviews![pair.Id].PlanRevision);
+        Assert.Empty(rescanned.PreviousTwoWayReviews!);
         var rescannedPair = Assert.Single(rescanned.FolderPairs);
         Assert.Equal(correctedRoot, rescannedPair.RightPath);
         Assert.Equal("Checksum", rescannedPair.CompareMode);
         Assert.Equal(correctedRoot, Assert.Single(vm.PlanReviewStep.Review.Plans).Plan.RightRoot);
-        Assert.True(vm.CanSubmit);
+        Assert.False(vm.CanSubmit);
+    }
+
+    [Fact]
+    public async Task ReviewActionAppliesToAllSelectedTwoWayFilesAndFoldersWithinTheirPairs()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var wizard = new NewJobWizardViewModel(client);
+        var first = Plan("music", @"D:\Music", @"H:\Music",
+            [Conflict("act-1", "album/first.flac"), Conflict("act-2", "album/second.flac"), Conflict("act-3", "outside.flac")]);
+        var second = Plan("photos", @"D:\Photos", @"H:\Photos",
+            [Conflict("act-1", "album/first.flac"), Conflict("act-2", "unselected.flac")]);
+        client.PlansByPath[first.PlanPath] = first;
+        client.PlansByPath[second.PlanPath] = second;
+        client.ProfilesByName["both"] = new ProfileDto("1", "two-pairs", "Both",
+            [Pair("music", "Music", first.LeftRoot, first.RightRoot) with { SyncMode = "TwoWay" },
+             Pair("photos", "Photos", second.LeftRoot, second.RightRoot) with { SyncMode = "TwoWay" }], []);
+        client.RunPreparationResultFactory = request => PreparationResult(request, [first, second], pairResults:
+            [new("music", "Music", first.LeftRoot, first.RightRoot, "Planned", first),
+             new("photos", "Photos", second.LeftRoot, second.RightRoot, "Planned", second)]);
+        await wizard.StartRunFromProfileAsync(new("both", @"C:\profiles\both.profile.json", "two-pairs", "Both", 2));
+        client.SavePlanApprovalRevision = plan => plan with
+        {
+            PlanPath = plan.PlanPath + ".revised",
+            PlanRevision = "new-revision",
+            Actions = plan.Actions.Select(action => client.PlanApprovalCalls.Last().TwoWayChoices!.Any(choice =>
+                    choice.IsFolder ? action.RelativePath.StartsWith(choice.Path + "/", StringComparison.Ordinal) :
+                    action.RelativePath == choice.Path)
+                ? action with { Type = "CopyOverwrite", NeedsResolution = false, ReviewedSourceSide = "Right" }
+                : action).ToArray()
+        };
+        var folder = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+            row => row.PlanIndex == 0 && row.RelativeFolderPath == "album");
+        var file = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>(),
+            row => row.Action.PlanIndex == 1 && row.Action.RelativePath == "album/first.flac");
+
+        await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.RightToLeft);
+
+        Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Equal(new TwoWayChoiceDto("album", true, "RightToLeft"), Assert.Single(client.PlanApprovalCalls[0].TwoWayChoices!));
+        Assert.Equal(new TwoWayChoiceDto("album/first.flac", false, "RightToLeft"),
+            Assert.Single(client.PlanApprovalCalls[1].TwoWayChoices!));
+        Assert.Equal(first.PlanPath, client.PlanApprovalCalls[0].PlanPath);
+        Assert.Equal(second.PlanPath, client.PlanApprovalCalls[1].PlanPath);
+        Assert.Equal(3, wizard.PlanReviewStep.Actions.Count(row => row.IsRightToLeft));
+        Assert.True(Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+            row => row.PlanIndex == 0 && row.RelativeFolderPath == "album").IsRightToLeft);
+        Assert.Equal(2, wizard.PlanReviewStep.Actions.Count(row => row.NeedsResolution));
+        Assert.False(wizard.CanSubmit);
+        Assert.Empty(client.Submissions);
+
+        await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.LeftToRight);
+        Assert.Equal(2, client.PlanApprovalCalls.Count);
+
+        static PlanActionDto Conflict(string id, string path) => new(id, path, "Report", "SyncConflict", 10,
+            NeedsResolution: true);
+        static PlanResultDto Plan(string name, string left, string right, PlanActionDto[] actions) =>
+            new($@"C:\scratch\{name}.json", left, right, "TwoWay", "Checksum", actions.Length, 0, 0, 0, actions.Length,
+                0, actions, PlanRevision: name);
     }
 
     [Fact]
@@ -75,11 +134,187 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.False(vm.CanSubmit);
         Assert.Equal("Preparation stopped.", vm.PreparationSummaryTitle);
-        Assert.True(vm.RescanTwoWayCommand.CanExecute(null));
+        Assert.True(vm.RefreshReviewCommand.CanExecute(null));
 
         client.RunPreparationResultFactory = request => PreparationResult(request, [plan],
             pairResults: [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan)]);
-        await vm.RescanTwoWayCommand.ExecuteAsync(null);
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+        Assert.True(vm.CanSubmit);
+    }
+
+    [Fact]
+    public async Task RefreshOneWayReviewKeepsFolderAndFileChoicesOnFreshRowsAndSubmitsTheirNewIds()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var music = Pair("music", "Music", @"D:\Music", @"H:\Music");
+        var photos = Pair("photos", "Photos", @"D:\Photos", @"H:\Photos");
+        client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [music, photos], []);
+        var pass = 0;
+        client.RunPreparationResultFactory = request =>
+        {
+            pass++;
+            if (pass == 2)
+                throw new IOException("The receiver is temporarily unavailable.");
+
+            var results = request.FolderPairs.Select(pair =>
+            {
+                var actions = pair.Id == "music"
+                    ? pass == 1
+                        ? new[] { Row("old-1", "album/keep.flac"), Row("old-2", "album/skip.flac"), Row("old-3", "gone.flac") }
+                        : new[] { Row("new-2", "album/skip.flac"), Row("new-1", "album/keep.flac"), Row("new-3", "album/new.flac") }
+                    : [Row($"{pass}-other", "album/skip.flac")];
+                var plan = new PlanResultDto($@"C:\scratch\{pair.Id}-{pass}.plan.json", pair.LeftPath, pair.RightPath,
+                    pair.SyncMode, pair.CompareMode, actions.Length, actions.Length, 0, 0, 0, actions.Length * 10,
+                    actions, PlanRevision: $"revision-{pass}");
+                client.PlansByPath[plan.PlanPath] = plan;
+                return new RunPreparationPairResultDto(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan);
+            }).ToArray();
+            return PreparationResult(request, results.Select(result => result.Plan!).ToArray(), pairResults: results);
+        };
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2));
+        Assert.True(vm.ShowRefreshReviewButton);
+        Assert.True(vm.RefreshReviewCommand.CanExecute(null));
+
+        var folder = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+            row => row.PlanIndex == 0 && row.RelativeFolderPath == "album");
+        Assert.Collection(vm.GetReviewActionOptions([folder]),
+            option => Assert.Equal((ReviewActionChoice.LeftToRight, true), (option.Choice, option.IsEnabled)),
+            option => Assert.Equal((ReviewActionChoice.RightToLeft, true), (option.Choice, option.IsEnabled)),
+            option => Assert.Equal((ReviewActionChoice.TwoWay, true), (option.Choice, option.IsEnabled)));
+        await vm.ApplyReviewActionAsync([folder], ReviewActionChoice.Skip);
+        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-2").IsSkipped);
+        vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-1").Approval = "Process";
+        vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-3").Approval = "Ignore";
+        vm.PlanReviewStep.FilterText = "keep.flac";
+
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+        Assert.False(vm.CanSubmit);
+        Assert.True(vm.RefreshReviewCommand.CanExecute(null));
+        client.ProfilesByName["backup"] = client.ProfilesByName["backup"] with { FolderPairs = [photos, music] };
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+        Assert.DoesNotContain(vm.PlanReviewStep.Actions, action => action.RelativePath == "gone.flac");
+        Assert.Equal("Ignore", vm.PlanReviewStep.Actions.Single(action => action.ActionId == "new-2").Approval);
+        Assert.All(vm.PlanReviewStep.Actions.Where(action => action.ActionId != "new-2"),
+            action => Assert.Equal("Process", action.Approval));
+        Assert.Empty(client.Submissions);
+        Assert.Empty(client.GroupSubmissions);
+
+        await vm.SubmitAsync();
+        var revised = Assert.Single(client.PlanApprovalCalls, request => request.PlanPath.Contains("music-3"));
+        Assert.Equal("revision-3", revised.PlanRevision);
+        Assert.Contains(revised.Actions, approval => approval.ActionId == "new-2" && approval.Approval == "Ignore");
+        Assert.Single(client.GroupSubmissions);
+        Assert.False(vm.ShowRefreshReviewButton);
+
+        static PlanActionDto Row(string id, string path) => new(id, path, "CopyNew", "MissingRight", 10);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshRetryKeepsLatestSkipAndUnavailablePairsReview(bool emptyIntermediatePlan)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var mirror = Pair("mirror", "Mirror", @"D:\Mirror", @"H:\Mirror") with { DeletePolicy = "Delete" };
+        var twoWay = Pair("two-way", "Two way", @"D:\TwoWay", @"H:\TwoWay") with { SyncMode = "TwoWay" };
+        client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [mirror, twoWay], []);
+        var pass = 0;
+        client.RunPreparationResultFactory = request =>
+        {
+            pass++;
+            var results = request.FolderPairs.Select(pair =>
+            {
+                var isMirror = pair.Id == mirror.Id;
+                if (!isMirror && pass is 2 or 3)
+                    return new RunPreparationPairResultDto(pair.Id, pair.DisplayName, pair.LeftPath,
+                        pair.RightPath, "SkippedFailed", null, "EndpointUnavailable", "Storage unavailable.");
+
+                PlanActionDto[] actions = isMirror && !(emptyIntermediatePlan && pass == 3)
+                    ? [new($"delete-{pass}", "keep-me.txt", "Delete", "MissingLeft", null, "Process", 10)]
+                    : [];
+                var plan = new PlanResultDto($@"C:\scratch\{pair.Id}-{pass}.plan.json", pair.LeftPath,
+                    pair.RightPath, pair.SyncMode, pair.CompareMode, actions.Length, 0, 0, 0, 0, 0,
+                    actions, PlanRevision: $"{pair.Id}-rev-{pass}");
+                return new RunPreparationPairResultDto(pair.Id, pair.DisplayName, pair.LeftPath,
+                    pair.RightPath, "Planned", plan);
+            }).ToArray();
+            return PreparationResult(request, results.Where(result => result.Plan is not null)
+                .Select(result => result.Plan!).ToArray(), pairResults: results);
+        };
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2));
+        if (emptyIntermediatePlan)
+            await vm.ApplyReviewActionAsync([Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>())],
+                ReviewActionChoice.Skip);
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+
+        Assert.False(vm.CanSubmit);
+        var removal = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
+        await vm.ApplyReviewActionAsync([removal], ReviewActionChoice.Skip);
+        Assert.True(Assert.Single(vm.PlanReviewStep.Actions).IsSkipped);
+
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+        Assert.False(vm.CanSubmit);
+        if (emptyIntermediatePlan)
+            Assert.Empty(vm.PlanReviewStep.Actions);
+        else
+            Assert.True(Assert.Single(vm.PlanReviewStep.Actions).IsSkipped);
+
+        client.ProfilesByName["backup"] = client.ProfilesByName["backup"] with { FolderPairs = [twoWay, mirror] };
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+
+        Assert.True(vm.CanSubmit);
+        var restored = Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal("delete-4", restored.ActionId);
+        var approval = Assert.Single(vm.PlanReviewStep.ToApprovalRequests().Single(
+            request => request.PlanRevision == "mirror-rev-4").Actions);
+        Assert.Equal(("delete-4", emptyIntermediatePlan ? "Process" : "Ignore"), (approval.ActionId, approval.Approval));
+        Assert.Equal("two-way-rev-1", client.RunPreparationCalls[^1].PreviousTwoWayReviews?[twoWay.Id].PlanRevision);
+        Assert.Empty(client.Submissions);
+        Assert.Empty(client.GroupSubmissions);
+    }
+
+    [Fact]
+    public async Task RefreshDoesNotExtendAFailedFolderDirectionChangeToANewDifference()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var pair = Pair("music", "Music", @"D:\Music", @"H:\Music");
+        client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [pair], []);
+        var pass = 0;
+        client.RunPreparationResultFactory = request =>
+        {
+            pass++;
+            if (pass == 2)
+                return PreparationResult(request, pairResults:
+                    [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "SkippedFailed",
+                        null, "EndpointUnavailable", "Storage unavailable.")]);
+
+            var old = new PlanActionDto($"old-{pass}", "album/keep.txt", "CopyNew", "MissingRight", 10);
+            PlanActionDto[] actions = pass == 1 ? [old] :
+                [old, new("new-3", "album/new.txt", "CopyNew", "MissingRight", 10)];
+            var plan = new PlanResultDto($@"C:\scratch\music-{pass}.json", pair.LeftPath, pair.RightPath,
+                pair.SyncMode, pair.CompareMode, actions.Length, actions.Length, 0, 0, 0, 10 * actions.Length, actions);
+            return PreparationResult(request, [plan], pairResults:
+                [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan)]);
+        };
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
+        await vm.ApplyReviewActionAsync([Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>())],
+            ReviewActionChoice.Skip);
+
+        var folder = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+            row => row.RelativePath == "album");
+        await vm.ApplyReviewActionAsync([folder], ReviewActionChoice.RightToLeft);
+        Assert.False(vm.CanSubmit);
+        Assert.Contains(Assert.Single(client.RunPreparationCalls[1].FolderPairs).DirectionChoices!,
+            choice => choice.Path == "album" && choice.IsFolder && choice.Choice == "RightToLeft");
+
+        await vm.RefreshReviewCommand.ExecuteAsync(null);
+
+        Assert.Null(Assert.Single(client.RunPreparationCalls[2].FolderPairs).DirectionChoices);
+        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-3").IsSkipped);
+        Assert.False(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "new-3").IsSkipped);
         Assert.True(vm.CanSubmit);
     }
 

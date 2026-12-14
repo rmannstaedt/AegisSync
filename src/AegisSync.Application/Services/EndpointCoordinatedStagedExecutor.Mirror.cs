@@ -41,7 +41,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             }
         }
 
-        actions = await KeepParentsOfSkippedItemsAsync(job, actions, cancellationToken);
+        actions = await KeepParentsOfRetainedItemsAsync(job, actions, cancellationToken);
         if (actions.Count == 0)
             return;
 
@@ -97,13 +97,18 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         }
     }
 
-    private async Task<IReadOnlyList<SyncAction>> KeepParentsOfSkippedItemsAsync(JobHandle job,
+    private async Task<IReadOnlyList<SyncAction>> KeepParentsOfRetainedItemsAsync(JobHandle job,
         IReadOnlyList<SyncAction> actions, CancellationToken cancellationToken)
     {
         var retainedParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var skipped in job.Plan.Actions.Where(action => action.Approval == PlanActionApproval.Ignore && MirrorActions.IsRemoval(action)))
+        // Earlier beta builds could save a reported destination extra in an approved Mirror plan.
+        // Preserve the item's parent folders when executing or resuming that plan.
+        foreach (var retained in job.Plan.Actions.Where(action =>
+                     action.Approval == PlanActionApproval.Ignore && MirrorActions.IsRemoval(action) ||
+                     job.Plan.SyncMode.IsOneWay() && action.Type == SyncActionType.Report &&
+                     action.Reason == job.Plan.SourceSide.MissingReason()))
         {
-            var path = skipped.RelativePath.Value;
+            var path = retained.RelativePath.Value;
             for (var index = path.LastIndexOf('/'); index >= 0; index = path.LastIndexOf('/'))
             {
                 path = path[..index];
@@ -116,7 +121,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         {
             if (action.Type == SyncActionType.RemoveEmptyDirectory && retainedParents.Contains(action.RelativePath.Value))
                 await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                    "Kept this folder because an item inside it was skipped in Review.",
+                    "Kept this folder because Review retained an item inside it.",
                     MirrorActions.EventDetails(job.Plan, retainedParent: true), cancellationToken);
             else
                 changed.Add(action);

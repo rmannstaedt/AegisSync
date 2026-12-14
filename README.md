@@ -67,11 +67,13 @@ terminal completed or failed result artifact.
 ## Key safety principles
 
 - Sync plans are generated and reviewed before execution.
-- The authoritative side is not modified in one-way sync.
+- A one-way pair supplies the default direction. An explicit Review choice can change the
+  direction for selected items. Each approved action identifies the side it will change.
 - Destructive operations require explicit planned actions and approval before execution.
 - Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another
   machine or backup set.
-- Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
+- Fast compare uses file size and modified time when it has metadata alone. Matching content hashes
+  and sizes establish a match regardless of timestamps.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
 - Endpoint work requires a signed trusted-orchestrator request and terminal endpoint-work result

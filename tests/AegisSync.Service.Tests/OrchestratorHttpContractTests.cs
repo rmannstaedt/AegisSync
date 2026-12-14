@@ -1330,6 +1330,45 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task GetJob_TwoWayHistoryOnlySeedsTheMatchingApprovedRoute()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        var left = CopyPlan("history-left", "history.bin", bytes) with { SyncMode = SyncMode.TwoWay };
+        var action = Assert.Single(left.Actions);
+        left = left with { Actions = [action with { TwoWayReview = new(EndpointSide.Left, false, false, null, "left") }] };
+        var right = left with
+        {
+            RunIdCandidate = "history-right",
+            Actions = [action with { TwoWayReview = new(EndpointSide.Right, false, false, null, "right") }]
+        };
+        var rightKey = Assert.IsType<PerformanceHistoryKey>(PerformanceHistoryKeyBuilder.TryBuild(right, "backup", "photos"));
+        var historyStore = new JsonPerformanceHistoryStore(host.ProfilesFolder, new SystemClock());
+        await historyStore.SaveObservationAsync(Observation(rightKey, bytes, 10, 20), CancellationToken.None);
+        var leftJob = await host.JobStore.CreateJobAsync(left, profileId: "backup", folderPairId: "photos");
+        var rightJob = await host.JobStore.CreateJobAsync(right, profileId: "backup", folderPairId: "photos");
+        var restartedStore = new FileSystemJobStore(host.JobsRoot, new SystemClock());
+        Assert.Equal(rightKey, (await restartedStore.ReadProgressAsync(rightJob.RunId))?.HistoryKey);
+
+        Assert.Equal(ProgressEstimateSource.None, (await client.GetJobAsync(leftJob.RunId))?.ExecutionProgress?.EtaEstimateSource);
+        Assert.Equal(ProgressEstimateSource.Historical, (await client.GetJobAsync(rightJob.RunId))?.ExecutionProgress?.EtaEstimateSource);
+
+        // Simulate the persisted history and checkpoint from before directional attribution.
+        foreach (var path in new[] { Path.Combine(rightJob.JobFolder, "progress.json"),
+                     Path.Combine(host.ProfilesFolder, "performance", "backup.performance.json") })
+        {
+            var json = await File.ReadAllTextAsync(path);
+            Assert.Contains(rightKey.SyncDirection, json);
+            await File.WriteAllTextAsync(path, json.Replace(rightKey.SyncDirection, nameof(SyncMode.TwoWay), StringComparison.Ordinal));
+        }
+
+        var legacy = rightKey with { SyncDirection = nameof(SyncMode.TwoWay) };
+        Assert.NotNull(await historyStore.TryLoadAsync(legacy, CancellationToken.None));
+        Assert.Equal(ProgressEstimateSource.None, (await client.GetJobAsync(rightJob.RunId))?.ExecutionProgress?.EtaEstimateSource);
+    }
+
+    [Fact]
     public async Task GetJob_CorruptHistory_DoesNotBlockExecutionProgress()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

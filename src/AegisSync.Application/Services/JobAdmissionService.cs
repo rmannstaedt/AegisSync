@@ -87,7 +87,9 @@ public sealed class JobAdmissionService(
         // Under the profile writer's gate and after checking any committed receipt.
         for (var index = 0; index < plans.Count; index++)
             await RequireCurrentMirrorAsync(plans[index], items[index], ct);
-        if (previous is not null && !previous.Group.Children.SequenceEqual(children))
+        // A staged receipt can outlive an upgrade to performance history attribution.
+        if (previous is not null &&
+            !previous.Group.Children.Select(IgnoreHistoryKey).SequenceEqual(children.Select(IgnoreHistoryKey)))
             throw new InvalidDataException("Staged group admission does not match the reviewed child plans.");
 
         var group = previous?.Group ?? await groups.PrepareAdmissionAsync(groupId, fingerprint, children, ct);
@@ -112,6 +114,11 @@ public sealed class JobAdmissionService(
         await groups.CommitAdmissionAsync(groupId, ct);
         return Receipt(group);
     }
+
+    private static JobGroupChildRecord IgnoreHistoryKey(JobGroupChildRecord child) =>
+        child.QueuedProgress is { } progress
+            ? child with { QueuedProgress = progress with { HistoryKey = null } }
+            : child;
 
     private async Task<JobGroupAdmission?> FindMatchingAdmissionAsync(string groupId, string fingerprint, CancellationToken ct)
     {
@@ -230,7 +237,7 @@ public sealed class JobAdmissionService(
                 var profile = await service.ReadDefinitionAsync(definition.Key, ct);
                 var required = profile.FolderPairs.Where(pair => pair.IsEnabled && pair.SyncMode == SyncMode.TwoWay)
                     .Select(pair => pair.Id).ToHashSet(StringComparer.Ordinal);
-                if (!required.SetEquals(definition.Select(entry => entry.item.FolderPairId!)))
+                if (!required.IsSubsetOf(definition.Select(entry => entry.item.FolderPairId!)))
                     throw new JobAdmissionException("two-way-combined-review-required",
                         "Submit the reviewed plans for every enabled two-way pair in the saved job.");
             }

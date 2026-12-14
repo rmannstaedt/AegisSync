@@ -86,7 +86,8 @@ public sealed class WizardEngineService
 
     public async Task<PlanResultDto> PlanTwoWayAsync(FolderPair pair, string? definitionId,
         string leftManifest, string rightManifest, PlanApprovalRequestDto? previous,
-        WizardWorkspaceOptions workspace, CancellationToken ct)
+        WizardWorkspaceOptions workspace, CancellationToken ct,
+        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null)
     {
         var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
         var left = await _manifestReader.ReadAsync(leftManifest, ct);
@@ -99,7 +100,7 @@ public sealed class WizardEngineService
             if (earlier is not null && PlanExecutionAdmission.CheckRevision(earlier, previous.PlanRevision) is not null)
                 earlier = null;
         }
-        var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct);
+        var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct, defaults, directions);
         return await WriteReviewAsync(plan, workspace, ct);
     }
 

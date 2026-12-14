@@ -2245,6 +2245,100 @@ public sealed class WizardStepViewModelsTests
         Assert.False(folder.IsSkipped);
     }
 
+    [Theory]
+    [InlineData("Text")]
+    [InlineData("Type")]
+    [InlineData("Reason")]
+    [InlineData("Decision")]
+    public void PlanReviewStep_SkipsTheEntireFolderRegardlessOfFilter(string filter)
+    {
+        var vm = new PlanReviewStepViewModel();
+        var plan = new PlanResultDto("plan", "L", "R", "OneWayLeftToRight", "Checksum", 3, 0, 0, 0, 0, 0,
+            [new("dir", "album", "RemoveEmptyDirectory", "MissingLeft", null),
+             new("child", "album/nested/draft.txt", "CopyNew", "MissingRight", 1, Approval: "Ignore"),
+             new("sibling", "album-two/keep.txt", "Delete", "MissingLeft", 1)]);
+        vm.LoadCombined(
+        [
+            new(0, "a", "Pair A", plan),
+            new(1, "b", "Pair B", plan with { PlanPath = "other", LeftRoot = "L2", RightRoot = "R2" })
+        ]);
+        switch (filter)
+        {
+            case "Text": vm.FilterText = "draft"; break;
+            case "Type": vm.TypeFilter = "CopyNew"; break;
+            case "Reason": vm.ReasonFilter = "MissingRight"; break;
+            case "Decision": vm.ApprovalFilter = "Ignore"; break;
+        }
+
+        var target = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+            row => row.PlanIndex == 0 && row.RelativePath == "album");
+        vm.ApplyApprovalToRows([target], "Ignore");
+
+        Assert.All(vm.Actions.Where(action => action.PlanIndex == 0 && action.ActionId is "dir" or "child"),
+            action => Assert.True(action.IsSkipped));
+        Assert.False(vm.Actions.Single(action => action.PlanIndex == 0 && action.ActionId == "sibling").IsSkipped);
+        Assert.False(vm.Actions.Single(action => action.PlanIndex == 1 && action.ActionId == "dir").IsSkipped);
+    }
+
+    [Fact]
+    public void PlanReviewStep_ReplacedRowsReleaseTheirActionSubscriptions()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new("plan", "L", "R", "OneWayLeftToRight", "Checksum", 1, 1, 0, 0, 0, 1,
+            [new("copy", "album/song.txt", "CopyNew", "MissingRight", 1)]));
+        var obsolete = new List<FileSyncRowViewModel>();
+        var obsoleteNotifications = 0;
+        for (var cycle = 0; cycle < 50; cycle++)
+        {
+            var oldRow = Assert.Single(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+            obsolete.Add(oldRow);
+            oldRow.PropertyChanged += (_, _) => obsoleteNotifications++;
+            vm.FilterText = "hidden";
+            vm.FilterText = "";
+        }
+
+        var current = Assert.Single(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+        var currentNotifications = 0;
+        current.PropertyChanged += (_, _) => currentNotifications++;
+        var action = current.Action;
+        action.ApplyExecutionEvent(new ActionEventDto(0, "copy", DateTimeOffset.UtcNow,
+            ActionState.Approved, ActionState.CopyingToStaging, null));
+        Assert.True(currentNotifications > 0);
+        Assert.Equal(0, obsoleteNotifications);
+
+        vm.Reset();
+        var before = currentNotifications;
+        action.ApplyExecutionEvent(new ActionEventDto(1, "copy", DateTimeOffset.UtcNow,
+            ActionState.CopyingToStaging, ActionState.Finalized, null));
+        Assert.Equal(before, currentNotifications);
+        Assert.Equal(0, obsoleteNotifications);
+        Assert.Equal(50, obsolete.Count);
+    }
+
+    [Fact]
+    public void PlanReviewStep_SkipAppliesToTheSelectedFolderActionAndItsContents()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new(@"C:\Jobs\mirror.json", @"C:\Left", @"D:\Right",
+            "OneWayLeftToRight", "Checksum", 3, 0, 0, 0, 0, 0,
+            [new("folder", "extra", "RemoveEmptyDirectory", "MissingLeft", null),
+             new("child", "extra/keep.txt", "Delete", "MissingLeft", null),
+             new("other", "other.txt", "Delete", "MissingLeft", null)]));
+
+        var folder = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(), row => row.RelativePath == "extra");
+        vm.ApplyApprovalToRows([folder], "Ignore");
+
+        var updated = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(), row => row.RelativePath == "extra");
+        Assert.True(updated.IsSkipped);
+        Assert.True(vm.Actions.Single(action => action.ActionId == "folder").IsSkipped);
+        Assert.True(vm.Actions.Single(action => action.ActionId == "child").IsSkipped);
+        Assert.False(vm.Actions.Single(action => action.ActionId == "other").IsSkipped);
+        vm.ApplyApprovalToRows([updated], "Process");
+        Assert.All(vm.Actions, action => Assert.True(action.IsIncluded));
+        Assert.Equal("RemoveEmptyDirectory", vm.Actions.Single(action => action.ActionId == "folder").Type);
+        Assert.Equal("Delete", vm.Actions.Single(action => action.ActionId == "child").Type);
+    }
+
     [Fact]
     public void PlanReviewStep_TreeMode_BuildsFolderHeadersAndFileRows()
     {
@@ -2738,7 +2832,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("<1 KB", row.RightSubtext);
         Assert.Equal("TXT", row.FileKindLabel);
         Assert.Equal("!", row.OperationGlyph);
-        Assert.Equal("Report only", row.OperationLabel);
+        Assert.Equal("Report", row.OperationLabel);
         Assert.Equal("Missing: left", row.ReasonLabel);
         Assert.Contains("keeps the existing file in place", row.ReasonHoverInfoText);
     }
@@ -2789,7 +2883,7 @@ public sealed class WizardStepViewModelsTests
     {
         var vm = new PlanReviewStepViewModel();
         Assert.Equal(
-            ["All", "Copy new", "Overwrite", "Verify", "Report only"],
+            ["All", "Copy new", "Overwrite", "Verify", "Report"],
             vm.TypeFilters.Select(f => f.Label).ToArray());
 
         vm.Load(new PlanResultDto(

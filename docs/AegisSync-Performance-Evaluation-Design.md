@@ -1122,6 +1122,10 @@ in-flight timing out of long-term history until its outcome is known. A differen
 transfer mode, hash algorithm, or incompatible timing schema starts with fresh live data.
 History schema 2 retains a bounded window of run IDs and a retirement boundary for older observations.
 A replayed contribution cannot change the matching route's sample twice.
+For managed two-way plans, the approved copies determine the source and receiver for ETA history.
+Runs with one copy direction can seed later runs on that route. Mixed directions retain measured
+totals for the run report and use live estimates. Older undirected two-way history remains readable
+and is excluded from ETA seeding.
 
 ### 28.4 Serve a cached projection
 

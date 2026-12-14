@@ -20,7 +20,7 @@ public sealed class EndpointDeepVerificationServiceTests
         reader.Documents["imported/photos-Left.manifest.jsonl"] = Manifest(
             "photos",
             @"D:\Photos",
-            ("same.txt", 4, "same"),
+            ("Same.txt", 4, "same"),
             ("different.txt", 4, "left"),
             ("size-different.txt", 4, null),
             ("left-only.txt", 4, "left-only"));
@@ -45,8 +45,8 @@ public sealed class EndpointDeepVerificationServiceTests
         Assert.False(metadataRight.Hash);
         Assert.False(hashLeft.Hash);
         Assert.False(hashRight.Hash);
-        Assert.Equal(["different.txt", "same.txt"], Assert.Single(hashLeft.Roots).HashRelativePaths);
-        Assert.Equal(["different.txt", "same.txt"], Assert.Single(hashRight.Roots).HashRelativePaths);
+        Assert.Equal(["different.txt", "Same.txt"], Assert.Single(hashLeft.Roots).HashRelativePaths);
+        Assert.Equal(["different.txt", "Same.txt"], Assert.Single(hashRight.Roots).HashRelativePaths);
         var left = hashLeft;
         var right = hashRight;
         Assert.Equal("firebird", left.EndpointId.Value);
@@ -62,6 +62,11 @@ public sealed class EndpointDeepVerificationServiceTests
         Assert.Equal(1, report.Summary.OnlyInLeft);
         Assert.Equal(1, report.Summary.OnlyInRight);
         Assert.Equal(4, report.Summary.Problems);
+        var matched = Assert.Single(Assert.Single(report.Pairs).Entries,
+            entry => entry.Status == DeepVerificationStatus.Matched);
+        Assert.Equal("Same.txt", matched.RelativePath);
+        Assert.Equal(DeepVerificationSide.Both, matched.Side);
+        Assert.Equal("SHA-256", matched.ChecksumAlgorithm);
     }
 
     [Fact]

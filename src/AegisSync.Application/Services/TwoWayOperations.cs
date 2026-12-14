@@ -31,7 +31,8 @@ public static class TwoWayOperations
             var receiver = ManagedEndpointRoles.ForSide(side.Opposite());
             routes.Add(new(PreparationRootOperation.For(Scan(plan.RunIdCandidate, side, settling: false), 0).Value, endpoint.Value));
             routes.Add(new(PreparationRootOperation.For(Scan(plan.RunIdCandidate, side, settling: true), 0).Value, endpoint.Value));
-            var actions = plan.Actions.Where(action => action.TwoWayReview?.SourceSide == side).ToArray();
+            var actions = plan.Actions.Where(action => PlanExecutionAdmission.IsApprovedWrite(action) &&
+                action.TwoWayReview?.SourceSide == side).ToArray();
             if (actions.Any(action => action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite))
             {
                 routes.Add(new(Copy(plan.RunIdCandidate, side, onSource: true).Value, endpoint.Value));

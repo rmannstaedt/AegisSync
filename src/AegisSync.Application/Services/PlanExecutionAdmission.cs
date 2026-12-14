@@ -266,9 +266,12 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     internal static bool ReservesPaths(SyncPlan plan) => plan.SyncMode == SyncMode.TwoWay || HasDestinationWrites(plan);
 
-    internal static bool IsApprovedWrite(SyncAction action) =>
+    internal static bool IsApprovedCopy(SyncAction action) =>
         action.Approval == PlanActionApproval.Process &&
-        (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite || MirrorActions.IsMirrorAction(action));
+        action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
+
+    internal static bool IsApprovedWrite(SyncAction action) =>
+        IsApprovedCopy(action) || MirrorActions.IsApproved(action);
 
     private static PlanAdmissionRejection? CheckTwoWayShape(SyncPlan plan, bool endpointExecution)
     {
@@ -283,8 +286,12 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var action in plan.Actions)
         {
+            var approvedWrite = IsApprovedWrite(action);
+            var reviewedNoWrite = plan.ReviewedDeletePolicy is not null &&
+                (action.Approval == PlanActionApproval.Ignore ||
+                 action.Approval == PlanActionApproval.Process && action.Type == SyncActionType.Report);
             if (action.TwoWayReview?.SourceSide is not (EndpointSide.Left or EndpointSide.Right) ||
-                !IsApprovedWrite(action) || !Enum.IsDefined(action.Reason) ||
+                (!approvedWrite && !reviewedNoWrite) || !Enum.IsDefined(action.Reason) ||
                 !EndpointJobLayout.IsSafeSegment(action.ActionId) || !ids.Add(action.ActionId) ||
                 action.RelativePath is null || !paths.Add(action.RelativePath))
                 return Invalid("A two-way action is missing a unique reviewed path, direction or approval.");
@@ -293,6 +300,8 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 (action.RelativePath == RelativeFilePath.ConfiguredRoot ? !directory :
                     action.RelativePath.Value.Split('/').Any(part => !EndpointJobLayout.IsSafeSegment(part))))
                 return Invalid("A two-way action uses an invalid file or directory path.");
+            if (!approvedWrite)
+                continue;
             if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite &&
                 (action.ExpectedSizeBytes is null or < 0 || action.ExpectedLastModifiedUtc is null ||
                  !MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm)))

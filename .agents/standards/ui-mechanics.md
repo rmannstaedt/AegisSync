@@ -34,9 +34,14 @@ verification, endpoint finalization, durable job execution, or resume logic.
 - Large tree reviews should provide folder-structured modes, explicit missing-side markers,
   detachable inspection, and keyboard navigation for row selection and folder collapse/expand.
 - Safe edits include approve, skip, quarantine, rename incoming, or mark conflict unresolved.
-- Two-way Review offers file and folder direction choices. Individual choices override a folder
-  choice. The combined run waits for resolved conflicts, and Rescan binds new approval to the
-  refreshed plan revision.
+- The Review action menu shows three direction icons with hover labels. The saved direction
+  supplies the defaults. The selection can use either direction or the baseline comparison.
+  The separate dash skips items where available. Folder choices apply to all eligible descendants,
+  even under a filter or collapsed folder. A later file choice overrides its folder choice.
+  The combined run waits for resolved conflicts.
+- Refresh compares the current folders before submission. It carries applicable choices within
+  each pair to the new revision, including after a partial failure. New differences use the saved
+  job default even inside a previously edited folder.
 - Avoid ambiguous “keep both” wording.
 
 ## Execution and progress behaviour

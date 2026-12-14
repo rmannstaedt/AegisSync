@@ -12,13 +12,14 @@ public sealed class TwoWayRunVerification(
         var observations = await ObserveBothAsync(job, snapshot, settling: false, ct);
         if (observations[0].Header.ObservedRoot != snapshot.Left.Header.ObservedRoot ||
             observations[1].Header.ObservedRoot != snapshot.Right.Header.ObservedRoot)
-            throw new InvalidDataException("One of the two-way roots changed after Review. Rescan before running.");
+            throw new InvalidDataException("One of the two-way roots changed after Review. Select Refresh in Review before running.");
         return snapshot;
     }
 
     internal async Task<TwoWaySnapshot> BindCreatedRootsAsync(JobHandle job, TwoWaySnapshot snapshot, CancellationToken ct)
     {
-        foreach (var action in job.Plan.Actions.Where(a => a.Type == SyncActionType.CreateDirectory &&
+        foreach (var action in job.Plan.Actions.Where(a => PlanExecutionAdmission.IsApprovedWrite(a) &&
+                     a.Type == SyncActionType.CreateDirectory &&
                      a.RelativePath == RelativeFilePath.ConfiguredRoot))
         {
             var left = TwoWayOperations.SourceFor(job.Plan, action) == EndpointSide.Right;
@@ -37,7 +38,7 @@ public sealed class TwoWayRunVerification(
         var captured = await store.ReadReviewAsync(job.Plan.TwoWayReview!.SnapshotId, ct);
         var current = await store.ReadCurrentAsync(captured.Metadata.Binding, ct);
         if (current?.Metadata.Id != captured.Metadata.PreviousGeneration)
-            throw new InvalidDataException("The baseline changed before verified settlement. Rescan the pair.");
+            throw new InvalidDataException("The baseline changed before verified settlement. Select Refresh in Review.");
         if (await store.FindSettlementAsync(generation, ct) is { } saved)
         {
             CheckSettlementIdentity(job, generation, captured, saved);
@@ -71,7 +72,8 @@ public sealed class TwoWayRunVerification(
         if (settled.Metadata.Id != id || settled.Metadata.SettlementRunId != job.RunId ||
             settled.Metadata.Binding != captured.Metadata.Binding ||
             settled.Metadata.PreviousGeneration != captured.Metadata.PreviousGeneration ||
-            settled.Metadata.CompareMode != captured.Metadata.CompareMode)
+            settled.Metadata.CompareMode != captured.Metadata.CompareMode ||
+            settled.Metadata.Defaults != captured.Metadata.Defaults)
             throw new InvalidDataException("Stored settlement evidence does not belong to the approved run.");
     }
 
@@ -88,6 +90,7 @@ public sealed class TwoWayRunVerification(
         var expectedOperation = PreparationRootOperation.For(operation, 0);
         var allHashes = settling && job.Plan.CompareMode == CompareMode.Checksum;
         var copyPaths = settling && !allHashes ? job.Plan.Actions.Where(action =>
+                PlanExecutionAdmission.IsApprovedWrite(action) &&
                 action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite &&
                 TwoWayOperations.SourceFor(job.Plan, action).Opposite() == side)
             .Select(action => action.RelativePath.Value).ToArray() : null;
@@ -129,7 +132,8 @@ public sealed class TwoWayRunVerification(
             throw new InvalidDataException($"The {side} root changed during the run. The verified baseline was retained.");
 
         var copies = new HashSet<RelativeFilePath>();
-        foreach (var action in plan.Actions.Where(action => TwoWayOperations.SourceFor(plan, action).Opposite() == side))
+        foreach (var action in plan.Actions.Where(action => PlanExecutionAdmission.IsApprovedWrite(action) &&
+                     TwoWayOperations.SourceFor(plan, action).Opposite() == side))
         {
             switch (action.Type)
             {
@@ -161,7 +165,7 @@ public sealed class TwoWayRunVerification(
                 !TwoWayInventory.Matches(entry.Value, file, CompareMode.Fast) ||
                 ((copies.Contains(entry.Key) || plan.CompareMode == CompareMode.Checksum) &&
                  !TwoWayInventory.Matches(entry.Value, file, CompareMode.Checksum))))
-            throw new InvalidDataException($"The verified {side} inventory differs from the approved result. Rescan the pair.");
+            throw new InvalidDataException($"The verified {side} inventory differs from the approved result. Select Refresh in Review.");
     }
 
     private void CheckArtifactRootOverlap(SyncPlan plan)

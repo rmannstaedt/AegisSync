@@ -199,7 +199,7 @@ public sealed class OrchestratorStatusQueries(
 
     private async Task<PerformanceHistoryRecord?> LoadHistoryAsync(PerformanceHistoryKey? key, CancellationToken ct)
     {
-        if (key is null)
+        if (key is null || !PerformanceHistoryPolicy.CanUseForHistory(key))
             return null;
         try { return await historyStore.TryLoadAsync(key, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return null; }

@@ -103,14 +103,12 @@ public sealed record JobProgressCheckpoint(
         var backlog = new PhaseBacklog();
         foreach (var action in plan.Actions)
         {
-            if (RunnableCopy(action))
+            if (PlanExecutionAdmission.IsApprovedCopy(action))
                 backlog = backlog.Adjust(Math.Max(0, action.ExpectedSizeBytes ?? 0), 1);
         }
         return backlog;
     }
 
-    internal static bool RunnableCopy(SyncAction action) =>
-        action.Approval != PlanActionApproval.Ignore && action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 }
 
 // Tracks observed work and timing for one live execution phase.

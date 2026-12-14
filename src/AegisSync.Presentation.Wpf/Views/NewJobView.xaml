@@ -79,6 +79,31 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="ReviewDirectionMenuItemStyle" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#00A83B" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="HitArea" Width="40" Height="26" Background="Transparent">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="HitArea" Property="Background"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PlanTreeExpanderButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="18" />
             <Setter Property="Height" Value="18" />
@@ -1533,7 +1558,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Action" Width="106">
+                            <DataGridTemplateColumn Header="Action" Width="88">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}" />
                                 </DataGridTemplateColumn.CellStyle>
@@ -1544,58 +1569,58 @@
                                                         Orientation="Horizontal"
                                                         HorizontalAlignment="Center"
                                                         ToolTip="{Binding OperationToolTip}">
-                                                <ToggleButton x:Name="IncludeToggle"
-                                                              IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                              Tag="Process"
-                                                              AutomationProperties.Name="{Binding OperationToolTip}"
-                                                              Click="OnPlanReviewDecisionClick"
-                                                              Style="{StaticResource PlanActionToggleButtonStyle}"
-                                                              ToolTip="{Binding OperationToolTip}">
-                                                    <Grid Width="30"
-                                                          Height="16"
-                                                          SnapsToDevicePixels="True"
-                                                          UseLayoutRounding="True">
-                                                        <Border x:Name="OperationBackground"
-                                                                CornerRadius="2"
-                                                                Background="#E5E7EB" />
-                                                        <Path x:Name="DirectionArrow"
-                                                              Data="M 6 6 L 17 6 L 17 3 L 26 8 L 17 13 L 17 10 L 6 10 Z"
-                                                              Fill="#00A83B"
-                                                              RenderTransformOrigin="0.5,0.5"
-                                                              Visibility="Collapsed" />
-                                                        <TextBlock x:Name="VerifyGlyph"
-                                                                   Text="OK"
-                                                                   FontSize="11"
-                                                                   FontWeight="Bold"
-                                                                   Foreground="#16833A"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"
-                                                                   Visibility="Collapsed" />
-                                                        <TextBlock x:Name="ReportGlyph"
-                                                                   Text="!"
-                                                                   FontSize="13"
-                                                                   FontWeight="Bold"
-                                                                   Foreground="#57606A"
-                                                                   HorizontalAlignment="Center"
-                                                                   VerticalAlignment="Center"
-                                                                   Visibility="Collapsed" />
-                                                    </Grid>
-                                                </ToggleButton>
+                                                <Button x:Name="ReviewActionMenuButton"
+                                                        Tag="ReviewActionMenu"
+                                                        Width="40" Height="24" Padding="0"
+                                                        IsEnabled="{Binding DataContext.CanChangeReviewActions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        AutomationProperties.AutomationId="NewJob.ReviewActionMenu"
+                                                        AutomationProperties.Name="{Binding OperationToolTip}"
+                                                        Click="OnReviewActionMenuClick"
+                                                        ToolTip="{Binding OperationToolTip}">
+                                                        <Grid Width="30"
+                                                              Height="16"
+                                                              SnapsToDevicePixels="True"
+                                                              UseLayoutRounding="True">
+                                                            <Border x:Name="OperationBackground"
+                                                                    CornerRadius="2"
+                                                                    Background="#E5E7EB" />
+                                                            <Path x:Name="DirectionArrow"
+                                                                  Data="M 6 6 L 17 6 L 17 3 L 26 8 L 17 13 L 17 10 L 6 10 Z"
+                                                                  Fill="#00A83B"
+                                                                  RenderTransformOrigin="0.5,0.5"
+                                                                  Visibility="Collapsed" />
+                                                            <TextBlock x:Name="VerifyGlyph"
+                                                                       Text="OK"
+                                                                       FontSize="11"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="#16833A"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"
+                                                                       Visibility="Collapsed" />
+                                                            <TextBlock x:Name="ReportGlyph"
+                                                                       Text="!"
+                                                                       FontSize="13"
+                                                                       FontWeight="Bold"
+                                                                       Foreground="#57606A"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"
+                                                                       Visibility="Collapsed" />
+                                                        </Grid>
+                                                </Button>
                                                 <ToggleButton x:Name="SkipToggle"
                                                               Content="—"
-                                                              IsChecked="{Binding IsSkipped, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                              IsChecked="{Binding IsSkipped, Mode=OneWay}"
+                                                              IsEnabled="{Binding DataContext.CanChangeReviewActions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                               Tag="Ignore"
                                                               Click="OnPlanReviewDecisionClick"
                                                               FontWeight="Bold"
                                                               Style="{StaticResource PlanSkipToggleButtonStyle}"
                                                               Margin="4,0,0,0"
-                                                              ToolTip="Skip this planned action; leave it out of the submitted job." />
+                                                              ToolTip="Skip this planned action for this run." />
                                             </StackPanel>
                                         </Grid>
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding CanEditInclusion}" Value="False">
-                                                <Setter TargetName="IncludeToggle" Property="IsHitTestVisible" Value="False" />
-                                                <Setter TargetName="IncludeToggle" Property="Focusable" Value="False" />
                                                 <Setter TargetName="SkipToggle" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
@@ -1619,6 +1644,15 @@
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Report">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
+                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="MixedDirection">
+                                                <Setter TargetName="ReportGlyph" Property="Text" Value="↔" />
+                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="Unresolved">
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FFF2CC" />
+                                                <Setter TargetName="ReportGlyph" Property="Text" Value="?" />
                                                 <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Delete">
@@ -2249,6 +2283,21 @@
                             </Style>
                         </Button.Style>
                     </Button>
+                    <Button x:Name="RefreshReviewButton" AutomationProperties.AutomationId="NewJob.RefreshReview"
+                            Content="Refresh" Command="{Binding RefreshReviewCommand}" Margin="0,0,8,0"
+                            Padding="14,4" VerticalAlignment="Center"
+                            ToolTip="Compare the folders again and keep applicable Review choices.">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowRefreshReviewButton}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button AutomationProperties.AutomationId="NewJob.Next"
                             Content="{Binding NextButtonText}" Command="{Binding NextCommand}"
                             Margin="0,0,8,0" Padding="14,4">
@@ -2413,32 +2462,6 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
-
-                <WrapPanel Grid.Row="0" Grid.Column="1" HorizontalAlignment="Center" Margin="4,0">
-                    <WrapPanel.Style>
-                        <Style TargetType="WrapPanel">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowTwoWayReviewTools}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </WrapPanel.Style>
-                    <Button x:Name="LeftToRightChoiceButton" AutomationProperties.AutomationId="NewJob.LeftToRightChoice"
-                            Content="Left-to-right sync" Command="{Binding ChooseTwoWayDirectionCommand}"
-                            CommandParameter="LeftToRight" Margin="0,0,4,0" Padding="8,4"
-                            ToolTip="Use the FIREBIRD state. Review shows any resulting removals on AEGIS." />
-                    <Button AutomationProperties.AutomationId="NewJob.RightToLeftChoice"
-                            Content="Right-to-left sync" Command="{Binding ChooseTwoWayDirectionCommand}"
-                            CommandParameter="RightToLeft" Margin="0,0,4,0" Padding="8,4"
-                            ToolTip="Use the AEGIS state. Review shows any resulting removals on FIREBIRD." />
-                    <Button AutomationProperties.AutomationId="NewJob.KeepLastModifiedChoice"
-                            Content="Keep last modified" Command="{Binding ChooseTwoWayDirectionCommand}"
-                            CommandParameter="KeepLastModified" Margin="0,0,4,0" Padding="8,4" />
-                    <Button AutomationProperties.AutomationId="NewJob.Rescan" Content="Rescan"
-                            Command="{Binding RescanTwoWayCommand}" Padding="8,4" />
-                </WrapPanel>
 
                 <Button Grid.Row="0"
                         Grid.Column="2"

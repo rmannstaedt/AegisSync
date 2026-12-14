@@ -28,6 +28,19 @@ public class ChecksumComparerTests
     }
 
     [Fact]
+    public void Compare_OnlyModifiedTimeDiffers_UsesContent()
+    {
+        var left = Entry("a.txt", 10, "abc");
+        var differentTime = left with { LastModifiedUtc = T1.AddHours(1) };
+        var comparer = new ChecksumComparer();
+
+        Assert.Equal(DiffKind.Same, Assert.Single(comparer.Compare([left], [differentTime]).Entries).Kind);
+        Assert.Equal(DiffKind.Different, Assert.Single(comparer.Compare([left],
+            [differentTime with { Checksum = "def" }]).Entries).Kind);
+        Assert.Throws<InvalidOperationException>(() => comparer.Compare([left], [differentTime with { Checksum = null }]));
+    }
+
+    [Fact]
     public void Compare_DifferentChecksumSameSize_IsDifferent()
     {
         var left = new[] { Entry("a.txt", 10, "aaa") };

@@ -47,10 +47,11 @@ public sealed class RunPreparationDirector
     {
         var overall = Stopwatch.StartNew();
         var runId = CreateRunId();
-        var pairs = request.FolderPairs
+        var preparations = request.FolderPairs
             .Where(pair => pair.IsEnabled)
-            .Select(ToFolderPair)
+            .Select(dto => ToPairPreparation(dto, request.PreviousTwoWayReviews))
             .ToArray();
+        var pairs = preparations.Select(preparation => preparation.Pair).ToArray();
         if (pairs.Length == 0)
             throw new WizardEngineValidationException(
                 "folder-pairs-required",
@@ -106,9 +107,9 @@ public sealed class RunPreparationDirector
 
         var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
         var plansByPairId = new Dictionary<string, PlanResultDto>(StringComparer.Ordinal);
-        var pairStates = pairs.ToDictionary(
-            pair => pair.Id,
-            pair => new PairPreparationState(pair),
+        var pairStates = preparations.ToDictionary(
+            preparation => preparation.Pair.Id,
+            preparation => new PairPreparationState(preparation),
             StringComparer.Ordinal);
         using var pipelineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pipelineToken = pipelineCancellation.Token;
@@ -138,7 +139,7 @@ public sealed class RunPreparationDirector
                 overall.ElapsedMilliseconds);
             activePlans.Add(BuildPlanOperationAsync(
                 runId,
-                state.Pair,
+                state.Preparation,
                 pairImports,
                 workspace,
                 overall,
@@ -147,12 +148,13 @@ public sealed class RunPreparationDirector
 
         async Task<PlanOperationResult> BuildPlanOperationAsync(
             string operationRunId,
-            FolderPair pair,
+            PairPreparation preparation,
             IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> pairImports,
             WizardWorkspaceOptions operationWorkspace,
             Stopwatch operationOverall,
             CancellationToken operationCancellationToken)
         {
+            var pair = preparation.Pair;
             var planElapsed = Stopwatch.StartNew();
             _logger.LogInformation(
                 "Run preparation {RunId} plan build started for folder pair {FolderPairId} ({CompareMode}) at {ElapsedMs} ms.",
@@ -163,8 +165,7 @@ public sealed class RunPreparationDirector
             try
             {
                 var plan = await BuildPlanAsync(
-                    pair, pairImports, operationWorkspace, request.JobDefinitionId,
-                    request.PreviousTwoWayReviews?.GetValueOrDefault(pair.Id), operationCancellationToken);
+                    preparation, pairImports, operationWorkspace, request.JobDefinitionId, operationCancellationToken);
                 _logger.LogInformation(
                     "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
                     operationRunId,
@@ -549,18 +550,19 @@ public sealed class RunPreparationDirector
     }
 
     private async Task<PlanResultDto> BuildPlanAsync(
-        FolderPair pair,
+        PairPreparation preparation,
         IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
         WizardWorkspaceOptions workspace,
         string? jobDefinitionId,
-        PlanApprovalRequestDto? previousReview,
         CancellationToken cancellationToken)
     {
+        var pair = preparation.Pair;
         var left = RequireImport(imports, pair.Id, EndpointSide.Left);
         var right = RequireImport(imports, pair.Id, EndpointSide.Right);
         if (pair.SyncMode == SyncMode.TwoWay)
             return await _wizardEngine.PlanTwoWayAsync(pair, jobDefinitionId, left.ImportedManifestPath,
-                right.ImportedManifestPath, previousReview, workspace, cancellationToken);
+                right.ImportedManifestPath, preparation.PreviousReview, workspace, cancellationToken,
+                preparation.Defaults, preparation.Directions);
         return await _wizardEngine.PlanAsync(
             new PlanRequestDto(
                 left.ImportedManifestPath,
@@ -898,7 +900,8 @@ public sealed class RunPreparationDirector
             $"{_clock.UtcNow:yyyyMMddTHHmmssfff}-{Safe(runId)}-{Safe(endpointId)}-" +
             $"{side.ToString().ToLowerInvariant()}-{Safe(folderPairId)}-{Guid.NewGuid():N}.endpoint.manifest.jsonl");
 
-    private static FolderPair ToFolderPair(RunPreparationFolderPairDto dto)
+    private static PairPreparation ToPairPreparation(
+        RunPreparationFolderPairDto dto, IReadOnlyDictionary<string, PlanApprovalRequestDto>? previousReviews)
     {
         if (!StrictEnumParser.TryParse<SyncMode>(dto.SyncMode, out var syncMode))
             throw new WizardEngineValidationException("unknown-sync-mode", $"Unknown sync mode '{dto.SyncMode}'.", dto.SyncMode);
@@ -912,7 +915,11 @@ public sealed class RunPreparationDirector
         if (deletePolicy == DeletePolicy.Delete && !syncMode.IsOneWay())
             throw new WizardEngineValidationException("mirror-requires-one-way", "Mirroring requires one-way sync.");
 
-        return new FolderPair
+        var useDirectionalReview = dto.DirectionChoices is not null && syncMode != SyncMode.TwoWay;
+        if (useDirectionalReview && !syncMode.IsOneWay())
+            throw new WizardEngineValidationException("directional-review-unavailable", "This pair does not support direction changes.");
+        var defaults = useDirectionalReview ? new DirectionalReviewDefaults(syncMode, deletePolicy) : null;
+        var pair = new FolderPair
         {
             Id = string.IsNullOrWhiteSpace(dto.Id) ? Guid.NewGuid().ToString("N") : dto.Id,
             DisplayName = dto.DisplayName,
@@ -921,12 +928,13 @@ public sealed class RunPreparationDirector
             RightPath = dto.RightPath,
             LeftEndpointId = dto.LeftEndpointId,
             RightEndpointId = dto.RightEndpointId,
-            SyncMode = syncMode,
+            SyncMode = useDirectionalReview ? SyncMode.TwoWay : syncMode,
             CompareMode = deletePolicy == DeletePolicy.Delete ? CompareMode.Checksum : compareMode,
             VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
-            DeletePolicy = deletePolicy,
+            DeletePolicy = useDirectionalReview ? DeletePolicy.ReportOnly : deletePolicy,
             ConflictPolicy = ConflictPolicy.LeaveUnresolved
         };
+        return new(pair, defaults, dto.DirectionChoices, previousReviews?.GetValueOrDefault(pair.Id));
     }
 
     private static PreflightResultDto ToPreflightDto(IReadOnlyList<PreflightCheckResult> results) =>
@@ -1013,10 +1021,15 @@ public sealed class RunPreparationDirector
         public void Report(T value) => report(value);
     }
 
+    // Binds effective scan settings to the saved defaults and draft supplied at preparation.
+    private sealed record PairPreparation(FolderPair Pair, DirectionalReviewDefaults? Defaults,
+        IReadOnlyList<TwoWayChoiceDto>? Directions, PlanApprovalRequestDto? PreviousReview);
+
     // Tracks pair preparation between workflow transitions.
-    private sealed class PairPreparationState(FolderPair pair)
+    private sealed class PairPreparationState(PairPreparation preparation)
     {
-        public FolderPair Pair { get; } = pair;
+        public PairPreparation Preparation { get; } = preparation;
+        public FolderPair Pair => Preparation.Pair;
         public bool LeftMetadataReady { get; private set; }
         public bool RightMetadataReady { get; private set; }
         public bool MetadataReady => LeftMetadataReady && RightMetadataReady;

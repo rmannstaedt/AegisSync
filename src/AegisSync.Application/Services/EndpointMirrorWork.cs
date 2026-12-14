@@ -66,7 +66,7 @@ internal sealed class EndpointMirrorWork(
                     return new(path, null, "Recovered the reviewed directory creation.");
                 }
                 if (kind != MirrorPathKind.Missing)
-                    throw new IOException($"Destination path '{path}' appeared after Review. Rescan the pair.");
+                    throw new IOException($"Destination path '{path}' appeared after Review. Select Refresh in Review.");
                 fs.CreateNewSyncDirectory(path);
                 using var created = fs.PinMirrorDirectory(path);
                 await WriteIntentAsync(jobsRoot, request, item,

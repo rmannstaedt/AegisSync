@@ -100,7 +100,7 @@ and [mirror recovery design](AegisSync-ResumeRecoveryDesign.md#mirror-removal-re
 
 Status: implemented. Live acceptance is pending.
 
-Right-to-left treats AEGIS on the right as authoritative and applies approved changes on FIREBIRD.
+Right-to-left defaults to using the version on AEGIS and applying changes on FIREBIRD.
 It supports Keep, Mirror, destination-local checksum verification, and the same approval and recovery
 workflow as left-to-right. Mixed-direction jobs use each pair's own receiver for capacity and staging.
 See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md).
@@ -110,7 +110,7 @@ See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026
 **Status** Implemented. Live two-host acceptance is pending.
 
 The first comparison captures both sides of a two-way pair using the pair's Fast or Checksum setting.
-Review shows differences, supports choices at folder and file level, and offers **Rescan**. All conflicts
+Review shows differences, supports choices at folder and file level, and offers **Refresh**. All conflicts
 must be resolved before the run can start. Switching a Fast pair to Checksum without a valid checksum
 baseline starts a fresh baseline comparison. See the
 [Phase 12 and 13 decisions](../.agents/implementation-plans/completed/2026-12-14-two-way-sync.md#recorded-decisions).
@@ -119,9 +119,9 @@ baseline starts a fresh baseline comparison. See the
 
 **Status** Implemented. Live two-host acceptance is pending.
 
-AegisSync compares both sides against their recorded baseline and executes reviewed actions, with
-directional resolution or **Keep last modified** for conflicts. Review flags tied modification times
-and requires resolution. A confirmed deletion propagates when the surviving item is unchanged.
+AegisSync compares both sides against their recorded baseline. Operators can choose either
+direction for conflicts or apply the baseline comparison again to the selection. A confirmed
+deletion propagates when the surviving item is unchanged.
 An explicit direction from a missing side likewise plans a deletion. Use the Recycle Bin with permanent
 fallback. A missing drive requires operator intervention. A folder confirmed missing on a reachable
 drive enters deletion comparison, including the counterpart configured root when its tree qualifies
@@ -158,6 +158,15 @@ Phase 15B covers the 13 review findings. It checks endpoint evidence, recovery a
 two-way root continuity, selection changes during job control and cleanup identity. It preserves
 failed submissions and verification details and streams final reports from a single journal pass.
 Use the same Phase 15B build on both machines. Installed-service and separate-machine acceptance are pending.
+
+The [Review direction override follow-up](../.agents/implementation-plans/completed/2026-12-14-review-direction-overrides.md)
+lets the operator select either direction or baseline comparison for files and folders.
+The job's configured direction supplies the defaults for other rows.
+
+The [Review simplification follow-up](../.agents/implementation-plans/completed/2026-12-14-review-direction-simplification.md)
+covers Refresh retries, filtered folders, matching content, and route-specific ETA history.
+Implementation and local verification are complete. Attended and separate-machine acceptance
+of these changes are pending.
 
 ### Phase 16 - Diagnostics and finished-solution documentation
 

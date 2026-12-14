@@ -37,7 +37,7 @@ The internal model uses left/right terminology independent of machine names.
 
 ### BR-COMPARE-001 - Fast compare definition
 
-Fast compare means file size plus modified timestamp.
+Fast compare uses file size plus modified timestamp when only metadata is available.
 
 ### BR-COMPARE-002 - No filesize-only compare mode
 
@@ -45,13 +45,15 @@ Filesize-only compare is not an accepted compare mode.
 
 ### BR-COMPARE-003 - Checksum compare definition
 
-Checksum compare uses content hashes.
+Checksum compare uses file sizes and content hashes. Across sync types, Review omits counterparts
+with matching sizes and comparable content hashes. Their modification times may differ.
 
 ### BR-COMPARE-004 - Fast comparison uses metadata
 
 One-way Fast preparation uses size and modified time without content hashing. Two-way Fast
 classifies changes with the same metadata and gathers checksums for differing files that may
-be written or removed. Execution still requires verified content proof.
+be written or removed. Review uses current content proof when available for both files.
+Execution still requires verified content proof.
 
 ### BR-COMPARE-005 - Checksum preparation hashes only decision-relevant counterparts
 
@@ -107,27 +109,30 @@ Destructive actions require first-class plan actions and approval.
 
 ## One-way sync rules
 
-### BR-ONEWAY-001 - Left-to-right authority
+### BR-ONEWAY-001 - Left-to-right default
 
-In left-to-right sync, left is authoritative.
+Left-to-right uses the left version and directs the default changes to the right.
 
-### BR-ONEWAY-002 - Right-to-left authority
+### BR-ONEWAY-002 - Right-to-left default
 
-In right-to-left sync, right is authoritative. AEGIS reads the right side and FIREBIRD applies
+Right-to-left uses the right version by default. AEGIS reads the right side and FIREBIRD applies
 approved changes on the left.
 
 ### BR-ONEWAY-003 - Copy/update does not manage extras
 
-Copy/update mode does not delete destination extras.
+The default copy/update action keeps destination-only items.
 
-### BR-ONEWAY-004 - Authoritative side is not modified
+### BR-ONEWAY-004 - Explicit direction overrides in Review
 
-The authoritative side is not modified in one-way sync.
+The saved direction supplies the default for unselected items. Review can select the opposite
+direction or use the verified two-way baseline comparison for selected items. Each resulting
+write targets its reviewed receiver and requires approval.
 
 ### BR-ONEWAY-005 - Mirror cleanup is explicit
 
 Mirror is a per-pair policy. It plans destination-only removals using complete source and destination inventories.
-The operator can skip individual entries before approving the included actions with **Run** in Review.
+The operator can skip an entry before approving the included actions with **Run** in Review.
+Mirror preserves the parents of a retained destination-only item.
 
 ## Two-way sync rules
 
@@ -143,7 +148,7 @@ Two-way sync must not be implemented as two one-way runs.
 ### BR-TWOWAY-003 - Conflicts are explicit
 
 Conflicts are explicit in the combined Review. Every conflict requires a valid direction or a
-manual correction followed by Rescan before execution. A direction from a missing side approves
+manual correction followed by Refresh in Review before execution. A direction from a missing side approves
 an explicit removal of the counterpart. A proposed deletion can be changed to a copy back.
 
 ### BR-TWOWAY-004 - Baseline updates only after verified success

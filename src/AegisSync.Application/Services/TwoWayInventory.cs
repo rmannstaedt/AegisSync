@@ -29,7 +29,7 @@ internal sealed class TwoWayInventory
             CheckPath(file.RelativePath);
             if (file.Status != FileStatus.Ok || file.SizeBytes < 0 ||
                 (mode == CompareMode.Checksum && !MirrorActions.IsSha256(file.Checksum, file.ChecksumAlgorithm)))
-                throw new InvalidDataException($"The endpoint could not prove a stable file at '{file.RelativePath}'. Rescan the pair.");
+                throw new InvalidDataException($"The endpoint could not prove a stable file at '{file.RelativePath}'. Select Refresh in Review.");
             if (Directories.Contains(file.RelativePath) || !Files.TryAdd(file.RelativePath, file))
                 throw Collision(file.RelativePath);
         }
@@ -76,7 +76,7 @@ internal sealed class TwoWayInventory
         if (first.Root != second.Root || !first.Directories.SetEquals(second.Directories) ||
             first.Files.Count != second.Files.Count || first.Files.Any(entry =>
                 !second.Files.TryGetValue(entry.Key, out var current) || !Matches(entry.Value, current, CompareMode.Fast)))
-            throw new InvalidDataException("The inventory changed while collecting checksum proof. Rescan the pair.");
+            throw new InvalidDataException("The inventory changed while collecting checksum proof. Select Refresh in Review.");
     }
 
     public static RelativeFilePath? ParentOf(RelativeFilePath path)

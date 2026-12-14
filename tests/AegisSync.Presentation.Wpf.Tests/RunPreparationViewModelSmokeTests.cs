@@ -59,6 +59,139 @@ public sealed class RunPreparationViewModelSmokeTests
     }
 
     [UiFact]
+    public async Task RefreshReviewRescansAndSubmitsOnlyIncludedFilesThroughRealServices()
+    {
+        const string definition = "refresh-smoke";
+        const string job = "Review refresh smoke";
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(harness.Right);
+        var expired = Path.Combine(harness.Left, "expired.txt");
+        await File.WriteAllTextAsync(expired, "before refresh", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "skip.txt"), "skip me", ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, job,
+            [new("pair-1", "Pair 1", true, harness.Left, harness.Right, null, null,
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly", "ReportOnly", "LeaveUnresolved")], [])), ct);
+        var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
+
+        await JobsViewDefinitionTests.RunOnStaThreadAsync(async () =>
+        {
+            var wizard = new NewJobWizardViewModel(client);
+            await wizard.StartRunFromProfileAsync(summary, ct);
+            var oldPath = Assert.Single(wizard.PlanReviewStep.Review.Plans).PlanPath;
+            var skipRow = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>(),
+                row => row.RelativePath == "skip.txt");
+            await wizard.ApplyReviewActionAsync([skipRow], ReviewActionChoice.Skip, ct);
+            var view = new Views.NewJobView { DataContext = wizard };
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var button = Assert.IsType<System.Windows.Controls.Button>(view.FindName("RefreshReviewButton"));
+            Assert.Equal(System.Windows.Visibility.Visible, button.Visibility);
+            Assert.Same(wizard.RefreshReviewCommand, button.Command);
+            Assert.True(button.IsEnabled);
+            Assert.True(button.IsTabStop);
+
+            File.Delete(expired);
+            await File.WriteAllTextAsync(Path.Combine(harness.Left, "new.txt"), "added before refresh", ct);
+            await wizard.RefreshReviewCommand.ExecuteAsync(null);
+
+            Assert.NotEqual(oldPath, Assert.Single(wizard.PlanReviewStep.Review.Plans).PlanPath);
+            Assert.DoesNotContain(wizard.PlanReviewStep.Actions, row => row.RelativePath == "expired.txt");
+            Assert.True(wizard.PlanReviewStep.Actions.Single(row => row.RelativePath == "skip.txt").IsSkipped);
+            Assert.True(wizard.PlanReviewStep.Actions.Single(row => row.RelativePath == "new.txt").IsIncluded);
+            await wizard.SubmitAsync(ct);
+            Assert.False(string.IsNullOrWhiteSpace(wizard.LastSubmittedRunId), wizard.SubmitMessage);
+            await harness.WaitForJobAsync(wizard.LastSubmittedRunId!, JobStatus.Completed, ct);
+            Assert.False(File.Exists(Path.Combine(harness.Right, "skip.txt")));
+            Assert.Equal("added before refresh", await File.ReadAllTextAsync(Path.Combine(harness.Right, "new.txt"), ct));
+            var report = Assert.IsType<RunReport>(await client.GetReportAsync(wizard.LastSubmittedRunId!, ct));
+            var skipped = Assert.Single(report.Actions, row => row.RelativePath == "skip.txt");
+            Assert.Equal(SyncActionType.CopyNew, skipped.Type);
+            Assert.Equal(ActionState.Skipped, skipped.FinalState);
+            Assert.Equal(System.Windows.Visibility.Collapsed, button.Visibility);
+        });
+    }
+
+    [UiFact]
+    public async Task ReviewOverridesOneWayDefaultAndKeepsChoicesThroughRefresh()
+    {
+        const string definition = "direction-smoke";
+        const string pair = "pair-1";
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(Path.Combine(harness.Right, "album", "reviewed-empty"));
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "default.txt"), "default direction", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "skip.txt"), "skip me", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "gone.txt"), "gone after refresh", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Right, "album", "reverse.txt"), "reverse direction", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Right, "album", "hidden.txt"), "hidden by Review filter", ct);
+        await File.WriteAllTextAsync(Path.Combine(harness.Right, "unchanged.txt"), "keep receiver-only file", ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Review directions",
+            [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
+                "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "ReportOnly", "LeaveUnresolved")], [])), ct);
+        var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
+
+        var wizard = new NewJobWizardViewModel(client);
+        await wizard.StartRunFromProfileAsync(summary, ct);
+        await wizard.ApplyReviewActionAsync([Row("skip.txt")], ReviewActionChoice.Skip, ct);
+        wizard.PlanReviewStep.FilterText = "reverse.txt";
+        Assert.DoesNotContain(wizard.PlanReviewStep.FilteredActions, action => action.RelativePath == "album/hidden.txt");
+        await wizard.ApplyReviewActionAsync(
+            [Folder("album")], ReviewActionChoice.RightToLeft, ct);
+        wizard.PlanReviewStep.FilterText = "";
+        Assert.Equal("Right", Action("album/reverse.txt").ReviewedSourceSide);
+        Assert.Equal("Right", Action("album/hidden.txt").ReviewedSourceSide);
+        Assert.Equal("Left", Action("default.txt").ReviewedSourceSide);
+        Assert.True(Action("skip.txt").IsSkipped);
+        Assert.False(File.Exists(Path.Combine(harness.Left, "album", "reverse.txt")));
+
+        await wizard.ApplyReviewActionAsync([Row("default.txt"), Row("gone.txt")], ReviewActionChoice.TwoWay, ct);
+        Assert.True(Action("default.txt").NeedsResolution);
+        Assert.True(Action("gone.txt").NeedsResolution);
+        Assert.False(wizard.CanSubmit);
+        await wizard.ApplyReviewActionAsync([Row("default.txt")], ReviewActionChoice.LeftToRight, ct);
+        File.Delete(Path.Combine(harness.Left, "gone.txt"));
+        Directory.CreateDirectory(Path.Combine(harness.Right, "album", "new-empty"));
+        Directory.CreateDirectory(Path.Combine(harness.Left, "album"));
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "album", "new.txt"), "new file uses saved default", ct);
+        await wizard.RefreshReviewCommand.ExecuteAsync(null);
+
+        Assert.DoesNotContain(wizard.PlanReviewStep.Actions, row => row.RelativePath == "gone.txt");
+        Assert.Equal("Right", Action("album/reverse.txt").ReviewedSourceSide);
+        Assert.Equal("Right", Action("album/hidden.txt").ReviewedSourceSide);
+        Assert.Equal("Left", Action("album/new.txt").ReviewedSourceSide);
+        Assert.Equal("Left", Action("default.txt").ReviewedSourceSide);
+        Assert.True(Action("skip.txt").IsSkipped);
+        Assert.Equal("Report", Action("unchanged.txt").Type);
+        Assert.True(wizard.CanSubmit, wizard.SubmitMessage);
+        await wizard.SubmitAsync(ct);
+        Assert.False(string.IsNullOrWhiteSpace(wizard.LastSubmittedRunId), wizard.SubmitMessage);
+        await harness.WaitForJobAsync(wizard.LastSubmittedRunId!, JobStatus.Completed, ct);
+
+        Assert.Equal("reverse direction", await File.ReadAllTextAsync(Path.Combine(harness.Left, "album", "reverse.txt"), ct));
+        Assert.Equal("hidden by Review filter", await File.ReadAllTextAsync(Path.Combine(harness.Left, "album", "hidden.txt"), ct));
+        Assert.Equal("new file uses saved default", await File.ReadAllTextAsync(Path.Combine(harness.Right, "album", "new.txt"), ct));
+        Assert.True(Directory.Exists(Path.Combine(harness.Left, "album", "reviewed-empty")));
+        Assert.False(Directory.Exists(Path.Combine(harness.Left, "album", "new-empty")));
+        Assert.Equal("default direction", await File.ReadAllTextAsync(Path.Combine(harness.Right, "default.txt"), ct));
+        Assert.False(File.Exists(Path.Combine(harness.Right, "skip.txt")));
+        Assert.False(File.Exists(Path.Combine(harness.Left, "unchanged.txt")));
+        var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync(definition, ct));
+        Assert.Equal("OneWayLeftToRight", Assert.Single(saved.FolderPairs).SyncMode);
+
+        PlanActionReviewViewModel Action(string path) =>
+            Assert.Single(wizard.PlanReviewStep.Actions, row => row.RelativePath == path);
+        SyncPlanRowViewModel Row(string path) =>
+            Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>(), row => row.RelativePath == path);
+        SyncPlanRowViewModel Folder(string path) =>
+            Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+                row => row.RelativeFolderPath == path);
+    }
+
+    [UiFact]
     public async Task CompareStep_SynchroniseSettlesBothDirectionsThroughRealServices()
     {
         const string definition = "two-way-smoke";
@@ -84,6 +217,12 @@ public sealed class RunPreparationViewModelSmokeTests
         Assert.True(plan.IsInitialTwoWayComparison);
         var approved = await client.SavePlanApprovalsAsync(new(plan.PlanPath, [], plan.PlanRevision,
             [new("left.txt", false, nameof(TwoWayChoice.LeftToRight)), new("right.txt", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        var automatic = await client.SavePlanApprovalsAsync(new(approved.PlanPath, [], approved.PlanRevision,
+            [new("left.txt", false, nameof(TwoWayChoice.TwoWay))]), ct);
+        Assert.True(Assert.Single(automatic.Actions, row => row.RelativePath == "left.txt").NeedsResolution);
+        Assert.False(Assert.Single(automatic.Actions, row => row.RelativePath == "right.txt").NeedsResolution);
+        approved = await client.SavePlanApprovalsAsync(new(automatic.PlanPath, [], automatic.PlanRevision,
+            [new("left.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
         var submission = await client.SubmitGroupAsync(new(
             [new(approved.PlanPath, pair, "Pair 1", JobDefinitionName: definition, JobName: job,
                 PlanRevision: approved.PlanRevision)], Guid.NewGuid()), ct);

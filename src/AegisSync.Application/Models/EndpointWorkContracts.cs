@@ -130,7 +130,8 @@ public sealed record RunPreparationFolderPairDto(
     string? RightEndpointId,
     string SyncMode,
     string CompareMode,
-    string DeletePolicy = "ReportOnly");
+    string DeletePolicy = "ReportOnly",
+    IReadOnlyList<TwoWayChoiceDto>? DirectionChoices = null);
 
 // Returns the reviewable plans and individual preparation outcomes.
 public sealed record RunPreparationResultDto(

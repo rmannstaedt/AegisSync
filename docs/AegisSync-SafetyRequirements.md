@@ -2,11 +2,12 @@
 
 ## File safety
 
-### SR-FILE-001 - Preserve authoritative side
+### SR-FILE-001 - Write only to the approved receiver
 
-In one-way sync, the authoritative side must not be modified.
+The saved direction supplies the default receiver. Review may select either receiver for
+an item. Direction overrides require evidence from both endpoints and reserve both roots.
 
-Admission checks resolved destination parents and the staging root against authoritative source
+Admission checks resolved destination parents and the staging root against the other sync
 roots. On Windows, the mutating process also pins and checks the path components it uses for
 payload writes. Reparse-point redirects in these write paths are rejected in both the default
 and restricted endpoint modes. The optional allowlist can further constrain the trees in scope.

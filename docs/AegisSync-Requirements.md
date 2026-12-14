@@ -71,8 +71,8 @@ described in FR-009.
 
 ### FR-007 - Copy left-to-right behavior
 
-One-way left-to-right mode shall treat the left side as authoritative and shall copy/update the
-right side according to the reviewed plan.
+Left-to-right mode shall use the left version and apply changes on the right by default.
+Operators may override the direction for selected Review items before approving the plan.
 
 ### FR-007A - One-way mirror behavior
 
@@ -83,8 +83,8 @@ delete approved files when recycling is unavailable. Approved directory removals
 
 ### FR-008 - One-way right-to-left behavior
 
-Right-to-left mode shall treat the right side as authoritative and apply reviewed changes only
-to the left. It shall enforce the same approval, path, capacity, checksum, and recovery rules as
+Right-to-left mode shall use the right version and apply changes on the left by default.
+It shall enforce the same approval, path, capacity, checksum, and recovery rules as
 left-to-right. **Keep** shall report left-only items. **Mirror** shall propose their removal in Review.
 
 ### FR-009 - Two-way baseline requirement
@@ -98,7 +98,9 @@ the affected two-way run.
 
 ### FR-010 - Compare modes
 
-Fast compare shall use file size plus modified timestamp. One-way Checksum shall hash files where
+Fast compare shall use file size plus modified timestamp when only metadata is available.
+Review shall omit files with matching sizes and comparable content hashes regardless of
+modification times. One-way Checksum shall hash files where
 hashes can affect planning or support a verified removal. Two-way Checksum shall record hashes for
 the full tracked file scope. Fast two-way runs shall acquire checksum proof for differing files that
 can become copy, overwrite, or removal actions.
@@ -383,7 +385,8 @@ not be documented or reintroduced.
 
 ## 9. Safety requirements
 
-- SR-001: The authoritative side shall not be modified in one-way sync.
+- SR-001: A write shall target the receiver for its approved action. The job direction supplies
+  the default receiver and Review may override it with evidence from both endpoints.
 - SR-002: Endpoint services shall reject work that is not authorized by the configured trusted
   orchestrator.
 - SR-003: Copy completion shall not be treated as verification.

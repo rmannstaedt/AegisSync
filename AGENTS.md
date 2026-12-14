@@ -141,7 +141,7 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Receiver-side finalization must not occur unless destination-local hash verification succeeds.
 - Staging for large payloads should be on the same volume as the final destination.
 - Do not rely solely on `.part` suffixes because real files may use `.part` extensions.
-- In one-way sync, the authoritative side must not be modified.
+- The saved job direction supplies the default receiver. A Review override may select either receiver for its approved items and requires verified evidence from both endpoints.
 - Destructive operations must appear as explicit planned actions and receive user or automation approval before execution.
 - Suspicious mass-change plans must be blocked or escalated before execution, including scheduled jobs.
 - Two-way sync requires stored baseline state.

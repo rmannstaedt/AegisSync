@@ -148,9 +148,7 @@ public class OrchestratorJobReconciliationService
 
         var synthesized = 0;
 
-        foreach (var action in job.Plan.Actions.Where(action =>
-                     action.Approval != PlanActionApproval.Ignore &&
-                     action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite))
+        foreach (var action in job.Plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy))
         {
             cancellationToken.ThrowIfCancellationRequested();
 

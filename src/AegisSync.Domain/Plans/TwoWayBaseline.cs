@@ -21,6 +21,8 @@ public sealed record TwoWayPairBinding(
     public const string FullTree = "files-and-directories";
 }
 
+public sealed record DirectionalReviewDefaults(SyncMode Mode, DeletePolicy DeletePolicy);
+
 // Describes an immutable pair inventory, either reviewed or settled by a verified run.
 public sealed record TwoWaySnapshotMetadata(
     int Version,
@@ -29,7 +31,8 @@ public sealed record TwoWaySnapshotMetadata(
     string? SettlementRunId,
     TwoWayPairBinding Binding,
     CompareMode CompareMode,
-    DateTimeOffset CapturedAt)
+    DateTimeOffset CapturedAt,
+    DirectionalReviewDefaults? Defaults = null)
 {
     public const int CurrentVersion = 1;
 }
@@ -39,7 +42,9 @@ public enum TwoWayChoice
 {
     LeftToRight,
     RightToLeft,
-    KeepLastModified
+    KeepLastModified,
+    TwoWay,
+    Skip
 }
 
 // Applies a choice to one file or to a folder and its descendants. A file choice takes precedence.
