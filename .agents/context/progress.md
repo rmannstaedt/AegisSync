@@ -10,7 +10,7 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-Current application version: **0.94 beta** (`0.94.0-beta` package metadata).
+The current application version is **0.95 beta** (`0.95.0-beta` package metadata).
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
@@ -42,7 +42,7 @@ Implemented for the current product surface:
   fair submission and observation scheduling, health samples and read-only CLI maintenance
   commands. Release passed 1,240 tests with seven skips and both local service smokes passed
   separately. The published console stack passed maintenance and restart checks.
-  Use `20261214T084419Z-03859bd3` for the pending Windows installation and two-host acceptance.
+  Use the 0.95 beta kit `20261214T085350Z-7bcc3530` for Windows installation and two-host acceptance.
 
 - Phase 14A adds native Windows service hosting, the selectable x64 acceptance installer, and
   service registration under dedicated accounts. Installed-service lifecycle and separate-host

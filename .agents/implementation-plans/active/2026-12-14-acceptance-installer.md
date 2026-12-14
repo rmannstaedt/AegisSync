@@ -4,7 +4,7 @@
 - **Created and updated** 2026-12-14.
 - **Owner** Franz Ruben Mannstaedt sets deployment requirements. Codex prepares the implementation and verification.
 - **Next stage** Verify install, service lifecycle, and removal on a disposable Windows installation.
-  Use the matching Phase 14 kit `20261214T084419Z-03859bd3` on both hosts.
+  Use the 0.95 beta kit `20261214T085350Z-7bcc3530` on both hosts.
 
 ## Goal and scope
 
@@ -149,3 +149,8 @@ and two-host acceptance are pending.
   `59BD5C77E49CD40C8FD24A20486AA26CD1408BC2F038DB27733EDF994BEAFC4B`.
   The published console stack passed local maintenance and restart checks. Keep this plan active
   for actual installation, service lifecycle and separate-host verification.
+- 2026-12-14. Rebuilt the acceptance kit as 0.95 beta, build `20261214T085350Z-7bcc3530`.
+  Setup SHA-256 `B0E07F749D432C89B1B657AC665F8CCBBC37DF8E3FBDFF025B4AA07F18E80623`.
+  The Release build completed with zero warnings and errors. The standard suite passed 1,240 tests
+  with seven opt-in skips. Verified the installer checksum and the versions and hashes of the desktop,
+  CLI and service payloads. Windows service lifecycle and two-host acceptance remain pending.

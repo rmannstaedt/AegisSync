@@ -2,7 +2,7 @@
 
 ## Current Objective
 
-Phase 14 implementation is complete. Use acceptance build `20261214T084419Z-03859bd3`
+Phase 14 implementation is complete. Use 0.95 beta acceptance build `20261214T085350Z-7bcc3530`
 on both machines. [Operator guide](../../docs/AegisSync-Operations.md) ·
 [14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md).
 The local Release suite passed 1,240 tests with seven skips. Both isolated service smokes
@@ -38,7 +38,7 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-Current application version: **0.94 beta** (`0.94.0-beta` package metadata).
+The current application version is **0.95 beta** (`0.95.0-beta` package metadata).
 
 ## Architecture State
 
