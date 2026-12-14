@@ -18,6 +18,8 @@ public class OrchestratorJobRecoveryService
     private readonly OrchestratorJobReconciliationService _reconciliation;
     private readonly JobCompletionService _completion;
     private readonly IJobPauseController? _jobControl;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int Routes, long Sample)> _twoWayPolls =
+        new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _lastProgressObservation =
         new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DeferredRunRows> _deferredRows =
@@ -34,14 +36,15 @@ public class OrchestratorJobRecoveryService
         IPerformanceHistoryStore? performanceHistoryStore = null,
         PerformanceObservationBuilder? performanceObservationBuilder = null,
         IJobPauseController? jobControl = null,
-        TwoWayRunVerification? twoWayVerification = null)
+        TwoWayRunVerification? twoWayVerification = null,
+        IJobOperationCache? operations = null)
     {
         _jobStore = jobStore;
         _executor = executor;
         _reconciliation = reconciliation;
         _jobControl = jobControl;
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
-            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, jobControl);
+            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, jobControl, operations);
     }
 
     public async Task<OrchestratorRecoveryReport> RecoverAsync(
@@ -119,6 +122,8 @@ public class OrchestratorJobRecoveryService
         if (metadata.Owner != JobOwner.Orchestrator)
             return new RecoveredJob(runId, RecoveryOutcome.SkippedOwnership, "The run does not have Orchestrator ownership.");
 
+        if (JobStatuses.IsTerminal(metadata.Status))
+            _twoWayPolls.TryRemove(runId, out _);
         var intent = _jobControl?.CurrentIntent(runId);
         if (metadata.PendingCompletion is null && intent is { Mode: JobControlMode.Pause } or { Acknowledged: false })
             return new RecoveredJob(runId, RecoveryOutcome.Running, intent!.Phase ?? "Waiting for operator control.");
@@ -133,6 +138,16 @@ public class OrchestratorJobRecoveryService
                 _lastProgressObservation.TryRemove(runId, out _);
                 _deferredRows.TryRemove(runId, out _);
                 return new RecoveredJob(runId, RecoveryOutcome.Completed, $"Job is already {metadata.Status}.");
+            }
+            if (metadata.PendingCompletion is null && metadata.PlannedActions >= 10_000 &&
+                metadata.ExecutionDispatchProof is { EndpointRoutes.Count: > 0 } routes)
+            {
+                var count = _reconciliation.CountTerminalRoutes(routes, endpointRoots);
+                var interval = TimeSpan.FromSeconds(Math.Clamp(10 + metadata.PlannedActions / 10_000, 10, 60));
+                if (_twoWayPolls.TryGetValue(runId, out var previous) && previous.Routes == count &&
+                    TimeProvider.System.GetElapsedTime(previous.Sample) < interval)
+                    return null;
+                _twoWayPolls[runId] = (count, TimeProvider.System.GetTimestamp());
             }
             if (metadata.PendingCompletion is null && metadata.ExecutionDispatchProof is { } dispatchProof &&
                 dispatchProof.EndpointOperationIds.Contains(EndpointCopyBatchOperations.SourceFor(runId).Value) &&
@@ -210,18 +225,27 @@ public class OrchestratorJobRecoveryService
             return await FinishAsync(job, pending.Status, "Published the pending completion.", ct);
 
         job = await OrchestratorRunEvents.OpenAsync(job, ct);
+        EndpointExecutionDispatchPreconditions? dispatch = null;
+        if (_executor is IEndpointPreconditionedStagedPlanExecutor &&
+            !TryCreateRecoveryDispatchPreconditions(job, out dispatch, out var proofError))
+        {
+            // Created precedes every dispatch. A running endpoint can outlive its orchestrator,
+            // so bad local evidence cannot end its lease, even during cancellation.
+            if (job.Metadata.Status != JobStatus.Created)
+                return new RecoveredJob(runId, RecoveryOutcome.Running,
+                    $"Recovery requires the original dispatch evidence. Reservations remain held. {proofError}");
+
+            await _completion.MarkUnfinishedActionsFailedAsync(job, proofError, "MissingExecutionDispatchProof", ct);
+            return await FinishAsync(job, JobStatus.Failed, proofError, ct);
+        }
+
         if (_jobControl?.CurrentIntent(runId) is { Mode: JobControlMode.Cancel, Acknowledged: true })
         {
             await _reconciliation.ReconcileAsync(job, endpointRoots, ct);
             return await FinishAsync(job, JobStatus.Cancelled, "Endpoint cancellation acknowledged.", ct);
         }
-        EndpointExecutionDispatchPreconditions? dispatch = null;
-        if (_executor is IEndpointPreconditionedStagedPlanExecutor &&
-            !TryCreateRecoveryDispatchPreconditions(job, out dispatch, out var proofError))
-        {
-            await _completion.MarkUnfinishedActionsFailedAsync(job, proofError, "MissingExecutionDispatchProof", ct);
-            return await FinishAsync(job, JobStatus.Failed, proofError, ct);
-        }
+        if (job.Metadata.Status == JobStatus.Created && dispatch is not null)
+            await _jobStore.UpdateStatusAsync(job, JobStatus.Running, ct);
 
         var reconcile = await _reconciliation.ReconcileAsync(job, endpointRoots, ct);
         try
@@ -264,6 +288,7 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(job.RunId, RecoveryOutcome.Running, "Some actions still lack terminal evidence.");
 
         _lastProgressObservation.TryRemove(job.RunId, out _);
+        _twoWayPolls.TryRemove(job.RunId, out _);
         var outcome = report.TerminalStatus switch
         {
             JobStatus.Cancelled => RecoveryOutcome.Cancelled,
@@ -289,18 +314,16 @@ public class OrchestratorJobRecoveryService
         try
         {
             proof.Validate();
-            if (job.Plan.SyncMode == SyncMode.TwoWay
-                ? !proof.EndpointRoutes.SequenceEqual(TwoWayOperations.Routes(job.Plan))
-                : proof.SourceSide != job.Plan.SourceSide || proof.EndpointRoutes.Count != 0)
-            {
-                error = "Endpoint dispatch direction does not match the reviewed plan.";
-                return false;
-            }
             var rejection = PlanExecutionAdmission.CheckShape(job.Plan, endpointExecution: true);
             rejection ??= PlanExecutionAdmission.CheckRevision(job.Plan, proof.PlanRevision);
             if (rejection is not null)
             {
                 error = $"Recovery will not dispatch endpoint work: {rejection.Message}";
+                return false;
+            }
+            if (!OrchestratorPlanSubmissionService.MatchesDispatch(job.Plan, proof))
+            {
+                error = "Endpoint dispatch direction or reservation evidence does not match the reviewed plan.";
                 return false;
             }
 

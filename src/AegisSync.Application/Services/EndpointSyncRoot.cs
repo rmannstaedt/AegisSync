@@ -15,7 +15,7 @@ internal static class EndpointSyncRoot
         if (!policy.IsAllowed(path))
             throw new UnauthorizedAccessException($"The two-way root '{path}' is outside endpoint policy.");
         var actual = FileSystem(fileSystem).ObserveSyncRoot(path);
-        if (!SameStorage(expected, actual) || (mustBePresent && !actual.Present) ||
+        if (!SameStorage(expected, actual) || (mustBePresent && (!expected.Present || !actual.Present)) ||
             (expected.Present && expected.DirectoryIdentity != actual.DirectoryIdentity &&
              !(settledRemoval && !actual.Present)))
             throw new InvalidDataException($"The two-way root '{path}' changed after Review. Rescan the pair.");

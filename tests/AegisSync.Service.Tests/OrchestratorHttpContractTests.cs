@@ -167,6 +167,39 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task FailedSingleAdmissionSurvivesQueueCleanupAndDuplicateSubmission()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.ScratchFolder, "failed-single.plan.json");
+        var plan = CopyPlan("single", "file.bin", 16);
+        await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+        var receipt = await client.SubmitAsync(request);
+        var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
+        var claim = Assert.IsType<ClaimedSubmitRequest>(await queue.TryClaimAsync(receipt.SubmitFile));
+        await queue.FailAsync(claim, "The sealed payload could not be opened.");
+        var cleaner = new FileSystemSetupDataCleaner();
+        var target = new SetupDataResetCleanupTarget("Submit queue", host.SubmitFolder,
+            SetupDataResetTargetKind.SubmitQueue, SetupDataResetCleanupMode.OwnedArtifactsOnly);
+        var outcome = await cleaner.CleanAsync(target, await cleaner.PreviewAsync(target));
+        Assert.Equal(SetupDataResetPathStatus.Cleared, outcome.Status);
+        Assert.False(queue.HasFailedSubmission(receipt.RunId));
+        Assert.Equal(receipt, await client.SubmitAsync(request));
+        Assert.Empty(queue.ListPendingSubmitFiles());
+        Assert.Equal(JobStatus.Failed, Assert.Single(await client.ListJobsAsync()).Status);
+        var status = Assert.IsType<JobStatusDto>(await client.GetJobAsync(receipt.RunId));
+        Assert.Equal(JobStatus.Failed, status.Status);
+        Assert.Contains("sealed payload", status.SubmissionFailure);
+        var restarted = new FileSystemJobGroupStore(host.JobsRoot, new SystemClock());
+        Assert.NotNull(await restarted.ReadFailureAsync(receipt.RunId, TestContext.Current.CancellationToken));
+        var preview = await cleaner.PreviewAsync(new SetupDataResetCleanupTarget("Jobs", host.JobsRoot,
+            SetupDataResetTargetKind.JobsRoot, SetupDataResetCleanupMode.OwnedArtifactsOnly));
+        Assert.Contains(preview.Entries, entry => entry.Path.EndsWith(".submission-failure.json", StringComparison.Ordinal));
+        Assert.NotNull(await restarted.ReadFailureAsync(receipt.RunId, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task Group_ChildWithRecordedSubmissionFailureIsFailed()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -182,6 +215,10 @@ public sealed class OrchestratorHttpContractTests
         Assert.Equal(JobStatus.Created, group.Children[1].Status);
         Assert.True(File.Exists(Path.Combine(failure, "failure.json")));
         Assert.True(File.Exists(claim.Request.PlanPath));
+        Directory.Move(failure, Path.Combine(host.ScratchFolder, "archived-failure"));
+        group = Assert.IsType<JobGroupSummaryDto>(await client.GetJobGroupAsync(receipt.GroupId));
+        Assert.Equal(JobStatus.Failed, group.Children[0].Status);
+        Assert.Contains("sealed payload", group.Children[0].SubmissionFailure);
     }
 
     [Theory]
@@ -308,6 +345,32 @@ public sealed class OrchestratorHttpContractTests
             : admitted.RunId == "first"
                 ? await CreateRequestAsync("conflicting", "b", "c")
                 : await CreateRequestAsync("conflicting", "a", "b");
+        using (File.Open(Path.Combine(host.JobsRoot, admitted.RunId, "job.json"),
+                   FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var blocked = await Processor(reopenedStore).ProcessAsync(conflicting);
+            Assert.False(blocked.Succeeded);
+            Assert.Equal(1, executor.DispatchCount);
+            Assert.Empty(await reopenedStore.ListNonTerminalJobsAsync());
+        }
+        var metadataPath = Path.Combine(host.JobsRoot, admitted.RunId, "job.json");
+        var original = await File.ReadAllTextAsync(metadataPath);
+        var damaged = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+        damaged["executionDispatchProof"]!["endpointOperationIds"] = new System.Text.Json.Nodes.JsonArray();
+        try
+        {
+            foreach (var invalid in new[] { damaged.ToJsonString(), "{invalid" })
+            {
+                await File.WriteAllTextAsync(metadataPath, invalid);
+                var blocked = await Processor(reopenedStore).ProcessAsync(conflicting);
+                Assert.False(blocked.Succeeded);
+                Assert.Equal(1, executor.DispatchCount);
+            }
+        }
+        finally
+        {
+            await File.WriteAllTextAsync(metadataPath, original);
+        }
         var afterRestart = await Processor(reopenedStore).ProcessAsync(conflicting);
         Assert.False(afterRestart.Succeeded);
         Assert.Contains(warning, afterRestart.Message);
@@ -316,7 +379,10 @@ public sealed class OrchestratorHttpContractTests
         Assert.True((await Processor(reopenedStore).ProcessAsync(independent)).IsDeferred);
 
         var settled = await reopenedStore.LoadJobAsync(admitted.RunId);
+        var sampled = clock.UtcNow;
         await reopenedStore.UpdateStatusAsync(settled, JobStatus.Completed);
+        Assert.Contains(await reopenedStore.InspectReservationsAsync(sampled, CancellationToken.None),
+            job => job.RunId == admitted.RunId && job.Status == JobStatus.Completed);
         var released = competeForCapacity
             ? await CreateRequestAsync("released", "y", "z", largeBytes)
             : admitted.RunId == "first"
@@ -696,12 +762,19 @@ public sealed class OrchestratorHttpContractTests
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
-        var drive = new DriveInfo(Path.GetPathRoot(host.JobsRoot)!);
-        var perPlanBytes = drive.AvailableFreeSpace / 2;
+        var storage = new SystemFileSystem();
+        var available = storage.GetAvailableFreeSpace(host.JobsRoot) ?? throw new IOException("Test volume is unavailable.");
+        // Other tests can release space between the initial sample and the service probe.
+        var perPlanBytes = available - available / 3;
         var firstPlan = Path.Combine(host.JobsRoot, "space-pair-1.plan.json");
         var secondPlan = Path.Combine(host.JobsRoot, "space-pair-2.plan.json");
         await WriteCopyPlanAsync(firstPlan, "space-pair-1", Path.Combine(host.JobsRoot, "dest-a"), perPlanBytes);
         await WriteCopyPlanAsync(secondPlan, "space-pair-2", Path.Combine(host.JobsRoot, "dest-b"), perPlanBytes);
+
+        var scheduler = new DestinationSpaceScheduler(storage);
+        var reader = new JsonSyncPlanReader();
+        Assert.True(scheduler.ScheduleEndpointBatches([await reader.ReadAsync(firstPlan)]).IsSafe);
+        Assert.True(scheduler.ScheduleEndpointBatches([await reader.ReadAsync(secondPlan)]).IsSafe);
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
             client.SubmitReviewedGroupAsync(new SubmitGroupDto(
@@ -1308,6 +1381,27 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public void DestinationCheckpointsFollowApprovedReceivers()
+    {
+        var plan = CopyPlan("receiver", "a.txt", 10) with { SyncMode = SyncMode.OneWayRightToLeft };
+        Assert.Equal(plan.LeftRoot, Assert.Single(JobProgressCheckpoint.Initial(plan).DestinationRoots));
+        var action = Assert.Single(plan.Actions);
+        var mixed = plan with
+        {
+            SyncMode = SyncMode.TwoWay,
+            Actions = [
+                action with { TwoWayReview = new(EndpointSide.Left, false, false, null, "one") },
+                action with { ActionId = "second", TwoWayReview = new(EndpointSide.Right, false, false, null, "two") }
+            ]
+        };
+        Assert.Equal([plan.RightRoot, plan.LeftRoot], JobProgressCheckpoint.Initial(mixed).DestinationRoots);
+        Assert.Empty(JobProgressCheckpoint.Initial(plan with
+        {
+            Actions = [action with { Approval = PlanActionApproval.Ignore }]
+        }).DestinationRoots);
+    }
+
+    [Fact]
     public async Task GetJob_KnownRunId_IncludesDestinationFreeSpace()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -1405,7 +1499,7 @@ public sealed class OrchestratorHttpContractTests
             GeneratedAt = DateTimeOffset.UtcNow,
             Actions = []
         };
-        await host.JobStore.CreateJobAsync(plan, profileId: "photos", displayName: "Photos");
+        await host.JobStore.CreateJobAsync(plan, profileId: "photos", displayName: "Photos", folderPairId: "custom-pair");
 
         var definition = await client.GetJobDefinitionAsync("run-definition");
 
@@ -1413,6 +1507,9 @@ public sealed class OrchestratorHttpContractTests
         Assert.Equal("Photos", definition!.DisplayName);
         Assert.Equal("photos", definition.JobDefinitionName);
         var pair = Assert.Single(definition.FolderPairs);
+        Assert.Equal("custom-pair", pair.Id);
+        Assert.Equal(ManagedEndpointRoles.LeftId, pair.LeftEndpointId);
+        Assert.Equal("Unknown", pair.DeletePolicy);
         Assert.Equal(@"C:\L", pair.LeftPath);
         Assert.Equal(@"C:\R", pair.RightPath);
     }

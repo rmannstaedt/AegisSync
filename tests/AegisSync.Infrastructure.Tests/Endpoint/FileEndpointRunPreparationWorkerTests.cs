@@ -331,13 +331,67 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         Assert.Equal(["a.txt", "b.txt"], activity);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadableSpoolCannotReceiveWorkUntilApproved(bool checking)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_dir.Root, "spool")).FullName;
+        var availability = new EndpointSpoolAvailability();
+        if (!checking)
+            availability.Set(root, false);
+        var worker = BuildWorker(root, new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
+            availability: availability);
+        await Assert.ThrowsAsync<IOException>(() => worker.PrepareAsync(Request()));
+        Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    [Fact]
+    public async Task ExecutionObservationYieldsAfterPickupAndReusesTheExistingOperation()
+    {
+        var root = Path.Combine(_dir.Root, "spool");
+        var worker = BuildWorker(root, new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = Request() with { ExecutionRunId = "run-1" };
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(request, cancellationToken: limit.Token));
+        var incoming = Assert.Single(Directory.GetFiles(EndpointJobLayout.Incoming(root)));
+        var working = Directory.CreateDirectory(EndpointJobLayout.Working(root));
+        File.Move(incoming, Path.Combine(working.FullName, Path.GetFileName(incoming)));
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(request, cancellationToken: limit.Token));
+        Assert.False(File.Exists(incoming));
+    }
+
+    [Fact]
+    public async Task FourOutstandingObservationsLeaveCapacityForAHealthyFifthRun()
+    {
+        var root = Path.Combine(_dir.Root, "spool");
+        var worker = BuildWorker(root, new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var runs = Enumerable.Range(1, 5).Select(i => Request() with
+        {
+            OperationId = EndpointOperationId.Parse($"observation-{i}"), ExecutionRunId = $"run-{i}"
+        }).ToArray();
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(runs[4], cancellationToken: limit.Token));
+        var work = await _store.ReadRequestAsync(Assert.Single(Directory.GetFiles(EndpointJobLayout.Incoming(root))));
+        await WriteEndpointResultAsync(root, work, 1, 10);
+        await Parallel.ForEachAsync(runs, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = limit.Token },
+            async (run, ct) =>
+            {
+                if (run == runs[4])
+                    Assert.Equal(EndpointOperationStatus.Succeeded, (await worker.PrepareAsync(run, cancellationToken: ct)).Status);
+                else
+                    await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(run, cancellationToken: ct));
+            });
+    }
+
     private FileEndpointRunPreparationWorker BuildWorker(
         string endpointRoot,
         IEndpointWorkTrustService trust,
         TimeSpan? pickupTimeout = null,
         TimeSpan? pollInterval = null,
         EndpointPathNamespaces? endpointPaths = null,
-        PreparationControlLedger? preparationControl = null) =>
+        PreparationControlLedger? preparationControl = null,
+        EndpointSpoolAvailability? availability = null) =>
         new(
             EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -350,7 +404,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             pickupTimeout,
             pollInterval,
             preparationControl: preparationControl,
-            endpointPaths: endpointPaths);
+            endpointPaths: endpointPaths, availability: availability);
 
     private static EndpointRunPreparationRequest Request() =>
         new(

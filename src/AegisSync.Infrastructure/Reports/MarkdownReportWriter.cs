@@ -5,15 +5,26 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
 {
     internal static string RevisionLine(Guid revision) => $"- **Completion revision** `{revision}`";
 
+    internal static string RunLine(string runId) => $"- **Run id**: `{runId}`";
     internal static string StatusLine(JobStatus status) => $"- **Run status** {status}";
 
-    public string Render(RunReport report)
+    public string Render(RunReport report) => string.Concat(Chunks(report, CancellationToken.None));
+
+    public async Task WriteAsync(RunReport report, Stream output, CancellationToken ct)
+    {
+        await using var writer = new StreamWriter(output, Encoding.UTF8, leaveOpen: true);
+        foreach (var chunk in Chunks(report, ct))
+            await writer.WriteAsync(chunk.AsMemory(), ct);
+        await writer.FlushAsync(ct);
+    }
+
+    private static IEnumerable<string> Chunks(RunReport report, CancellationToken ct)
     {
         var sb = new StringBuilder();
 
         sb.AppendLine($"# AegisSync run report");
         sb.AppendLine();
-        sb.AppendLine($"- **Run id**: `{report.RunId}`");
+        sb.AppendLine(RunLine(report.RunId));
         sb.AppendLine($"- **Generated**: {report.GeneratedAt:O}");
         if (report.CompletionRevision is { } revision)
             sb.AppendLine(RevisionLine(revision));
@@ -60,25 +71,39 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine(showDirection ? "|---|---|---|---|---|---|---|---|" : "|---|---|---|---|---|---|---|");
         foreach (var a in report.Actions)
         {
+            ct.ThrowIfCancellationRequested();
+            if (sb.Length >= 32 * 1024)
+            {
+                yield return sb.ToString();
+                sb.Clear();
+            }
             sb.AppendLine(
                 $"| {DisplayTimestamp(a.Timestamp)} | `{Escape(a.RelativePath)}` | {DisplayState(a.FinalState)} | {DisplayMessage(a.FinalState, a.Message)} | " +
                 $"{DisplayHash(a.ExpectedChecksum)} | {DisplayHash(a.ActualChecksum)} | `{a.ActionId}` |" +
                 (showDirection && a.SourceSide is { } side ? $" {side} → {side.Opposite()} |" : showDirection ? "  |" : ""));
         }
 
-        var failures = report.Actions.Where(a => !string.IsNullOrEmpty(a.FailedPayloadPath)).ToList();
-        if (failures.Count > 0)
+        var hasFailures = false;
+        foreach (var a in report.Actions)
         {
-            sb.AppendLine();
-            sb.AppendLine("## Failed payloads");
-            sb.AppendLine();
-            foreach (var a in failures)
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(a.FailedPayloadPath))
+                continue;
+            if (!hasFailures)
             {
-                sb.AppendLine($"- `{a.ActionId}` ({a.RelativePath}): `{a.FailedPayloadPath}`");
+                sb.AppendLine();
+                sb.AppendLine("## Failed payloads");
+                sb.AppendLine();
+                hasFailures = true;
+            }
+            sb.AppendLine($"- `{a.ActionId}` ({a.RelativePath}): `{a.FailedPayloadPath}`");
+            if (sb.Length >= 32 * 1024)
+            {
+                yield return sb.ToString();
+                sb.Clear();
             }
         }
-
-        return sb.ToString();
+        yield return sb.ToString();
     }
 
     private static void AppendPerformanceSummary(StringBuilder sb, RunReportPerformanceSummary performance)

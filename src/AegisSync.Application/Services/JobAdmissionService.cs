@@ -25,7 +25,9 @@ public sealed class JobAdmissionService(
     EndpointPathNamespaces? endpointPaths = null,
     IFileSystem? fileSystem = null,
     EndpointCoordinatedStagedExecutorOptions? endpointOptions = null,
-    TwoWayReviewService? twoWayReview = null)
+    TwoWayReviewService? twoWayReview = null,
+    IProfileRepository? profiles = null,
+    WizardWorkspaceOptions? workspace = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
@@ -82,6 +84,9 @@ public sealed class JobAdmissionService(
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
         await RequireCompleteTwoWayReviewAsync(plans, items, ct);
+        // Under the profile writer's gate and after checking any committed receipt.
+        for (var index = 0; index < plans.Count; index++)
+            await RequireCurrentMirrorAsync(plans[index], items[index], ct);
         if (previous is not null && !previous.Group.Children.SequenceEqual(children))
             throw new InvalidDataException("Staged group admission does not match the reviewed child plans.");
 
@@ -170,6 +175,42 @@ public sealed class JobAdmissionService(
             throw new JobAdmissionException(writeConflict.Code, writeConflict.Message);
         if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans, endpointBatches: true) is { } rejection)
             throw new JobAdmissionException(rejection.Code, rejection.Message, findings: rejection.Findings);
+    }
+
+    private async Task RequireCurrentMirrorAsync(SyncPlan plan, SubmitGroupPlanDto item, CancellationToken ct)
+    {
+        if (!plan.SyncMode.IsOneWay() || (plan.ReviewedDeletePolicy != DeletePolicy.Delete &&
+            !plan.Actions.Any(MirrorActions.IsApproved)))
+            return;
+
+        static JobAdmissionException Changed() => new("mirror-definition-changed",
+            "The saved Mirror job or folder pair changed. Prepare and review it again.", isConflict: true);
+
+        if (plan.ReviewedDeletePolicy != DeletePolicy.Delete || string.IsNullOrWhiteSpace(plan.ReviewedFolderPairId) ||
+            item.FolderPairId != plan.ReviewedFolderPairId || string.IsNullOrWhiteSpace(item.JobDefinitionName) ||
+            !EndpointJobLayout.IsSafeSegment(item.JobDefinitionName) || profiles is null ||
+            string.IsNullOrWhiteSpace(workspace?.ProfilesFolder))
+            throw Changed();
+
+        SyncProfile profile;
+        try
+        {
+            profile = await profiles.ReadAsync(Path.Combine(workspace.ProfilesFolder, item.JobDefinitionName + ".profile.json"), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+        {
+            throw Changed();
+        }
+        var pairs = profile.FolderPairs.Where(pair => pair.Id == item.FolderPairId).ToArray();
+        if (profile.Id != plan.JobDefinitionId ||
+            pairs is not [{ IsEnabled: true, DeletePolicy: DeletePolicy.Delete } pair] ||
+            pair.SyncMode != plan.SyncMode || !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
+            !SamePath(pair.LeftPath, plan.LeftRoot) || !SamePath(pair.RightPath, plan.RightRoot))
+            throw Changed();
+
+        static bool SamePath(string saved, string reviewed) => string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(saved)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(reviewed)), StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task RequireCompleteTwoWayReviewAsync(

@@ -64,6 +64,12 @@ public static class SubmitCommand
                 return 2;
             }
 
+            if (plan.ReviewedDeletePolicy == DeletePolicy.Delete)
+            {
+                Console.Error.WriteLine("Submit Mirror runs from the saved job's Review in AegisSync.");
+                return 2;
+            }
+
             var runId = Guid.NewGuid().ToString("N");
 
             if (new PlanExecutionAdmission(planSafetyGuard).CheckExplicitPlan(plan, endpointExecution: true) is { } rejection)

@@ -131,7 +131,8 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("IOrchestratorStartupRecovery startupRecovery", hostedService);
         Assert.Contains("IHostApplicationLifetime applicationLifetime", hostedService);
         Assert.Contains("WaitForApplicationStartedAsync(stoppingToken)", hostedService);
-        Assert.Contains("ListNonTerminalJobsAsync", startupRecovery);
+        Assert.Contains("InspectActiveJobsAsync", startupRecovery);
+        Assert.Contains("RecoverInactiveClaimsAsync", hostedService);
         Assert.Contains("CompleteDeferredJobsAsync", hostedService);
         Assert.Contains("new EndpointRootMonitor", program);
         Assert.Contains("builder.Services.AddSingleton<OrchestratorHostedService>()", program);

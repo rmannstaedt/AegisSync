@@ -4,6 +4,8 @@ namespace AegisSync.Service.Roles;
 public interface IOrchestratorStartupRecovery
 {
     Task<IReadOnlyList<string>> RunAsync(CancellationToken ct);
+    Task<IReadOnlyList<string>> RecoverInactiveClaimsAsync(IReadOnlySet<string> active, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
 }
 
 // Reconciles claims and nonterminal runs before normal queue processing.
@@ -31,11 +33,25 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
 
     public async Task<IReadOnlyList<string>> RunAsync(CancellationToken ct)
     {
+        var delay = TimeSpan.FromSeconds(1);
+        while (true)
+        {
+            if (await TryRecoverAsync(ct) is { } jobs)
+                return jobs;
+            await Task.Delay(delay, ct);
+            delay = TimeSpan.FromSeconds(Math.Min(30, 2 * delay.TotalSeconds));
+        }
+    }
+
+    private async Task<IReadOnlyList<string>?> TryRecoverAsync(CancellationToken ct)
+    {
         _status.MarkRecovering("Recovering local submit claims, queued runs, and interrupted preparation.");
         try
         {
-            await RecoverSubmitClaimsAsync(ct);
-            var jobs = await _jobStore.ListNonTerminalJobsAsync(ct);
+            await using (await _workGate.EnterAsync(ct))
+                _wizardTasks?.RecoverInterruptedTasks(ct);
+            await RecoverInactiveClaimsAsync(new HashSet<string>(), ct);
+            var jobs = await _jobStore.InspectActiveJobsAsync(ct);
             foreach (var job in jobs.Where(job => job.Status == JobStatus.Running))
             {
                 try
@@ -57,19 +73,21 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
         {
             Console.Error.WriteLine($"[orchestrator] Recovery failed: {ex.Message}");
             _status.MarkFailed(ex.Message);
-            return [];
+            return null;
         }
     }
 
-    private async Task RecoverSubmitClaimsAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<string>> RecoverInactiveClaimsAsync(IReadOnlySet<string> active, CancellationToken ct)
     {
         await using var lease = await _workGate.EnterAsync(ct);
-        _wizardTasks?.RecoverInterruptedTasks(ct);
+        var deferred = new List<string>();
         foreach (var orphan in _submitQueue.ListOrphanedProcessingFiles())
         {
+            if (active.Contains(orphan))
+                continue;
             try
             {
-                await RecoverSubmitClaimAsync(orphan, ct);
+                await RecoverSubmitClaimAsync(orphan, deferred, ct);
             }
             catch (OperationCanceledException)
             {
@@ -80,37 +98,41 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
                 Console.Error.WriteLine($"[orchestrator] Could not reconcile submit claim {orphan}: {ex.Message}");
             }
         }
+        return deferred;
     }
 
-    private async Task RecoverSubmitClaimAsync(string path, CancellationToken ct)
+    private async Task RecoverSubmitClaimAsync(string path, List<string> deferred, CancellationToken ct)
     {
         var claim = await _submitQueue.ReadClaimAsync(path, ct);
         if (claim is null)
         {
             var failureFolder = await _submitQueue.FailProcessingFileAsync(
-                path, "Submit claim could not be read during orchestrator startup recovery.", ct);
+                path, "Submit claim could not be read during claim recovery.", ct);
             Console.Error.WriteLine($"[orchestrator] Moved unreadable submit claim to failed submissions: {failureFolder}");
             return;
         }
 
         var request = claim.Request;
-        if (_submitQueue.HasFailedSubmission(request.RunId))
+        if (await _submitQueue.IsFailedAsync(request.RunId, ct))
         {
-            _submitQueue.AcknowledgeFailedClaim(claim);
+            await _submitQueue.AcknowledgeFailedClaimAsync(claim, ct);
             return;
         }
 
         try
         {
             var job = await _jobStore.LoadJobAsync(request.RunId, ct);
-            if (job.Metadata.Owner != JobOwner.Orchestrator)
+            if (job.Metadata.Owner != JobOwner.Orchestrator || job.Metadata.RunId != request.RunId ||
+                request.PlanRevision != PlanRevision.Compute(job.Plan))
             {
-                Console.Error.WriteLine($"[orchestrator] Retained claim for inspection because run '{request.RunId}' has a different owner.");
+                Console.Error.WriteLine($"[orchestrator] Retained claim for inspection because run '{request.RunId}' has different ownership or plan evidence.");
                 return;
             }
             if (JobStatuses.IsTerminal(job.Metadata.Status) ||
                 (request.PlanRevision is { } revision && revision == job.Metadata.ExecutionDispatchProof?.PlanRevision))
             {
+                if (!JobStatuses.IsTerminal(job.Metadata.Status))
+                    deferred.Add(request.RunId);
                 _submitQueue.Complete(claim);
                 Console.WriteLine($"[orchestrator] Released submit claim now owned by a durable job: {Path.GetFileName(path)}");
             }

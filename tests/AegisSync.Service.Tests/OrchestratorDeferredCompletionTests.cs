@@ -6,6 +6,139 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorDeferredCompletionTests
 {
     [Fact]
+    public async Task ForeignSuccessCannotFinalizeTheCurrentRunOrItsReport()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = limit.Token;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), endpointStartGate: gate.Task,
+            usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var (path, destination) = await WritePlanAsync(host.JobsRoot, "foreign-evidence", ct);
+        var draft = await new JsonSyncPlanReader().ReadAsync(path, ct);
+        var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("Payload for foreign-evidence"u8));
+        var plan = draft with
+        {
+            CompareMode = CompareMode.Checksum,
+            Actions = [draft.Actions[0] with { ExpectedChecksum = digest, ExpectedChecksumAlgorithm = "SHA-256" }]
+        };
+        await new JsonSyncPlanWriter().WriteAsync(plan, path, ct);
+        var receipt = await client.SubmitAsync(
+            new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct);
+
+        var root = host.EndpointJobRoots[ManagedEndpointRoles.RightId];
+        var operation = EndpointCopyBatchOperations.DestinationFor(receipt.RunId);
+        var incoming = Path.Combine(EndpointJobLayout.Incoming(root), EndpointJobLayout.EndpointWorkRequestFileName(operation.Value));
+        await WaitForAsync(() => Task.FromResult(File.Exists(incoming)), ct);
+        var artifacts = new JsonEndpointWorkArtifactStore();
+        var request = await artifacts.ReadRequestAsync(incoming, ct);
+        var item = Assert.Single(request.Items!);
+        var statePath = EndpointJobLayout.EndpointWorkItemStatePath(root, operation.Value, item.ActionId);
+        var unrelated = new EndpointWorkItemState
+        {
+            OperationId = EndpointOperationId.Parse("prior-operation"), EndpointId = request.EndpointId,
+            RunId = "prior-run", ActionId = "prior-action", RelativePath = item.RelativePath,
+            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            Status = EndpointWorkItemStatus.Succeeded, ExpectedChecksum = digest, ActualChecksum = digest,
+            ChecksumAlgorithm = "SHA-256", FinalSizeBytes = item.ExpectedSizeBytes,
+            StagedPayloadPath = item.StagedPayloadPath, SourceProofPath = item.SourceProofPath,
+            FinalDestinationPath = item.DestinationPath, UpdatedAt = DateTimeOffset.UtcNow
+        };
+        await artifacts.WriteItemStateAsync(unrelated, statePath, ct);
+        gate.SetResult();
+
+        await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.Status == JobStatus.Failed, ct);
+        await AssertReportAsync(host, receipt.RunId, finalized: 0, failed: 1, ct);
+        Assert.False(File.Exists(destination));
+        Assert.Equal(unrelated, await artifacts.TryReadItemStateAsync(statePath, ct));
+    }
+
+    [Fact]
+    public async Task DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var (path, destination) = await WritePlanAsync(host.JobsRoot, "mismatch", ct);
+        var draft = await new JsonSyncPlanReader().ReadAsync(path, ct);
+        var expected = new string('A', 64);
+        var plan = draft with
+        {
+            CompareMode = CompareMode.Checksum,
+            Actions = [draft.Actions[0] with { ExpectedChecksum = expected, ExpectedChecksumAlgorithm = "SHA-256" }]
+        };
+        await new JsonSyncPlanWriter().WriteAsync(plan, path, ct);
+        var receipt = await client.SubmitAsync(
+            new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct);
+        await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.Status == JobStatus.Failed, ct);
+        var report = Assert.IsType<RunReport>(await client.GetReportAsync(receipt.RunId, ct));
+        Assert.Equal(1, report.Summary.VerificationFailed);
+        var action = Assert.Single(report.Actions);
+        Assert.Equal(ActionState.DestinationVerificationFailed, action.FinalState);
+        Assert.Equal(expected, action.ExpectedChecksum);
+        Assert.False(File.Exists(destination));
+        Assert.True(File.Exists(action.FailedPayloadPath));
+        Assert.Equal("Payload for mismatch", await File.ReadAllTextAsync(action.FailedPayloadPath, ct));
+        var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("Payload for mismatch"u8));
+        Assert.Equal(actual, action.ActualChecksum, ignoreCase: true);
+        var markdown = await File.ReadAllTextAsync(ReportPath(host, receipt.RunId, "report.md"), ct);
+        Assert.Contains(action.FailedPayloadPath, markdown);
+        Assert.Contains(actual, markdown, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expected, markdown, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task MissingProofAfterDeliveryKeepsConflictingWorkOutUntilSettlement()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), endpointStartGate: gate.Task);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var (path, destination) = await WritePlanAsync(host.JobsRoot, "reserved", ct);
+        var plan = await new JsonSyncPlanReader().ReadAsync(path, ct);
+        Task<SubmitResultDto> SubmitAsync() => client.SubmitAsync(
+            new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct);
+
+        var first = await SubmitAsync();
+        await WaitForAsync(() => Task.FromResult(File.Exists(ReportPath(host, first.RunId, "report.json")) &&
+            host.EndpointJobRoots.Values.All(root => Directory.EnumerateFiles(EndpointJobLayout.Incoming(root),
+                "*.endpoint-work.json").Any())), ct);
+
+        var file = Path.Combine(host.JobsRoot, first.RunId, "job.json");
+        var original = await File.ReadAllTextAsync(file, ct);
+        var damaged = System.Text.Json.Nodes.JsonNode.Parse(original)!.AsObject();
+        Assert.True(damaged.Remove("executionDispatchProof"));
+        await ReplaceMetadataAsync(damaged.ToJsonString());
+
+        await WaitForAsync(async () => (await host.JobRecovery.CompleteDeferredJobsAsync([first.RunId],
+            host.EndpointJobRoots.Values.ToArray(), ct)).Jobs.Any(job => job.Outcome == RecoveryOutcome.Running &&
+                job.Message?.Contains("Reservations remain held", StringComparison.Ordinal) == true), ct);
+        var second = await SubmitAsync();
+        await WaitForAsync(async () => (await client.GetJobAsync(second.RunId, ct))?.Status == JobStatus.Failed, ct);
+        Assert.Equal(JobStatus.Running, (await host.JobStore.ReadMetadataAsync(first.RunId, ct)).Status);
+        Assert.False(File.Exists(destination));
+        foreach (var root in host.EndpointJobRoots.Values)
+            Assert.Single(Directory.EnumerateFiles(EndpointJobLayout.Incoming(root), "*.endpoint-work.json"));
+
+        await ReplaceMetadataAsync(original);
+        gate.SetResult();
+        await WaitForAsync(async () => (await client.GetJobAsync(first.RunId, ct))?.Status == JobStatus.Completed, ct);
+        Assert.Equal("Payload for reserved", await File.ReadAllTextAsync(destination, ct));
+        Assert.DoesNotContain(await host.JobStore.InspectActiveJobsAsync(ct), job => job.RunId == first.RunId);
+
+        async Task ReplaceMetadataAsync(string contents)
+        {
+            await File.WriteAllTextAsync(file + ".fixture", contents, ct);
+            File.Move(file + ".fixture", file, overwrite: true);
+        }
+    }
+
+    [Fact]
     public async Task UncommittedChildrenCannotStarveALaterApprovedSubmission()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));

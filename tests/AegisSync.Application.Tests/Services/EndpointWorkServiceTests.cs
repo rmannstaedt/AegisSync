@@ -196,8 +196,55 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(items.Length, timing.Work?.Settled.Tiny.Files);
     }
 
-    [Fact]
-    public async Task ProcessOneAsync_SourceTransferBatchSkipsSucceededItemWithValidProof()
+    [Theory]
+    [InlineData("operation")]
+    [InlineData("run")]
+    [InlineData("action")]
+    [InlineData("direction")]
+    [InlineData("path")]
+    [InlineData("digest")]
+    [InlineData("size")]
+    [InlineData("endpoint")]
+    [InlineData("algorithm")]
+    [InlineData("destination")]
+    [InlineData("stage")]
+    [InlineData("proof")]
+    [InlineData("valid")]
+    public async Task DestinationRestartRequiresMatchingSavedEvidence(string difference)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-destination-restart");
+        var item = draft.Items![0];
+        var request = Sign(draft with { Items = [item] });
+        var saved = ItemStateFor(request, item, EndpointWorkItemStatus.Succeeded) with { ActualChecksum = "abc" };
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, request.OperationId.Value, item.ActionId);
+        artifacts.ItemStates[path] = difference switch
+        {
+            "operation" => saved with { OperationId = EndpointOperationId.Parse("other") },
+            "run" => saved with { RunId = "other" },
+            "action" => saved with { ActionId = "other" },
+            "direction" => saved with { SourceSide = EndpointSide.Right, DestinationSide = EndpointSide.Left },
+            "path" => saved with { RelativePath = "other" },
+            "digest" => saved with { ActualChecksum = "other" },
+            "size" => saved with { FinalSizeBytes = 321 },
+            "endpoint" => saved with { EndpointId = EndpointIdentity.Parse("firebird") },
+            "algorithm" => saved with { ChecksumAlgorithm = "different" },
+            "destination" => saved with { FinalDestinationPath = "different" },
+            "stage" => saved with { StagedPayloadPath = "different" },
+            "proof" => saved with { SourceProofPath = "different" },
+            _ => saved
+        };
+        Queue(artifacts, fs, request);
+        var outcome = await BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(difference == "valid" ? EndpointOperationStatus.Succeeded : EndpointOperationStatus.Failed, outcome?.Status);
+        Assert.False(fs.HasFile(item.DestinationPath!));
+    }
+
+    [Theory]
+    [InlineData(EndpointWorkItemStatus.Succeeded)]
+    [InlineData(EndpointWorkItemStatus.StagingPayload)]
+    public async Task ProcessOneAsync_SourceTransferBatchSkipsSucceededItemWithValidProof(EndpointWorkItemStatus status)
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
@@ -206,7 +253,7 @@ public sealed class EndpointWorkServiceTests
         var firstProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-source-skip", first.ActionId);
         await artifacts.WriteSourceProofAsync(SourceProofFor(request, first, "abc"), firstProofPath);
         await artifacts.WriteItemStateAsync(
-            ItemStateFor(request, first, EndpointWorkItemStatus.Succeeded, sourceProofPath: firstProofPath),
+            ItemStateFor(request, first, status, sourceProofPath: firstProofPath),
             EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, "op-source-skip", first.ActionId));
         fs.AddFile(@"C:\Left\b.bin", "beta"u8.ToArray(), Now);
         Queue(artifacts, fs, request);
@@ -221,6 +268,31 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(1, fs.CopyWithHashCallCount);
         Assert.False(fs.HasFile(@"H:\.AegisSyncStaging\a.bin"));
         Assert.True(fs.HasFile(@"H:\.AegisSyncStaging\b.bin"));
+    }
+
+    [Fact]
+    public async Task PublishedProofSurvivesFailedSourceStateWriteAndReceiverConsumption()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore { FailNextSuccessWrite = true };
+        var request = Sign(SourceBatchRequest("op-source-state-write"));
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        fs.AddFile(@"C:\Left\a.bin", "alpha"u8.ToArray(), Now);
+        fs.AddFile(@"C:\Left\b.bin", "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var service = BuildService(fs, artifacts);
+
+        Assert.Equal(EndpointOperationStatus.Running, (await service.ProcessOneAsync(JobsRoot, request.EndpointId, policy))?.Status);
+        var proof = Assert.Single(artifacts.SourceProofs);
+        var staged = request.Items![0].StagedPayloadPath!;
+        fs.Move(staged, @"H:\Right\a.bin", overwrite: false);
+        fs.AddFile(@"C:\Left\a.bin", "changed"u8.ToArray(), Now.AddSeconds(1));
+
+        var restarted = BuildService(fs, artifacts, clock: new FakeClock(Now.AddSeconds(1)));
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy))?.Status);
+        Assert.Same(proof.Value, artifacts.SourceProofs[proof.Key]);
+        Assert.False(fs.HasFile(staged));
+        Assert.Equal(2, fs.CopyWithHashCallCount);
     }
 
     [Fact]
@@ -406,6 +478,42 @@ public sealed class EndpointWorkServiceTests
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-dest-staging-policy"));
         Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
         Assert.Contains("path policy", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task DefinitiveBatchMismatchRetainsEvidenceAndFinishesSibling(bool sizeMismatch, bool archiveUnavailable)
+    {
+        var fs = new FakeFileSystem { DenyPayloadArchive = archiveUnavailable };
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-mismatch");
+        var first = draft.Items![0] with { ExpectedChecksum = "different", ExpectedSizeBytes = sizeMismatch ? 6 : 5 };
+        var request = Sign(draft with { Items = [first, draft.Items[1]] });
+        fs.AddFile(first.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(draft.Items[1].StagedPayloadPath!, "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+        await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+        var rows = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-mismatch")).Items!;
+        Assert.Equal(EndpointFailureKind.PayloadVerificationFailed, rows[0].FailureKind);
+        Assert.Equal(1, rows[0].AttemptCount);
+        Assert.Equal(sizeMismatch ? null : "abc", rows[0].ActualChecksum);
+        Assert.Equal("different", rows[0].ExpectedChecksum);
+        Assert.True(fs.HasFile(rows[0].FailedPayloadPath!));
+        if (archiveUnavailable)
+        {
+            Assert.Equal(first.StagedPayloadPath, rows[0].FailedPayloadPath);
+            Assert.Contains("Archive unavailable", rows[0].Message);
+        }
+        else
+            Assert.NotEqual(first.StagedPayloadPath, rows[0].FailedPayloadPath);
+        Assert.False(fs.HasFile(first.DestinationPath!));
+        Assert.Equal(EndpointOperationStatus.Succeeded, rows[1].Status);
+        var state = artifacts.ItemStates[EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, "op-mismatch", first.ActionId)];
+        Assert.Equal(EndpointWorkItemStatus.DestinationVerificationFailed, state.Status);
+        Assert.Equal(rows[0].FailedPayloadPath, state.FailedPayloadPath);
     }
 
     [Fact]
@@ -1912,6 +2020,7 @@ public sealed class EndpointWorkServiceTests
         public int ActivityWriteCount { get; private set; }
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ThrowOnProgressWrite { get; init; }
+        public bool FailNextSuccessWrite { get; set; }
         public TaskCompletionSource? ReadRequestDelayGate { get; init; }
         public TaskCompletionSource? ReadRequestStartedSignal { get; init; }
 
@@ -2017,6 +2126,11 @@ public sealed class EndpointWorkServiceTests
         {
             lock (_gate)
             {
+                if (state.Status == EndpointWorkItemStatus.Succeeded && FailNextSuccessWrite)
+                {
+                    FailNextSuccessWrite = false;
+                    throw new IOException("Unable to publish state after proof.");
+                }
                 ItemStates[path] = state;
             }
 

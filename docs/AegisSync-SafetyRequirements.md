@@ -112,7 +112,8 @@ present and addressed to that endpoint id.
 ### SR-STAGE-005 - Payload complete before finalization
 
 Destination endpoint finalization must not begin until the staged payload copy is complete and
-closed.
+closed. A published source proof hands the closed payload to the receiver. On restart
+the source must reconcile the proof before staging again, including when the stage is absent.
 
 ### SR-STAGE-006 - Durable endpoint-work publication
 
@@ -258,5 +259,7 @@ Setup cleanup must preview the exact owned areas and must not remove source or d
 The Orchestrator must serialize cleanup with admission and claims and check for accepted and active
 work. Deletion requires a current preview revision. Cleanup must check ownership, scope, and entry
 identity before removing entries and preserve an inspectable outcome if cleanup stops partway.
+On Windows, verify volume and object identity and remove through the checked handle. Reject
+replacement objects even when size, timestamps and attributes match the preview.
 Unreadable job or task records must block preview and confirmation. A maintenance snapshot is
 advisory and cannot substitute for these checks.

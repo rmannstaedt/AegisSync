@@ -139,13 +139,29 @@ On startup, the orchestrator:
 6. Keeps jobs running when endpoint buckets are still active.
 7. Records failures when endpoint evidence proves real retry-exhausted or unrecoverable failure.
 
+If dispatch evidence is missing, invalid or inconsistent with the approved revision or direction,
+recovery does not dispatch. A job still in `Created` can fail before dispatch. Once delivery may have
+occurred, the job stays nonterminal and retains its reservations even during cancellation. Restore
+the original matching evidence and reconcile the existing work before releasing those reservations.
+
 The Orchestrator makes an initial observation after delivering a batch, then releases the dispatch
 worker while endpoint work remains pending. Background recovery restores tracking from nonterminal
 job records. Local control and admission start independently of the remote exchange roots. Each
 root has a separate reachability probe and retries after a connection outage. The local health
 response reports spool access alongside the Orchestrator's local recovery state. A worker can
-still be stopped while its spool is reachable. A stalled observation occupies one bounded slot
-and allows other runs to complete their own observation passes.
+still be stopped while its spool is reachable. A pending execution probe yields its slot after one observation.
+Interactive preparation retains its own pickup deadline and cancellation handling.
+
+After creating a two-way root, the receiving endpoint records the directory identity. Subsequent
+signed work and settlement recover that identity from the creation journal and sealed request.
+A different directory at the same path fails verification even if both inventories are empty.
+At the next comparison a root present in both the baseline and current inventory must keep its
+directory identity. A replacement blocks planning. An absent folder on a reachable volume still
+uses the missing-folder Review rules. Unavailable volumes cannot imply deletions.
+
+Incomplete endpoint startup scans retry under the exclusive spool lease before new intake.
+A transient lock before or after a claim defers that request so the worker can take other work.
+The worker retains responsibility for requests already moved to `working`.
 
 The Orchestrator worker that owns the submit folder reconciles interrupted wizard preparations at
 startup. Timed-out operations keep their cancellation records independently of other folder pairs.
@@ -158,6 +174,16 @@ terminal source item evidence from the same authorized operation to finish faile
 without committing a payload for those rows. Successful rows still require a matching source proof
 and local checksum verification.
 
+On replay, cursor reconstruction and cancellation, the worker verifies operation, endpoint, run,
+action, direction and relative path before using a saved row. Success also requires the evidence
+for that operation. Once the source publishes a matching proof, a restart can rebuild its success
+state even if the receiver has consumed the stage. A conflicting proof blocks the transfer.
+A definitive size or digest mismatch ends that destination row with `DestinationVerificationFailed`.
+Preserve the measured evidence and the failed payload location, including the original stage if the
+archive move fails. Other rows can continue. Long staging names use a digest of run, action and path
+when the normal component and overwrite backup suffix would exceed 255 characters. Recovery uses
+the approved paths.
+
 If the source endpoint loses access to destination staging during a copy, the source item records
 `WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that
 grows from one to 32 seconds. The retry time, remaining file-failure attempts, and proofs from
@@ -169,6 +195,8 @@ writer for each run records a pending completion once the required action outcom
 or a failure or cancellation is terminal. It writes current action state and both final reports
 for that revision, then publishes the revision and terminal status together in job metadata.
 Recovery retries the pending revision if a report write fails. This runs with the UI closed.
+One pass over the action journal builds the current state and timing observations for the completion
+snapshot. The job store streams both formats through temporary files for that same revision.
 
 Routine reconciliation of a verified copy records **Copied and verified.** Startup marks an
 interrupted running job in its metadata. An endpoint that requeues a claimed copy batch at
@@ -235,11 +263,17 @@ an endpoint reconnects.
 
 If a submit claim cannot safely become a job, the Orchestrator publishes
 `failed-submissions/<runId>/` with `failure.json` and a copy of the claimed artifact. It removes the
-active claim after publication. Startup recognizes a previously published failure and can safely
-release a claim left behind during that transition.
+active claim after recording the failure in the jobs store. Startup recognizes a published failure and can safely
+release a claim left behind during that transition. The queue owner also checks inactive processing
+files every five seconds during normal operation. It excludes live workers, preserves uncertain
+I/O outcomes, verifies durable job ownership and revision before releasing a claim, and requeues
+a valid interrupted claim when its job directory is absent.
 
-Failed submissions are inactive evidence. A failed submission for a committed group child appears
-as a failed child even when its job folder was never published.
+Failed submissions are inactive evidence. The jobs store retains
+`_groups/.failed-submissions/<runId>.submission-failure.json` independently of queue cleanup.
+A single run and a group child can both show the reason in Jobs even without a published job
+folder. A missing child with neither a job nor an active submission is reported as failed.
+A repeated submission with the original request identity returns its original receipt.
 
 ## 7. No time-based stale classification
 

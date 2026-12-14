@@ -144,7 +144,22 @@ and separate-host acceptance remain pending on FIREBIRD and AEGIS.
   checks, read-only cleanup previews and the [operator guide](AegisSync-Operations.md).
   Calendar-based job submission remains in the backlog.
 
-### Phase 15 - Diagnostics and finished-solution documentation
+### Phase 15 - Architecture and safety hardening
+
+[Implementation and acceptance checks](../.agents/implementation-plans/completed/2026-12-14-architecture-and-safety-hardening.md).
+Local implementation covers strict storage admission, endpoint writer approval, recreated root
+identity, recovery of inactive claims, bounded observation, release of completed batch state,
+receiver-aware progress, validated reports, historical identity and fresh Review.
+
+### Phase 15B - Code review remediation and recovery hardening
+
+[Implementation and acceptance checks](../.agents/implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md).
+Phase 15B covers the 13 review findings. It checks endpoint evidence, recovery after publication,
+two-way root continuity, selection changes during job control and cleanup identity. It preserves
+failed submissions and verification details and streams final reports from a single journal pass.
+Use the same Phase 15B build on both machines. Installed-service and separate-machine acceptance are pending.
+
+### Phase 16 - Diagnostics and finished-solution documentation
 
 Status: future work.
 

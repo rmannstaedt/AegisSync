@@ -58,6 +58,12 @@ public static class PlanRevision
                 writer.Write((int)resolution.Choice);
             }
         }
+        if (plan.ReviewedFolderPairId is not null || plan.ReviewedDeletePolicy is not null)
+        {
+            writer.Write("saved-pair/1");
+            WriteOptional(writer, plan.ReviewedFolderPairId);
+            WriteOptional(writer, plan.ReviewedDeletePolicy?.ToString());
+        }
     });
 
     public static string ComputeSafetyAssessment(PlanSafetyAssessment assessment) =>

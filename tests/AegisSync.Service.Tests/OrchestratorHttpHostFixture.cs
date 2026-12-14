@@ -30,6 +30,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     public FileSystemJobStore JobStore { get; }
     public IWizardTaskStore WizardTaskStore { get; }
     public OrchestratorRecoveryStatus RecoveryStatus { get; }
+    public OrchestratorJobRecoveryService JobRecovery => _app.Services.GetRequiredService<OrchestratorJobRecoveryService>();
 
     private OrchestratorHttpHostFixture(
         WebApplication app,
@@ -214,7 +215,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var manifestReader = new JsonlManifestReader();
         var twoWay = new TwoWayRunVerification(baselineStore, preparationWorker,
             new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock),
-            manifestReader, wizardWorkspace, fs);
+            wizardWorkspace, fs, new CreatedRootEvidence(endpointWorkArtifactStore,
+                new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
+                endpointJobRoots, EndpointPathNamespaces.Shared, availability));
         builder.Services.AddSingleton(twoWayReview);
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
@@ -279,10 +282,10 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
                 destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore,
                 fileSystem: fs, stagingRoots: stagingRoots, twoWayReview: twoWayReview,
-                twoWayVerification: twoWay, control: pauseController));
+                twoWayVerification: twoWay, control: pauseController, operations: endpointClient));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
                 jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore,
-                jobControl: pauseController, twoWayVerification: twoWay));
+                jobControl: pauseController, twoWayVerification: twoWay, operations: endpointClient));
             builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
             builder.Services.AddHostedService<OrchestratorHostedService>();
         }

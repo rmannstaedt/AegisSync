@@ -46,6 +46,19 @@ internal sealed class EndpointMirrorWork(
             cancellationToken.ThrowIfCancellationRequested();
             if (twoWay)
             {
+                using var rootPin = item.RelativePath == "." ? null : fs.PinMirrorDirectory(request.RootPath!);
+                if (rootPin is not null && request.ExpectedSyncRoot is { Present: false })
+                {
+                    var creation = request.Items!.SingleOrDefault(i => i.RelativePath == "." &&
+                        i.MirrorAction == SyncActionType.CreateDirectory)
+                        ?? throw new InvalidDataException("The missing root has no approved creation.");
+                    var saved = await ReadIntentAsync(jobsRoot, request, creation,
+                        Path.GetFullPath(request.RootPath!), cancellationToken);
+                    if (saved?.Identity != fs.ReadMirrorDirectoryIdentity(request.RootPath!))
+                        throw new IOException("The newly created root changed before child directory creation.");
+                }
+                else if (rootPin is not null)
+                    EndpointSyncRoot.Require(fileSystem, request, policy, mustBePresent: true);
                 if (journal is not null)
                 {
                     if (kind != MirrorPathKind.Directory || fs.ReadMirrorDirectoryIdentity(path) != journal.Identity)
@@ -262,6 +275,8 @@ internal sealed class EndpointMirrorWork(
             ? $"Moved to the Recycle Bin. Windows restores it to '{holdingPath}'."
             : "Permanently deleted because the Recycle Bin could not accept this file.";
 
+    // Describes a settled mutation and any retained holding location.
     internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message);
+    // Preserves an interrupted journal update for recovery by the spool owner.
     internal sealed class JournalUnavailableException(Exception inner) : IOException(inner.Message, inner);
 }

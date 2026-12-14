@@ -8,80 +8,85 @@ public sealed class PerformanceObservationBuilder
         JobStatus terminalStatus,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(job.Metadata.ProfileId) ||
-            string.IsNullOrWhiteSpace(job.Metadata.FolderPairId))
-        {
+        var accumulator = Begin(job);
+        if (accumulator is null)
             return [];
-        }
-
-        var copyActions = job.Plan.Actions
-            .Where(IsRunnableCopyAction)
-            .ToDictionary(action => action.ActionId, StringComparer.Ordinal);
-        if (copyActions.Count == 0)
-            return [];
-
-        var timings = copyActions.ToDictionary(
-            pair => pair.Key,
-            pair => new ActionTiming(pair.Value),
-            StringComparer.Ordinal);
-
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
+            accumulator.Observe(ev);
+        return accumulator.Complete(terminalStatus);
+    }
+
+    internal Accumulator? Begin(JobHandle job) =>
+        string.IsNullOrWhiteSpace(job.Metadata.ProfileId) || string.IsNullOrWhiteSpace(job.Metadata.FolderPairId) ||
+        !job.Plan.Actions.Any(IsRunnableCopyAction) ? null : new(job);
+
+    // Folds timing evidence into the same pass used for current state and report generation.
+    internal sealed class Accumulator(JobHandle job)
+    {
+        private readonly Dictionary<string, ActionTiming> timings = job.Plan.Actions
+            .Where(IsRunnableCopyAction).ToDictionary(action => action.ActionId, action => new ActionTiming(action),
+                StringComparer.Ordinal);
+
+        public void Observe(ActionEvent ev)
         {
             if (timings.TryGetValue(ev.ActionId, out var timing))
                 timing.Observe(ev);
         }
 
-        var completed = timings.Values.Count(t => t.TerminalState == ActionState.Finalized);
-        var failed = timings.Values.Count(t =>
-            t.TerminalState is ActionState.Failed or ActionState.DestinationVerificationFailed);
-        var copyBytes = timings.Values
-            .Where(t => t.TerminalState == ActionState.Finalized)
-            .Sum(t => t.CopiedBytes);
-        var verifyBytes = timings.Values
-            .Where(t => t.TerminalState == ActionState.Finalized)
-            .Sum(t => t.VerifiedBytes);
-        var copySeconds = SumPositive(timings.Values.Select(t => t.CopySeconds));
-        var verifySeconds = SumPositive(timings.Values.Select(t => t.VerifySeconds));
-        var actionOverheadSeconds = AveragePositive(timings.Values.Select(t => t.ActionOverheadSeconds));
-        var finalizationOverheadSeconds = AveragePositive(timings.Values.Select(t => t.FinalizationOverheadSeconds));
-        var startedAt = timings.Values
-            .Select(t => t.StartedAt)
-            .Where(t => t is not null)
-            .Select(t => t!.Value)
-            .DefaultIfEmpty(job.Metadata.CreatedAt)
-            .Min();
-        var completedAt = timings.Values
-            .Select(t => t.TerminalAt)
-            .Where(t => t is not null)
-            .Select(t => t!.Value)
-            .DefaultIfEmpty(startedAt)
-            .Max();
-        var key = PerformanceHistoryKeyBuilder.TryBuild(
-            job.Plan,
-            job.Metadata.ProfileId,
-            job.Metadata.FolderPairId,
-            TransferModeFor(job));
-        if (key is null)
-            return [];
+        public IReadOnlyList<PerformanceObservation> Complete(JobStatus terminalStatus)
+        {
+            var completed = timings.Values.Count(t => t.TerminalState == ActionState.Finalized);
+            var failed = timings.Values.Count(t =>
+                t.TerminalState is ActionState.Failed or ActionState.DestinationVerificationFailed);
+            var copyBytes = timings.Values
+                .Where(t => t.TerminalState == ActionState.Finalized)
+                .Sum(t => t.CopiedBytes);
+            var verifyBytes = timings.Values
+                .Where(t => t.TerminalState == ActionState.Finalized)
+                .Sum(t => t.VerifiedBytes);
+            var copySeconds = SumPositive(timings.Values.Select(t => t.CopySeconds));
+            var verifySeconds = SumPositive(timings.Values.Select(t => t.VerifySeconds));
+            var actionOverheadSeconds = AveragePositive(timings.Values.Select(t => t.ActionOverheadSeconds));
+            var finalizationOverheadSeconds = AveragePositive(timings.Values.Select(t => t.FinalizationOverheadSeconds));
+            var startedAt = timings.Values
+                .Select(t => t.StartedAt)
+                .Where(t => t is not null)
+                .Select(t => t!.Value)
+                .DefaultIfEmpty(job.Metadata.CreatedAt)
+                .Min();
+            var completedAt = timings.Values
+                .Select(t => t.TerminalAt)
+                .Where(t => t is not null)
+                .Select(t => t!.Value)
+                .DefaultIfEmpty(startedAt)
+                .Max();
+            var key = PerformanceHistoryKeyBuilder.TryBuild(
+                job.Plan,
+                job.Metadata.ProfileId,
+                job.Metadata.FolderPairId,
+                TransferModeFor(job));
+            if (key is null)
+                return [];
 
-        return
-        [
-            new PerformanceObservation(
-                key,
-                RunId: job.RunId,
-                StartedAtUtc: startedAt,
-                CompletedAtUtc: completedAt,
-                CompletedFileActions: completed,
-                FailedFileActions: failed,
-                WasCancelled: terminalStatus == JobStatus.Cancelled,
-                CopyBytes: copyBytes,
-                CopySeconds: copySeconds,
-                VerifyBytes: verifyBytes,
-                VerifySeconds: verifySeconds,
-                ActionOverheadSeconds: actionOverheadSeconds,
-                FinalizationOverheadSeconds: finalizationOverheadSeconds,
-                Description: PerformanceHistoryKeyBuilder.Description(job.Plan))
-        ];
+            return
+            [
+                new PerformanceObservation(
+                    key,
+                    RunId: job.RunId,
+                    StartedAtUtc: startedAt,
+                    CompletedAtUtc: completedAt,
+                    CompletedFileActions: completed,
+                    FailedFileActions: failed,
+                    WasCancelled: terminalStatus == JobStatus.Cancelled,
+                    CopyBytes: copyBytes,
+                    CopySeconds: copySeconds,
+                    VerifyBytes: verifyBytes,
+                    VerifySeconds: verifySeconds,
+                    ActionOverheadSeconds: actionOverheadSeconds,
+                    FinalizationOverheadSeconds: finalizationOverheadSeconds,
+                    Description: PerformanceHistoryKeyBuilder.Description(job.Plan))
+            ];
+        }
     }
 
     private static bool IsRunnableCopyAction(SyncAction action) =>

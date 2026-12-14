@@ -41,6 +41,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             await FailPendingAsync(job, Pending(copies.Concat(removals), state), "Two-way writes stopped after directory creation failed.", ct);
             return;
         }
+        snapshot = await verification.BindCreatedRootsAsync(job, snapshot, ct);
         var pendingCopies = Pending(copies, state);
         if (pendingCopies.Length > 0)
         {

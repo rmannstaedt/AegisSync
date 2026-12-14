@@ -275,10 +275,36 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Fact]
+    public async Task RunningWithoutProofRetainsReservationUntilOriginalEvidenceReturns()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("run-proofed", JobStatus.Running, "act-0001");
+        var executor = new PreconditionedRecoveryExecutor();
+        var svc = BuildRecovery(store, executor);
+        var recovered = Assert.Single((await svc.RecoverAsync(Jobs)).Jobs);
+        Assert.Equal(RecoveryOutcome.Running, recovered.Outcome);
+        Assert.Contains("Reservations remain held", recovered.Message);
+        Assert.False(executor.WasInvoked);
+        Assert.Single(await store.ListNonTerminalJobsAsync());
+        Assert.Empty(store.ReportsFor(job.RunId));
+        Assert.Empty(((FakeActionEventLog)job.EventLog).Events);
+
+        await store.UpdateExecutionDispatchProofAsync(job, new JobExecutionDispatchProof
+        {
+            ProofId = "original", CreatedAt = Now, PlanRevision = PlanRevision.Compute(job.Plan),
+            PathReservation = new(@"C:\left", @"H:\right"), VolumeReservations = [new("H", 100)],
+            EndpointOperationIds = ["run-proofed-copy-batch-source", "run-proofed-copy-batch-destination"],
+            DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true
+        });
+        Assert.Equal(RecoveryOutcome.Completed, Assert.Single((await svc.RecoverAsync(Jobs)).Jobs).Outcome);
+        Assert.Empty(await store.ListNonTerminalJobsAsync());
+    }
+
+    [Fact]
     public async Task RecoverAsync_PreconditionedExecutorWithoutDurableDispatchProof_FailsClosed()
     {
         var store = new InMemoryJobStore();
-        var job = await store.SeedJobAsync("run-proofless", JobStatus.Running, "act-0001");
+        var job = await store.SeedJobAsync("run-proofless", JobStatus.Created, "act-0001");
         var executor = new PreconditionedRecoveryExecutor();
         var svc = BuildRecovery(store, executor);
 
@@ -326,6 +352,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
         {
             ProofId = "proof-run-1",
             CreatedAt = Now,
+            PathReservation = new(@"C:\left", @"H:\right"),
+            VolumeReservations = [new("H", 100)],
+            EndpointOperationIds = ["run-proofed-copy-batch-source", "run-proofed-copy-batch-destination"],
             DestinationSpaceProofSatisfied = true,
             PlanSafetyProofSatisfied = true
         };
@@ -363,7 +392,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
         var report = await BuildRecovery(store, executor).RecoverAsync(Jobs);
 
         var result = Assert.Single(report.Jobs);
-        Assert.Equal(RecoveryOutcome.ExecuteFailed, result.Outcome);
+        Assert.Equal(RecoveryOutcome.Running, result.Outcome);
+        Assert.Empty(store.StatusTransitionsFor(job.RunId));
+        Assert.Empty(store.ReportsFor(job.RunId));
         Assert.Contains("changed since it was reviewed", result.Message);
         Assert.Null(executor.DispatchPreconditions);
     }
@@ -375,6 +406,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
         var proof = new JobExecutionDispatchProof
         {
             ProofId = "proof-run-still-running",
+            PathReservation = new(@"C:\left", @"H:\right"),
+            VolumeReservations = [new("H", 100)],
             CreatedAt = Now,
             DestinationSpaceProofSatisfied = true,
             PlanSafetyProofSatisfied = true,

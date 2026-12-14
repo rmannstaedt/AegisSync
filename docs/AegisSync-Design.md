@@ -89,10 +89,10 @@ Preparation work is endpoint-local where possible:
 The orchestrator aggregates progress and produces the reviewable plan. The UI displays progress and
 results but does not perform preparation I/O.
 
-Fast compare means metadata comparison: relative path, file size, and modified timestamp. It does
-not hash file contents during preparation.
+Fast compares relative path, file size and modified timestamp. Ordinary one-way Fast skips
+preparation hashes. Two-way Fast also gathers evidence for potential mutations as described below.
 
-One-way Checksum uses endpoint-local content hashes where the hash can change the generated plan.
+Ordinary one-way Checksum uses endpoint-local content hashes where the hash can change the generated plan.
 Same-size counterpart files are hashed, including files where only
 modified timestamp differs. Missing counterparts and size-different counterparts are known
 mismatches, so preparation skips their content hashes and leaves proof hashing to execution if the
@@ -133,7 +133,8 @@ match the approved effects before settlement publishes a generation.
 - Destination finalization requires checksum match.
 - Completed rows remain completed across restart.
 - Process-down recovery does not count as a row processing failure attempt.
-- Real row processing failures retry twice, for three total attempts, before a row is marked failed.
+- Retryable copy and verification errors have three total attempts. A changed Mirror precondition
+  rejects the row immediately. Journal recovery reconciles interrupted mutations.
 - Endpoint failures preserve evidence.
 - Reports distinguish planned, copied, verified, finalized, skipped, and failed work.
 

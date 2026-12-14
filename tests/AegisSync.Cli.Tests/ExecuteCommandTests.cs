@@ -90,8 +90,8 @@ public sealed class ExecuteCommandTests
                 jobStore,
                 new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
                 new ReportBuilder(new FakeClock()),
-                new NoOpMarkdownReportWriter(),
-                new NoOpJsonReportWriter(),
+                new MarkdownReportWriter(),
+                new JsonReportWriter(),
                 new SuspiciousBatchPlanSafetyGuard(),
                 GenerousDestinationSpaceScheduler());
 
@@ -118,7 +118,19 @@ public sealed class ExecuteCommandTests
             Assert.Equal("Completed", jobJson.RootElement.GetProperty("status").GetString());
             Assert.True(File.Exists(Path.Combine(jobFolder, "current-state.json")));
             Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.md")));
-            Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.json")));
+            var reportPath = Path.Combine(jobFolder, "reports", "report.json");
+            var runId = Path.GetFileName(jobFolder);
+            var contents = await File.ReadAllTextAsync(reportPath);
+            Assert.Contains("\"coordinatorRole\": \"CLI\"", contents);
+            Assert.Contains("\"executionModel\": \"LocalDiagnostic\"", contents);
+            var reportCommand = ReportCommand.Build(jobStore, new ReportBuilder(new FakeClock()),
+                new MarkdownReportWriter(), new JsonReportWriter());
+            Assert.Equal(0, await reportCommand.Parse($"--job {runId} --format json").InvokeAsync());
+            Assert.Equal(0, await reportCommand.Parse($"--job {runId} --format md").InvokeAsync());
+            await File.WriteAllTextAsync(reportPath, contents.Replace(runId, "another-run"));
+            await File.WriteAllTextAsync(Path.Combine(jobFolder, "reports", "report.md"), "stale");
+            Assert.Equal(1, await reportCommand.Parse($"--job {runId} --format json").InvokeAsync());
+            Assert.Equal(1, await reportCommand.Parse($"--job {runId} --format md").InvokeAsync());
         }
         finally
         {

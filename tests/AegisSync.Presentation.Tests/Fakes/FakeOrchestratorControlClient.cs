@@ -594,7 +594,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<WizardTaskDto>>(WizardTasks.ToList());
 
-    public Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    public TaskCompletionSource? CancelTaskResponse { get; set; }
+
+    public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
         WizardTaskCancelCalls.Add(taskId);
         var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
@@ -616,7 +618,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         };
         WizardTasks.RemoveAll(t => t.TaskId == taskId);
         WizardTasks.Insert(0, cancelled);
-        return Task.FromResult(cancelled);
+        if (CancelTaskResponse is { } delay)
+            await delay.Task.WaitAsync(cancellationToken);
+        return cancelled;
     }
 
     public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)

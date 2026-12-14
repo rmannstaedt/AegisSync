@@ -328,3 +328,20 @@ and receiving endpoint per pair. Plan revisions and durable dispatch bind that d
 The same signed work and checksum gates apply in both directions. Capacity and staging use the
 receiving volume, with optional per-endpoint staging directories in each process's path namespace.
 Keep preserves destination extras. Mirror requires Review approval for each included removal.
+
+## ADR-022 - Review belongs to a specific saved pair
+
+A saved one-way plan records the reviewed pair ID and effective deletion policy in its revision.
+Before first commitment of destructive Mirror work, the Orchestrator rechecks the saved definition
+under the profile write gate. Changes to the pair, roots, direction or policy require a fresh Review.
+An accepted receipt retains its approved semantics through retries. Historical views use the original
+plan. Run again resolves the current saved definition by identity and starts a fresh Review.
+
+## ADR-023 - Retain ownership across interrupted publication
+
+A published source proof transfers responsibility for the closed stage to the receiving endpoint.
+Recover the source row from matching proof, even after the receiver consumes the stage. Validate
+the saved identity and outcome against the signed request before using a row. A running job with
+missing dispatch evidence keeps its reservations until the original work can be reconciled.
+A pre-job submission failure belongs to the admission history in the jobs store. Clearing the
+queue alone preserves that history. See [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md).

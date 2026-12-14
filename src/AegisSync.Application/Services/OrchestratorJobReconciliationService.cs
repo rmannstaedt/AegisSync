@@ -4,7 +4,7 @@ namespace AegisSync.Application;
 // orchestrator did not observe directly (for example, after an endpoint wrote item state/results).
 public class OrchestratorJobReconciliationService
 {
-    private const int ExhaustedItemAttempts = 3;
+    private const int ExhaustedItemAttempts = EndpointItemEvidence.MaxItemAttempts;
     private readonly IEndpointWorkArtifactStore _artifacts;
     private readonly IClock _clock;
     private readonly EndpointJobRootMap? _configuredRoots;
@@ -24,6 +24,11 @@ public class OrchestratorJobReconciliationService
         _availability = availability;
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
+
+    // A hint for throttling repeated large-plan replay. Only full reconciliation can credit an action.
+    internal int CountTerminalRoutes(JobExecutionDispatchProof proof, IReadOnlyList<string> roots) =>
+        proof.EndpointRoutes.Count(route => HasTerminalArtifact(EndpointOperationId.Parse(route.OperationId),
+            RootsFor(EndpointIdentity.Parse(route.EndpointId), roots)));
 
     internal bool HasTerminalCopyBatchArtifacts(string runId, EndpointSide sourceSide, IReadOnlyList<string> endpointJobRoots) =>
         HasTerminalArtifact(EndpointCopyBatchOperations.SourceFor(runId),
@@ -584,6 +589,7 @@ public class OrchestratorJobReconciliationService
     }
 
     private static bool IsDestinationVerificationFailure(EndpointWorkResultItem item) =>
+        item.FailureKind == EndpointFailureKind.PayloadVerificationFailed ||
         !string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
         !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
         !string.Equals(item.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase);
@@ -599,7 +605,8 @@ public class OrchestratorJobReconciliationService
             ActionState.Finalizing => "Reconciled destination endpoint finalization progress.",
             ActionState.Finalized => EndpointWorkInterruption.CopyCompletionMessage(interrupted,
                 evidence.ItemState?.CompletionMessage ?? evidence.ResultItem?.Message),
-            ActionState.DestinationVerificationFailed => "Reconciled destination endpoint verification failure.",
+            ActionState.DestinationVerificationFailed => evidence.ResultItem?.Message ?? evidence.ItemState?.LastFailureMessage ??
+                "Reconciled destination endpoint verification failure.",
             ActionState.Failed => "Reconciled endpoint-work item failure.",
             _ => "Reconciled endpoint-work item state."
         };
@@ -637,6 +644,9 @@ public class OrchestratorJobReconciliationService
             AddChecksumDetails(details, state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm);
             AddBytes(details, state.FinalSizeBytes);
         }
+        var failedPath = evidence.ResultItem?.FailedPayloadPath ?? evidence.ItemState?.FailedPayloadPath;
+        if (!string.IsNullOrWhiteSpace(failedPath))
+            details["failedPayloadPath"] = failedPath;
         if (toState is ActionState.Failed or ActionState.DestinationVerificationFailed)
             details.TryAdd("failureKind", evidence.FailureKind?.ToString() ?? "EndpointWorkItemFailed");
 

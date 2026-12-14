@@ -403,22 +403,23 @@ static async Task<int> RunOrchestratorAsync(
     var preparationControl = new PreparationControlLedger(wizardTaskStore, clock);
     var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
         endpointJobRoots, endpointWorkArtifactStore, endpointWorkTrust, clock,
-        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths);
-    var manifestImporter = new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock);
+        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths, availability: endpointAvailability);
+    var manifestImporter = new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock, endpointAvailability);
     var baselineStore = new FileTwoWayBaselineStore(jobsRoot);
     var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths, profileRepo, wizardWorkspace);
     var twoWayVerification = new TwoWayRunVerification(
-        baselineStore, endpointPreparationWorker, manifestImporter, manifestReader, wizardWorkspace, fs);
+        baselineStore, endpointPreparationWorker, manifestImporter, wizardWorkspace, fs,
+        new CreatedRootEvidence(endpointWorkArtifactStore, endpointWorkTrust, endpointJobRoots, endpointPaths, endpointAvailability));
     IStagedPlanExecutor innerExecutor = new EndpointCoordinatedStagedExecutor(
         endpointWorkClient, clock, endpointExecutorOptions, pauseController, fileSystem: fs, twoWay: twoWayVerification);
     var executor = new ResumableStagedExecutor(innerExecutor, clock);
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
-        performanceObservationBuilder, endpointPaths, fs, stagingRoots, twoWayReview, twoWayVerification, pauseController);
+        performanceObservationBuilder, endpointPaths, fs, stagingRoots, twoWayReview, twoWayVerification, pauseController, endpointWorkClient);
     var recoveryService = new OrchestratorJobRecoveryService(
         jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
-        performanceHistoryStore, performanceObservationBuilder, pauseController, twoWayVerification);
+        performanceHistoryStore, performanceObservationBuilder, pauseController, twoWayVerification, endpointWorkClient);
     FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
         wizardWorkspace.ResolveScratchFolder(),
         SetupDataResetTargetKind.WizardScratch,

@@ -289,9 +289,10 @@ aggregation, and terminal reconciliation.
 ### FR-045B - Autonomous endpoint bucket recovery
 
 Endpoint services shall recover valid signed claimed work after process restart. Completed rows
-shall remain completed. Process-down recovery shall not count as a per-row failure attempt. Real
-per-row processing failures shall retry twice, for three total attempts, before the row becomes
-failed. Malformed, untrusted, wrong-endpoint, wrong-policy, or unsafe claimed work shall fail
+shall remain completed. Process-down recovery shall not count as a per-row failure attempt.
+Retryable copy and verification failures have three total attempts. Mirror validates each
+mutation once and rejects changed or unsafe preconditions immediately. Interrupted changes
+require journal reconciliation. Malformed, untrusted, wrong-endpoint, wrong-policy, or unsafe claimed work shall fail
 closed.
 
 ### FR-046 - Failed staged files

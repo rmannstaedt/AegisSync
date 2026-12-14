@@ -71,7 +71,7 @@ public sealed class AdaptiveEtaEstimatorTests
         var phase = new JobPhaseCheckpoint(backlog.Bytes, 0, 0, null,
             Backlog: backlog, PlannedWork: backlog);
         var checkpoint = new JobProgressCheckpoint(JobProgressCheckpoint.CurrentVersion, 0, 500_000,
-            [], "destination", phase, phase, null, UseAdaptiveEta: true);
+            [], ["destination"], phase, phase, null, UseAdaptiveEta: true);
         var work = new EndpointBatchTally(new(Tiny: new(200_000, 200_000)), SucceededBytes: 195_000);
         var sample = new EndpointWorkerTiming(Guid.NewGuid(), 1, new(Tiny: new(195_000, 195_000, 390)), null, work);
         var progress = checkpoint.ObserveEndpointTiming(sample, null, Start).ToProgress(Start);

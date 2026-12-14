@@ -65,7 +65,7 @@ public static class OrchestratorHttpEndpoints
                     jobDefinitionName ??= job.Metadata.ProfileId;
                     pairs.Add(ToFolderPairDto(
                         job.Plan,
-                        child.FolderPairId ?? $"pair-{pairs.Count + 1}",
+                        job.Metadata.FolderPairId ?? job.Plan.ReviewedFolderPairId ?? child.FolderPairId ?? $"pair-{pairs.Count + 1}",
                         child.DisplayName ?? $"Pair {pairs.Count + 1}"));
                 }
                 catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
@@ -191,7 +191,8 @@ public static class OrchestratorHttpEndpoints
                 JobDefinitionName: job.Metadata.ProfileId,
                 FolderPairs:
                 [
-                     ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
+                     ToFolderPairDto(job.Plan, job.Metadata.FolderPairId ?? job.Plan.ReviewedFolderPairId ?? "pair-1",
+                        job.Metadata.FolderPairId ?? "Pair 1")
                  ],
                  JobDefinitionId: job.Metadata.JobDefinitionId));
         });
@@ -218,8 +219,8 @@ public static class OrchestratorHttpEndpoints
                 [
                     new JobReviewPlanDto(
                         0,
-                        "pair-1",
-                        "Pair 1",
+                        job.Metadata.FolderPairId ?? job.Plan.ReviewedFolderPairId ?? "pair-1",
+                        job.Metadata.FolderPairId ?? "Pair 1",
                         SyncPlanDtoMapper.ToDto(job.Plan, Path.Combine(job.JobFolder, "plan.json")))
                 ]));
         });
@@ -258,9 +259,8 @@ public static class OrchestratorHttpEndpoints
 
             await using var stream = new FileStream(
                 reportPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
-            var report = await JsonSerializer.DeserializeAsync<RunReport>(stream, JsonOptions, ct);
-            if (report is null || report.CompletionRevision != job.Metadata.CompletionRevision ||
-                (job.Metadata.CompletionRevision is not null && report.TerminalStatus != job.Metadata.Status))
+            var report = await PublishedRunReport.ReadAsync(stream, job.Metadata, ct);
+            if (report is null)
                 return Results.NotFound(new { error = "no-report-yet", runId });
             return Results.Ok(report);
         });
@@ -315,12 +315,6 @@ public static class OrchestratorHttpEndpoints
             string runId, OrchestratorControlService controls, CancellationToken ct) =>
             MapControlAsync(runId, controls, JobControlMode.Resume, group: false, ct));
     }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
-    };
 
     private static bool IsJobArtifactNotMaterialized(Exception ex) =>
         ex is DirectoryNotFoundException or FileNotFoundException;
@@ -477,12 +471,12 @@ public static class OrchestratorHttpEndpoints
             IsEnabled: true,
             LeftPath: plan.LeftRoot,
             RightPath: plan.RightRoot,
-            LeftEndpointId: null,
-            RightEndpointId: null,
+            LeftEndpointId: plan.LeftEndpointId,
+            RightEndpointId: plan.RightEndpointId,
             SyncMode: plan.SyncMode.ToString(),
             CompareMode: plan.CompareMode.ToString(),
             VerificationMode: VerificationMode.ModifiedAndNewFilesOnly.ToString(),
-            DeletePolicy: DeletePolicy.ReportOnly.ToString(),
+            DeletePolicy: plan.ReviewedDeletePolicy?.ToString() ?? "Unknown",
             ConflictPolicy: ConflictPolicy.LeaveUnresolved.ToString());
 
     private static ActionEventDto ToPageEvent(ActionEvent ev, int index)

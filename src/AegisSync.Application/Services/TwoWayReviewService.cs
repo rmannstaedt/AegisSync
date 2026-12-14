@@ -134,10 +134,21 @@ public sealed class TwoWayReviewService(
             current.LeftVolumeIdentity != previous.LeftVolumeIdentity ||
             current.RightVolumeIdentity != previous.RightVolumeIdentity)
             throw new InvalidDataException("The configured root resolves to different physical storage. Restore the original storage or correct the saved pair, then Rescan.");
+        // Only a confirmed absence can enter deletion comparison without a continuing directory ID.
+        RequireContinuity(snapshot.Left.Header.ObservedRoot, head.Left.Header.ObservedRoot);
+        RequireContinuity(snapshot.Right.Header.ObservedRoot, head.Right.Header.ObservedRoot);
         if (snapshot.Metadata.CompareMode == CompareMode.Checksum && head.Metadata.CompareMode != CompareMode.Checksum)
             return null;
 
         return head;
+
+        static void RequireContinuity(ObservedSyncRoot? observed, ObservedSyncRoot? previous)
+        {
+            if (observed is null || previous is null ||
+                observed.Present && previous.Present &&
+                (string.IsNullOrWhiteSpace(observed.DirectoryIdentity) || observed.DirectoryIdentity != previous.DirectoryIdentity))
+                throw new InvalidDataException("A two-way root was replaced or cannot be identified. Restore the original folder or configure a new pair, then Rescan.");
+        }
     }
 
     private static TwoWayResolution[] ReuseUnchangedChoices(SyncPlan previous, SyncPlan current)

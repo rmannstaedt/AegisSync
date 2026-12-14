@@ -10,7 +10,7 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-The current application version is **0.95 beta** (`0.95.0-beta` package metadata).
+The current application version is **0.96 beta** (`0.96.0-beta` package metadata).
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
@@ -38,11 +38,21 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- [Phase 15B](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md) addresses
+  all 13 code review findings. It validates replay and cancellation evidence, protects two-way
+  root continuity, selection changes and cleanup, preserves failure reasons and streams reports.
+  Release passed 1,289 standard tests and six opt-in checks. Two attended desktop tests and live
+  acceptance remain. Use the same v0.96 beta kit on both hosts.
+
+- [Phase 15](../implementation-plans/completed/2026-12-14-architecture-and-safety-hardening.md) hardens
+  reservation checks, endpoint storage approval, two-way root identity, claim recovery and worker
+  capacity. It corrects receiver progress, report provenance and prior-run identity. Run again
+  opens fresh Review. Release passed 1,250 standard tests plus five opt-in checks.
+
 - [Phase 14B–D](../implementation-plans/completed/2026-12-14-operational-hardening.md) adds
   fair submission and observation scheduling, health samples and read-only CLI maintenance
   commands. Release passed 1,240 tests with seven skips and both local service smokes passed
   separately. The published console stack passed maintenance and restart checks.
-  Use the 0.95 beta kit `20261214T085350Z-7bcc3530` for Windows installation and two-host acceptance.
 
 - Phase 14A adds native Windows service hosting, the selectable x64 acceptance installer, and
   service registration under dedicated accounts. Installed-service lifecycle and separate-host
@@ -146,18 +156,18 @@ Implemented for the current product surface:
 - Design, requirements, architecture, UI behavior, standards, decisions, progress, and handoff
   context were refreshed to match the implementation contract above.
 - The performance evaluation design now distinguishes the implemented Review-plan progress/history
-  slice from deferred Phase 15 diagnostics and finished-solution user/admin documentation.
+  slice from deferred Phase 16 diagnostics and finished-solution user/admin documentation.
 
 ## Known future work
 
 - Backlog test for a 500,000-action run. Measure time to open Review and peak WPF memory.
   With WPF closed, measure Orchestrator peak memory and the time from the final verified action
   to publication of both final reports and terminal status.
-- delete, quarantine, rename-incoming, and other non-copy action phases;
-- live checks of the Phase 14A acceptance installer and service lifecycle;
+- quarantine and rename-incoming policies
+- live checks of the latest acceptance installer and service lifecycle
 - advanced bucket-weighted ETA, richer anomaly dashboarding, and benchmark/performance diagnostic
   commands. Benchmark commands and complete finished-solution user/admin documentation are deferred
-  to Phase 15 in `docs/AegisSync-ImplementationPlan.md`;
+  to Phase 16 in `docs/AegisSync-ImplementationPlan.md`;
 - possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
   Run details screen.
 

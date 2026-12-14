@@ -258,13 +258,17 @@ as a primary command when no task details exist.
 
 Background refreshes and detail loads must apply only to the job or group that is still selected
 when the data returns. Fast selection changes must not display stale details from a previous row.
+Clear prior status on selection change. Pause, resume and cancel belong to the selection that
+initiated them. If the selection changes during an edit save, abandon the pending command even
+when the operator returns to the original row. Ignore stale control replies.
 
 ### UI-EXEC-007 — Previous jobs can seed a new run
 
-The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
-group. Running again uses the previous run's named job definition to start the prepare/plan-review/
-submission flow; it does not reuse the old execution run ID or expose a loose folder-pair entry
-form.
+The Jobs details pane provides **Run again** for a prior run or job group. It saves outstanding
+valid inline edits and resolves the current saved definition by stable ID. A missing, replaced
+or ambiguous definition stops preparation. The operator must review a new plan before execution.
+**Review plan** continues to display the retained snapshot. Destination free space covers approved
+receiving volumes. Jobs without destination changes have no receiver to display.
 
 The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
 preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
@@ -306,6 +310,8 @@ It adds **Recovered after interruption.** when the run has recorded interruption
 Failures, mismatches, skipped actions, and unstable files should remain available after the job completes.
 Jobs continues polling a terminal run while its activity journal still has unread pages, including
 those of grouped child runs. The activity pane retains its bounded recent window.
+Jobs shows the recorded submission failure for a single run or a group child when admission
+failed before a job folder existed. Clearing only the submit queue preserves this evidence.
 
 ### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
 

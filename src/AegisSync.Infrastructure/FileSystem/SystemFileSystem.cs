@@ -379,7 +379,7 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
 
     public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
     {
-        if (!Directory.Exists(directory)) return [];
+        if (!MaintenanceRecords.Exists(directory, directory: true)) return [];
         return Directory.EnumerateFiles(directory, searchPattern);
     }
 

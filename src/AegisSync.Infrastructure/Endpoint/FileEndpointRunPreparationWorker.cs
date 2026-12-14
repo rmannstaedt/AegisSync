@@ -12,6 +12,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private readonly TimeSpan _pollInterval;
     private readonly PreparationControlLedger? _preparationControl;
     private readonly EndpointPathNamespaces _endpointPaths;
+    private readonly EndpointSpoolAvailability? _availability;
 
     public FileEndpointRunPreparationWorker(
         EndpointJobRootMap endpointJobRoots,
@@ -22,7 +23,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         TimeSpan? pickupTimeout = null,
         TimeSpan? pollInterval = null,
         PreparationControlLedger? preparationControl = null,
-        EndpointPathNamespaces? endpointPaths = null)
+        EndpointPathNamespaces? endpointPaths = null,
+        EndpointSpoolAvailability? availability = null)
     {
         _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
         _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
@@ -32,6 +34,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         _pickupTimeout = pickupTimeout ?? TimeSpan.FromMinutes(5);
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
         _preparationControl = preparationControl;
+        _availability = availability;
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
 
@@ -43,6 +46,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         request = request.Validate();
 
         var root = _endpointJobRoots.GetRequired(request.EndpointId);
+        _availability?.RequireAccess(root);
         var workItems = new List<RootPreparationWork>(request.Roots.Count);
         var progressAggregator = new RootProgressAggregator(
             request.OperationId,
@@ -99,9 +103,11 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 root,
                 work,
                 progressAggregator,
+                request.ExecutionRunId is not null,
                 progress,
                 cancellationToken)));
 
+        _availability?.RequireAccess(root);
         var manifests = new List<EndpointManifestResult>(completedRoots.Length);
         foreach (var completedRoot in completedRoots)
         {
@@ -165,6 +171,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         string endpointJobsRoot,
         RootPreparationWork work,
         RootProgressAggregator progressAggregator,
+        bool execution,
         IProgress<EndpointPreparationProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -177,6 +184,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             endpointJobsRoot,
             work.Request,
             work.StartedAt,
+            execution,
             rootProgress,
             cancellationToken);
 
@@ -206,6 +214,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         EndpointWorkRequest request,
         CancellationToken cancellationToken)
     {
+        _availability?.RequireAccess(endpointJobsRoot);
         var incoming = EndpointJobLayout.Incoming(endpointJobsRoot);
         Directory.CreateDirectory(incoming);
         var path = Path.Combine(
@@ -225,6 +234,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         string endpointJobsRoot,
         EndpointWorkRequest request,
         DateTimeOffset startedAt,
+        bool execution,
         IProgress<EndpointPreparationProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -262,6 +272,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            _availability?.RequireAccess(endpointJobsRoot);
             try
             {
                 var terminal = await ReadTerminalAsync();
@@ -335,6 +346,10 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
+            // A managed run owns a durable operation ID. Yield the scheduler slot instead of
+            // keeping an observation worker blocked until a disconnected endpoint returns.
+            if (execution)
+                throw new EndpointWorkStillRunningException($"Waiting for endpoint observation {operationId.Value}.");
             await Task.Delay(_pollInterval, cancellationToken);
         }
 

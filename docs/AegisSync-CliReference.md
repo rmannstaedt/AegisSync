@@ -198,12 +198,15 @@ Print or regenerate a report for a job.
 aegissync report --job <runId> [--format <md|json>] [--jobs-root <folder>]
 ```
 
-For any run with a published completion revision, this command prints the published report.
-For a run without a published revision, it generates a report from recorded action events.
+For a published completion the command checks run identity, revision and terminal status before
+printing the requested file. Missing or inconsistent evidence returns exit code 1. Without a
+published revision it generates an interim report from recorded events and warns on stderr.
+Local diagnostic reports identify `CLI` and `LocalDiagnostic` in the topology fields.
 
 ## `submit`
 
-Submit a plan file to the orchestrator submit queue.
+Submit a plan file to the orchestrator submit queue. Use the saved job's desktop Review to
+submit Mirror and two-way plans. The CLI rejects these plans with exit code 2.
 
 ```powershell
 aegissync submit --plan <plan.json> [--submit-folder <folder>]
@@ -220,6 +223,9 @@ aegissync submit --plan <plan.json> --orchestrator-url aegissync://localhost:944
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
+Failed claims are archived under `failed-submissions/<runId>/` in the submit folder. The
+Orchestrator retains the reason under `_groups/.failed-submissions/` in the jobs root so
+clearing the submit queue alone does not erase the Jobs record.
 
 The reviewed plan defines which actions are included. The services determine processing order
 and can run independent work concurrently across storage volumes.

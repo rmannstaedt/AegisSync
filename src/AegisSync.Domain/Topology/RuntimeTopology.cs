@@ -133,7 +133,8 @@ public enum EndpointFailureKind
     PathPolicyRejected,
     Cancelled,
     ClaimedRequestRecovered,
-    FinalizationAmbiguous
+    FinalizationAmbiguous,
+    PayloadVerificationFailed
 }
 
 // Carries a typed endpoint failure and the diagnostic message presented to the caller.

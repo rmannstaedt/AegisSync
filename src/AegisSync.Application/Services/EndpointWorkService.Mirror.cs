@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Applies reviewed Mirror batches and reuses only outcomes belonging to each signed action.
 public sealed partial class EndpointWorkService
 {
     private async Task<ProcessOutcome> ProcessMirrorBatchAsync(string jobsRoot, EndpointWorkRequest request,
@@ -31,12 +32,10 @@ public sealed partial class EndpointWorkService
             cancellationToken.ThrowIfCancellationRequested();
             EndpointJobLayout.EnsureSafeSegment(item.ActionId);
             if (!sourceCheck &&
-                await _artifacts.TryReadItemStateAsync(ItemStatePath(jobsRoot, request, item), cancellationToken) is { } state)
+                await _evidence.ReadAsync(jobsRoot, request, item, cancellationToken) is { } state)
             {
-                if (state.OperationId != request.OperationId || state.EndpointId != request.EndpointId ||
-                    state.ActionId != item.ActionId || state.RunId != request.RunId || state.RelativePath != item.RelativePath)
-                    throw new InvalidDataException("Mirror action state does not match the authorized endpoint request.");
-                rows.Add(ItemFromState(item, state));
+                rows.Add(EndpointItemEvidence.Terminal(item, state) ??
+                    throw new InvalidDataException("A saved Mirror outcome must be terminal."));
                 continue;
             }
 

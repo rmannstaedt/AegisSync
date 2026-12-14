@@ -10,18 +10,19 @@ internal sealed class JobCompletionService(
     IPerformanceHistoryStore? _performanceHistoryStore,
     PerformanceObservationBuilder _performanceObservationBuilder,
     TwoWayRunVerification? twoWay = null,
-    IJobPauseController? control = null)
+    IJobPauseController? control = null,
+    IJobOperationCache? operations = null)
 {
     // Write completion intent before the reports so recovery can finish a partially published outcome.
     public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct)
     {
-        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+        await job.EventLog.FlushAsync(ct);
+        var timing = _performanceObservationBuilder.Begin(job);
+        var (states, report) = await reportBuilder.BuildSnapshotAsync(job, ct, timing);
         var intent = job.Metadata.PendingCompletion;
         if (intent is null && requestedStatus is null && states.Any(state => !ActionStates.IsTerminal(state.State)))
             return null;
 
-        await job.EventLog.FlushAsync(ct);
-        var report = await reportBuilder.BuildAsync(job, ct);
         if (intent is null)
         {
             var status = requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
@@ -55,7 +56,8 @@ internal sealed class JobCompletionService(
             var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
             await verification.PublishSettlementAsync(job, settled, ct);
         }
-        report = await AttachPerformanceSummaryAsync(job, report, intent.Status, ct);
+        var observations = CompleteTiming(timing, intent.Status);
+        report = await AttachPerformanceSummaryAsync(report, observations, ct);
         report = report with
         {
             CompletionRevision = intent.Revision,
@@ -66,15 +68,15 @@ internal sealed class JobCompletionService(
         };
         await WriteArtifactsAsync(job, states, report, ct);
         await jobStore.WriteCompletionAsync(job, intent, JobActionFailureSummary.From(report.Summary), ct);
-        await TryRecordPerformanceObservationsAsync(job, intent.Status, CancellationToken.None);
+        operations?.ReleaseSettledRun(job.RunId);
+        await TryRecordPerformanceObservationsAsync(job, intent.Status, observations, CancellationToken.None);
         return report;
     }
 
     public async Task<RunReport> WriteInterimAsync(JobHandle job, CancellationToken ct)
     {
         await job.EventLog.FlushAsync(ct);
-        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
-        var report = await reportBuilder.BuildAsync(job, ct);
+        var (states, report) = await reportBuilder.BuildSnapshotAsync(job, ct);
         await WriteArtifactsAsync(job, states, report, ct);
         return report;
     }
@@ -83,8 +85,8 @@ internal sealed class JobCompletionService(
         JobHandle job, IReadOnlyList<ActionCurrentState> states, RunReport report, CancellationToken ct)
     {
         await jobStore.WriteCurrentStateAsync(job, states, report.CompletionRevision, ct);
-        await jobStore.WriteReportAsync(job, "report.md", markdownWriter.Render(report), ct);
-        await jobStore.WriteReportAsync(job, "report.json", jsonWriter.Render(report), ct);
+        await jobStore.WriteReportAsync(job, "report.md", report, markdownWriter, ct);
+        await jobStore.WriteReportAsync(job, "report.json", report, jsonWriter, ct);
     }
 
     public async Task MarkUnfinishedActionsFailedAsync(JobHandle job, string message, string failureKind, CancellationToken ct)
@@ -107,15 +109,24 @@ internal sealed class JobCompletionService(
         }
     }
 
+    private static IReadOnlyList<PerformanceObservation> CompleteTiming(
+        PerformanceObservationBuilder.Accumulator? timing, JobStatus status)
+    {
+        try { return timing?.Complete(status) ?? []; }
+        catch (Exception ex) when (ex is ArithmeticException or ArgumentException or InvalidOperationException)
+        {
+            // Diagnostics cannot prevent a verified outcome from being published.
+            return [];
+        }
+    }
+
     private async Task<RunReport> AttachPerformanceSummaryAsync(
-        JobHandle job,
         RunReport report,
-        JobStatus terminalStatus,
+        IReadOnlyList<PerformanceObservation> observations,
         CancellationToken cancellationToken)
     {
         try
         {
-            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
             if (observations.Count == 0)
                 return report;
 
@@ -164,6 +175,7 @@ internal sealed class JobCompletionService(
     private async Task TryRecordPerformanceObservationsAsync(
         JobHandle job,
         JobStatus terminalStatus,
+        IReadOnlyList<PerformanceObservation> observations,
         CancellationToken cancellationToken)
     {
         if (_performanceHistoryStore is null)
@@ -171,7 +183,6 @@ internal sealed class JobCompletionService(
 
         try
         {
-            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
             var checkpoint = await jobStore.ReadProgressAsync(job.RunId, cancellationToken);
             var timing = checkpoint is { UseAdaptiveEta: true } && terminalStatus != JobStatus.Cancelled &&
                 (checkpoint.Copy.Timing is not null || checkpoint.Verify.Timing is not null)

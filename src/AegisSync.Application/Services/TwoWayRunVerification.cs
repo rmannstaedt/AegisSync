@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Proves both endpoint roots before dispatch and compares the verified result with the approved effects.
 public sealed class TwoWayRunVerification(
     ITwoWayBaselineStore store, IEndpointRunPreparationWorker worker, IEndpointManifestImporter importer,
-    IManifestReader manifests, WizardWorkspaceOptions workspace, IFileSystem fileSystem)
+    WizardWorkspaceOptions workspace, IFileSystem fileSystem, CreatedRootEvidence? creations = null)
 {
     public async Task<TwoWaySnapshot> ConfirmRootsAsync(JobHandle job, CancellationToken ct)
     {
@@ -13,6 +13,21 @@ public sealed class TwoWayRunVerification(
         if (observations[0].Header.ObservedRoot != snapshot.Left.Header.ObservedRoot ||
             observations[1].Header.ObservedRoot != snapshot.Right.Header.ObservedRoot)
             throw new InvalidDataException("One of the two-way roots changed after Review. Rescan before running.");
+        return snapshot;
+    }
+
+    internal async Task<TwoWaySnapshot> BindCreatedRootsAsync(JobHandle job, TwoWaySnapshot snapshot, CancellationToken ct)
+    {
+        foreach (var action in job.Plan.Actions.Where(a => a.Type == SyncActionType.CreateDirectory &&
+                     a.RelativePath == RelativeFilePath.ConfiguredRoot))
+        {
+            var left = TwoWayOperations.SourceFor(job.Plan, action) == EndpointSide.Right;
+            var document = left ? snapshot.Left : snapshot.Right;
+            var evidence = creations ?? throw new InvalidDataException("Root creation evidence is unavailable.");
+            var created = await evidence.ReadAsync(job, action, document.Header.ObservedRoot!, ct);
+            document = document with { Header = document.Header with { ObservedRoot = created } };
+            snapshot = left ? snapshot with { Left = document } : snapshot with { Right = document };
+        }
         return snapshot;
     }
 
@@ -29,6 +44,7 @@ public sealed class TwoWayRunVerification(
             return generation;
         }
 
+        captured = await BindCreatedRootsAsync(job, captured, ct);
         var observed = await ObserveBothAsync(job, captured, settling: true, ct);
         CheckExpectedResult(job.Plan, EndpointSide.Left, captured.Left, observed[0]);
         CheckExpectedResult(job.Plan, EndpointSide.Right, captured.Right, observed[1]);
@@ -96,8 +112,8 @@ public sealed class TwoWayRunVerification(
             result.Manifests[0].EndpointId != endpoint || result.Manifests[0].Side != side)
             throw new InvalidDataException("Endpoint verification returned evidence for a different operation or pair.");
 
-        var imported = await importer.ImportManifestAsync(result.Manifests[0], ct);
-        var document = await manifests.ReadAsync(imported.ImportedManifestPath, ct);
+        var document = await importer.ReadVerifiedAsync(result.Manifests[0], ct);
+        document = document with { Header = document.Header with { RootPath = result.Manifests[0].ReviewedRootPath ?? document.Header.RootPath } };
         if (document.Header.ObservedRoot is null || document.Header.RootPath != root || document.Errors.Count != 0 ||
             document.Footer.TotalDirectories is null || document.Header.RootObservationOnly == settling)
             throw new InvalidDataException($"The {side} endpoint could not verify the complete root and its storage.");

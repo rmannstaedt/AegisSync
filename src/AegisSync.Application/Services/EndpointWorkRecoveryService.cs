@@ -25,8 +25,8 @@ public sealed class EndpointWorkRecoveryService
     {
         var items = new List<RecoveredEndpointWorkItem>();
         var working = EndpointJobLayout.Working(endpointJobsFolder);
-        if (!_fs.DirectoryExists(working))
-            return new EndpointWorkRecoveryReport(items);
+        // Directory.Exists can mask a denied or disconnected spool.
+        _fs.EnsureDirectory(working);
 
         foreach (var requestPath in _fs.EnumerateFiles(working, "*.endpoint-work.json").ToList())
         {
@@ -42,7 +42,7 @@ public sealed class EndpointWorkRecoveryService
                 request = (await _artifacts.ReadRequestAsync(requestPath, cancellationToken)).Validate();
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not IOException and not UnauthorizedAccessException)
             {
                 await FailClaimedRequestAsync(
                     endpointJobsFolder,
@@ -190,15 +190,7 @@ public sealed class EndpointWorkRecoveryService
             return $"Endpoint restarted with duplicate incoming and claimed endpoint-work request for operation '{operationId.Value}'; claimed request failed closed for operator inspection.";
 
         _fs.EnsureDirectoryFor(incomingPath);
-        try
-        {
-            _fs.Move(requestPath, incomingPath, overwrite: false);
-        }
-        catch (IOException ex)
-        {
-            return $"Endpoint could not recover claimed endpoint-work request for operation '{operationId.Value}': {ex.Message}";
-        }
-
+        _fs.Move(requestPath, incomingPath, overwrite: false);
         return null;
     }
 

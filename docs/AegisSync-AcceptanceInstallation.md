@@ -80,6 +80,14 @@ runtime settings. When retrying registration with a preserved configuration, omi
    verify that it cannot honor the Orchestrator's request, and restore the matching setting. Record
    build and run IDs, role logs, final reports and the verified baseline generation.
 
+6. Complete the [Phase 15 safety checks](../.agents/implementation-plans/completed/2026-12-14-architecture-and-safety-hardening.md#final-user-test-instructions)
+   from the source checkout. Record receiver free space, refused work and the previous generation
+   after a failed settlement. Retain the candidate build identifier with those results.
+7. If using the source checkout, follow the [Phase 15B recovery checks](../.agents/implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md#final-user-test-instructions).
+   On both installed hosts use the same kit. Confirm that replacing a present root blocks Review, controls stay with the
+   selected run and a restart after proof publication does not repeat the transfer. Preserve
+   service logs and failed payload evidence before considering any cleanup.
+
 ## Replace or remove the installation
 
 Let acceptance jobs settle and close the desktop app. On each host, stop its registered services,

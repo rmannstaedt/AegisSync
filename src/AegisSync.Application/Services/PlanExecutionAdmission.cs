@@ -266,7 +266,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     internal static bool ReservesPaths(SyncPlan plan) => plan.SyncMode == SyncMode.TwoWay || HasDestinationWrites(plan);
 
-    private static bool IsApprovedWrite(SyncAction action) =>
+    internal static bool IsApprovedWrite(SyncAction action) =>
         action.Approval == PlanActionApproval.Process &&
         (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite || MirrorActions.IsMirrorAction(action));
 

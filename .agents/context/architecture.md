@@ -19,6 +19,17 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
   The approved direction selects the worker that produces source proof and the worker that verifies
   and commits the destination. Each endpoint enforces its local policy and writes its own artifacts.
 
+## Reservation and recovery boundaries
+
+- Admission and startup require complete reservation evidence. Display listings can be partial.
+  The Orchestrator owns the path and capacity decision, including settlements during a capacity sample.
+- Endpoint spool approval covers preparation, imports and execution. For approved two-way root
+  recreation the signed creation and matching endpoint journal bind later writes and verification
+  to the actual directory identity. Missing evidence cannot advance the baseline.
+- The queue owner periodically reconciles inactive claims. An observation can yield while the
+  endpoint continues working. Only terminal persistence permits release of a run's batch cache.
+  Control of this cache stays local to the Orchestrator.
+
 ## Preparation Pipeline State
 
 Current implementation:

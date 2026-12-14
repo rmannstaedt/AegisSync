@@ -30,13 +30,41 @@ public sealed class OrchestratorHostedServiceStartupTests
         var startup = new OrchestratorStartupRecovery(new FileSubmitQueue(submit), store,
             new OrchestratorRecoveryStatus(), new FileSetupWorkGate(submit));
 
-        var runIds = await startup.RunAsync(CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task<IReadOnlyList<string>> recovery;
+        using (File.Open(Path.Combine(running.JobFolder, "job.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            recovery = startup.RunAsync(timeout.Token);
+            Assert.False(recovery.IsCompleted);
+        }
+        var runIds = await recovery;
 
         Assert.Contains(queued.RunId, runIds);
         Assert.Contains(running.RunId, runIds);
         var reopened = new FileSystemJobStore(jobs, clock);
         Assert.False((await reopened.ReadMetadataAsync(queued.RunId, CancellationToken.None)).OrchestratorExecutionInterrupted);
         Assert.True((await reopened.ReadMetadataAsync(running.RunId, CancellationToken.None)).OrchestratorExecutionInterrupted);
+    }
+
+    [Fact]
+    public async Task LiveRecoverySkipsOwnedAndLockedClaimsThenResolvesAnOrphan()
+    {
+        using var tmp = new TempDirectory();
+        var submit = Directory.CreateDirectory(Path.Combine(tmp.Root, "submit")).FullName;
+        var path = Path.Combine(submit, "lost.processing.json");
+        await File.WriteAllTextAsync(path, "{invalid");
+        var queue = new FileSubmitQueue(submit);
+        var recovery = new OrchestratorStartupRecovery(queue,
+            new FileSystemJobStore(Path.Combine(tmp.Root, "jobs"), new SystemClock()),
+            new OrchestratorRecoveryStatus(), new FileSetupWorkGate(submit));
+        await recovery.RecoverInactiveClaimsAsync(new HashSet<string> { path }, CancellationToken.None);
+        Assert.True(File.Exists(path));
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            await recovery.RecoverInactiveClaimsAsync(new HashSet<string>(), CancellationToken.None);
+        Assert.True(File.Exists(path));
+        await recovery.RecoverInactiveClaimsAsync(new HashSet<string>(), CancellationToken.None);
+        Assert.False(File.Exists(path));
+        Assert.Single(Directory.GetFiles(submit, "failure.json", SearchOption.AllDirectories));
     }
 
     [Fact]

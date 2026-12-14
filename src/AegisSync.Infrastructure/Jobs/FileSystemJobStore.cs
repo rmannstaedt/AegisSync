@@ -107,7 +107,7 @@ public sealed class FileSystemJobStore : IJobStore
     {
         EndpointJobLayout.EnsureSafeSegment(runId);
         var jobFolder = Path.Combine(_root, runId);
-        if (!Directory.Exists(jobFolder))
+        if (!MaintenanceRecords.Exists(jobFolder, directory: true))
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
 
         var metadata = await ReadJobJsonAsync(jobFolder, cancellationToken);
@@ -177,7 +177,7 @@ public sealed class FileSystemJobStore : IJobStore
                     FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
                 var checkpoint = await JsonSerializer.DeserializeAsync<JobProgressCheckpoint>(stream, Options, cancellationToken);
                 return checkpoint is { Version: JobProgressCheckpoint.CurrentVersion, Position: >= 0,
-                    Copy: not null, Verify: not null, Counts.Length: var count } &&
+                    Copy: not null, Verify: not null, DestinationRoots: not null, Counts.Length: var count } &&
                     count == Enum.GetValues<ActionState>().Length
                     ? checkpoint
                     : null;
@@ -208,6 +208,10 @@ public sealed class FileSystemJobStore : IJobStore
 
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(EnumerateSummaries(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status)));
+
+    public Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
+        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status) ||
+            s.LastUpdatedAt is null || s.LastUpdatedAt >= observedAt, maintenance: true, ct));
 
     public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
         Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken));
@@ -348,7 +352,7 @@ public sealed class FileSystemJobStore : IJobStore
                 state = s.State.ToString(),
                 lastTransitionAt = s.LastTransitionAt,
                 lastMessage = s.LastMessage
-            }).ToArray()
+            })
         };
 
         await WriteJsonAtomicallyAsync(
@@ -356,6 +360,17 @@ public sealed class FileSystemJobStore : IJobStore
             dto,
             cancellationToken);
     }
+
+    public Task WriteReportAsync(JobHandle job, string reportFileName, RunReport report,
+        IRunReportWriter writer, CancellationToken cancellationToken) =>
+        WriteAtomicallyAsync(Path.Combine(job.JobFolder, "reports", reportFileName), async tempPath =>
+        {
+            await using var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 64 * 1024, useAsync: true);
+            await writer.WriteAsync(report, stream, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            stream.Flush(flushToDisk: true);
+        }, cancellationToken);
 
     public Task WriteReportAsync(
         JobHandle job,
@@ -396,7 +411,8 @@ public sealed class FileSystemJobStore : IJobStore
             var prefix = new byte[1024];
             var bytes = await stream.ReadAtLeastAsync(prefix, prefix.Length, false, cancellationToken);
             var lines = Encoding.UTF8.GetString(prefix, 0, bytes).Split('\n', StringSplitOptions.TrimEntries);
-            if (!lines.Contains(MarkdownReportWriter.RevisionLine(revision), StringComparer.Ordinal) ||
+            if (!lines.Contains(MarkdownReportWriter.RunLine(runId), StringComparer.Ordinal) ||
+                !lines.Contains(MarkdownReportWriter.RevisionLine(revision), StringComparer.Ordinal) ||
                 !lines.Contains(MarkdownReportWriter.StatusLine(job.Status), StringComparer.Ordinal))
                 return null;
 
@@ -428,7 +444,8 @@ public sealed class FileSystemJobStore : IJobStore
                     throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
                 if (!MaintenanceRecords.Exists(jobJsonPath))
                 {
-                    if (MaintenanceRecords.Exists(Path.Combine(jobFolder, "action-events.jsonl")))
+                    if (MaintenanceRecords.Exists(Path.Combine(jobFolder, "action-events.jsonl")) ||
+                        MaintenanceRecords.Exists(Path.Combine(jobFolder, "plan.json")))
                         throw new InvalidDataException("Job journal has no metadata.");
                     continue;
                 }
@@ -580,7 +597,7 @@ public sealed class FileSystemJobStore : IJobStore
             FileShare.ReadWrite | FileShare.Delete,
             bufferSize: 4096,
             useAsync: true);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowDuplicateProperties = false }, ct);
     }
 
     private static async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
@@ -589,6 +606,8 @@ public sealed class FileSystemJobStore : IJobStore
         using var doc = await ReadJobJsonDocumentAsync(path, ct);
         var root = doc.RootElement;
         ValidateJobSchema(root);
+        if (!string.Equals(root.GetProperty("runId").GetString(), Path.GetFileName(jobFolder), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Job metadata does not belong to this run folder.");
         return new JobMetadata
         {
             SchemaVersion = root.GetProperty("schemaVersion").GetString()!,
@@ -705,19 +724,9 @@ public sealed class FileSystemJobStore : IJobStore
 
     private static IReadOnlyList<string> ReadEndpointOperationIds(JsonElement proofElement)
     {
-        if (!proofElement.TryGetProperty("endpointOperationIds", out var ids) ||
-            ids.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-        {
-            return Array.Empty<string>();
-        }
-
-        if (ids.ValueKind != JsonValueKind.Array)
-            return Array.Empty<string>();
-
-        return ids.EnumerateArray()
-            .Where(id => id.ValueKind == JsonValueKind.String)
-            .Select(id => id.GetString()!)
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .ToArray();
+        if (!proofElement.TryGetProperty("endpointOperationIds", out var ids) || ids.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Dispatch operation identifiers are missing or invalid.");
+        return ids.EnumerateArray().Select(id => id.GetString()
+            ?? throw new InvalidDataException("A dispatch operation identifier is missing.")).ToArray();
     }
 }

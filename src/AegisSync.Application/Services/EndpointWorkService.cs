@@ -4,7 +4,7 @@ namespace AegisSync.Application;
 public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 {
     private const int BatchProgressResultWindowSize = 256;
-    private const int MaxItemAttempts = 3;
+    private const int MaxItemAttempts = EndpointItemEvidence.MaxItemAttempts;
     private const int MaxStorageRetryExponent = 5;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, DateTimeOffset>
         _sourceStorageRetryAt = new();
@@ -14,6 +14,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
     private readonly EndpointPreparationWork _preparation;
     private readonly IEndpointWorkArtifactStore _artifacts;
     private readonly IEndpointWorkTrustService _trustService;
+    private readonly EndpointItemEvidence _evidence;
     private readonly IClock _clock;
     private readonly EndpointWorkServiceOptions _options;
     private readonly IEndpointVolumeWorkScheduler _volumeScheduler;
@@ -41,6 +42,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         _fs = fs;
         _hashCalculator = hashCalculator;
         _artifacts = artifacts;
+        _evidence = new(artifacts, fs);
         _trustService = trustService;
         _clock = clock;
         _options = options ?? new EndpointWorkServiceOptions();
@@ -52,6 +54,10 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         _operatorControl = new EndpointOperationControl(fs, artifacts, trustService);
     }
 
+    // Retain moved claims for a later poll. Startup recovery owns them after process loss.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId,
+        (string? WorkingPath, DateTimeOffset Due)> _deferredClaims = new();
+
     public async Task<ProcessOutcome?> ProcessOneAsync(
         string endpointJobsFolder,
         EndpointIdentity endpointId,
@@ -59,8 +65,6 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         CancellationToken cancellationToken = default)
     {
         var incoming = EndpointJobLayout.Incoming(endpointJobsFolder);
-        if (!_fs.DirectoryExists(incoming))
-            return null;
 
         var requestPath = await FindFirstRequestAsync(endpointJobsFolder, incoming, endpointId, cancellationToken);
         if (requestPath is null)
@@ -85,13 +89,20 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         IPathAllowlist pathPolicy, CancellationToken cancellationToken)
     {
         string workingPath;
-        try
+        if (_deferredClaims.TryRemove(operationId, out var retry) && retry.WorkingPath is { } claimed)
+            workingPath = claimed;
+        else
         {
-            workingPath = ClaimRequest(endpointJobsFolder, requestPath, operationId);
-        }
-        catch (IOException)
-        {
-            return null;
+            try
+            {
+                workingPath = ClaimRequest(endpointJobsFolder, requestPath, operationId);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (ex is not FileNotFoundException and not DirectoryNotFoundException)
+                    _deferredClaims[operationId] = (null, _clock.UtcNow.AddSeconds(1));
+                return null;
+            }
         }
 
         EndpointWorkRequest request;
@@ -111,6 +122,11 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             }
         }
         catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _deferredClaims[operationId] = (workingPath, _clock.UtcNow.AddSeconds(1));
+            return null;
+        }
         catch (Exception ex)
         {
             await RecordResultAsync(
@@ -284,8 +300,15 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
             foreach (var item in request.Items)
             {
-                var state = await _artifacts.TryReadItemStateAsync(ItemStatePath(jobsRoot, request, item), cancellationToken);
-                rows.Add(await SettleCancelledRowAsync(jobsRoot, request, item, state, pathPolicy, cancellationToken));
+                try
+                {
+                    var state = await _evidence.ReadAsync(jobsRoot, request, item, cancellationToken);
+                    rows.Add(await SettleCancelledRowAsync(jobsRoot, request, item, state, pathPolicy, cancellationToken));
+                }
+                catch (InvalidDataException ex)
+                {
+                    rows.Add(RejectedItem(item, ex.Message, EndpointFailureKind.InvalidOrUntrustedResponse));
+                }
             }
             outcome = await CompleteBatchAsync(jobsRoot, request, workingPath, rows,
                 "Operator cancellation acknowledged.", cancellationToken);
@@ -307,9 +330,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item, EndpointWorkItemState? state,
         IPathAllowlist pathPolicy, CancellationToken cancellationToken)
     {
-        if (state is { Status: EndpointWorkItemStatus.Succeeded or EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } or
-            { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts })
-            return ItemFromState(item, state);
+        if (EndpointItemEvidence.Terminal(item, state) is { } terminal)
+            return terminal;
 
         if (request.OperationKind == EndpointOperationKind.MirrorDestinationApply)
         {
@@ -349,7 +371,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 if (item.SourceProofPath is not null)
                 {
                     var proof = await _artifacts.TryReadSourceProofAsync(item.SourceProofPath, cancellationToken);
-                    if (proof is null || !SourceProofMatches(request, item, proof))
+                    if (proof is null || !EndpointItemEvidence.SourceProofMatches(request, item, proof))
                         return RejectedItem(item, "A pending rename could not be reconciled without its source proof.",
                             EndpointFailureKind.FinalizationAmbiguous);
                     item = BindSourceProof(item, proof);
@@ -860,11 +882,10 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         var items = new List<EndpointWorkResultItem>(all.Count);
         foreach (var item in all)
         {
-            var state = await _artifacts.TryReadItemStateAsync(ItemStatePath(endpointJobsFolder, request, item), cancellationToken);
-            if (state is { Status: EndpointWorkItemStatus.Succeeded or EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } or
-                { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts })
+            var state = await _evidence.ReadAsync(endpointJobsFolder, request, item, cancellationToken);
+            if (EndpointItemEvidence.Terminal(item, state) is { } terminal)
             {
-                items.Add(ItemFromState(item, state));
+                items.Add(terminal);
             }
             else if (cancelled)
             {
@@ -897,22 +918,23 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         IPathAllowlist pathPolicy,
         CancellationToken cancellationToken)
     {
-        var statePath = ItemStatePath(endpointJobsFolder, request, item);
         var proofPath = SourceProofPath(endpointJobsFolder, request, item);
-        var state = await _artifacts.TryReadItemStateAsync(statePath, cancellationToken);
-        if (state is { Status: EndpointWorkItemStatus.Succeeded })
+        var state = await _evidence.ReadAsync(endpointJobsFolder, request, item, cancellationToken);
+        if (EndpointItemEvidence.Terminal(item, state) is { } terminal)
+            return terminal;
+        if (state is null or { Status: EndpointWorkItemStatus.StagingPayload })
         {
+            // Proof publication transfers ownership to the receiver, even before our state write.
             var proof = await _artifacts.TryReadSourceProofAsync(proofPath, cancellationToken);
-            if (proof is not null && SourceProofMatches(request, item, proof))
-                return SucceededItemFromProof(item, proof, "Source payload already staged.") with { AttemptCount = state.AttemptCount };
-        }
-        else if (state is { Status: EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } terminalState)
-        {
-            return ItemFromState(item, terminalState);
-        }
-        else if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts } failedState)
-        {
-            return ItemFromState(item, failedState);
+            if (proof is not null)
+            {
+                if (!EndpointItemEvidence.SourceProofMatches(request, item, proof))
+                    throw new InvalidDataException("A published source proof conflicts with this transfer.");
+                var recovered = SucceededItemFromProof(item, proof, "Source payload already staged.");
+                await WriteItemStateAsync(endpointJobsFolder, request, item, EndpointWorkItemStatus.Succeeded,
+                    state?.AttemptCount ?? 0, cancellationToken, proofPath, recovered);
+                return recovered with { AttemptCount = state?.AttemptCount ?? 0 };
+            }
         }
 
         if (state?.RetryAfterUtc is { } retryAt && retryAt > _clock.UtcNow)
@@ -957,17 +979,26 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 
             if (result.Status == EndpointOperationStatus.Succeeded)
             {
-                var proof = SourceProofFromResult(request, item, result);
-                await _artifacts.WriteSourceProofAsync(proof, proofPath, cancellationToken);
-                await WriteItemStateAsync(
-                    endpointJobsFolder,
-                    request,
-                    item,
-                    EndpointWorkItemStatus.Succeeded,
-                    attemptCount,
-                    cancellationToken,
-                    sourceProofPath: proofPath,
-                    result: result);
+                try
+                {
+                    var proof = SourceProofFromResult(request, item, result);
+                    await _artifacts.WriteSourceProofAsync(proof, proofPath, cancellationToken);
+                    await WriteItemStateAsync(
+                        endpointJobsFolder,
+                        request,
+                        item,
+                        EndpointWorkItemStatus.Succeeded,
+                        attemptCount,
+                        cancellationToken,
+                        sourceProofPath: proofPath,
+                        result: result);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The handoff may already be visible. Re-read proof before any further staging.
+                    _sourceStorageRetryAt[request.OperationId] = _clock.UtcNow.AddSeconds(1);
+                    return null;
+                }
                 GetTiming(request).CommitMeasurement();
                 return result with { AttemptCount = attemptCount };
             }
@@ -1138,14 +1169,9 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         IPathAllowlist pathPolicy,
         CancellationToken cancellationToken)
     {
-        var statePath = ItemStatePath(endpointJobsFolder, request, item);
-        var state = await _artifacts.TryReadItemStateAsync(statePath, cancellationToken);
-        if (state is { Status: EndpointWorkItemStatus.Succeeded } succeededState)
-            return ItemFromState(item, succeededState);
-        if (state is { Status: EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } terminalState)
-            return ItemFromState(item, terminalState);
-        if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts } failedState)
-            return ItemFromState(item, failedState);
+        var state = await _evidence.ReadAsync(endpointJobsFolder, request, item, cancellationToken);
+        if (EndpointItemEvidence.Terminal(item, state) is { } terminal)
+            return terminal;
 
         if (!string.IsNullOrWhiteSpace(item.SourceProofPath))
         {
@@ -1179,7 +1205,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 return null;
             }
 
-            if (!SourceProofMatches(request, item, proof))
+            if (!EndpointItemEvidence.SourceProofMatches(request, item, proof))
             {
                 var rejected = RejectedItem(
                     item,
@@ -1266,6 +1292,17 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             }
 
             attemptCount++;
+            if (result.FailureKind == EndpointFailureKind.PayloadVerificationFailed)
+            {
+                // Commit the cause before moving bytes. Restart must not retry a consumed stage.
+                result = result with { AttemptCount = attemptCount, FailedPayloadPath = item.StagedPayloadPath };
+                await WriteItemStateAsync(endpointJobsFolder, request, item, EndpointWorkItemStatus.DestinationVerificationFailed,
+                    attemptCount, CancellationToken.None, item.SourceProofPath, result);
+                result = PreserveMismatch(endpointJobsFolder, request.OperationId, item, result);
+                await WriteItemStateAsync(endpointJobsFolder, request, item, EndpointWorkItemStatus.DestinationVerificationFailed,
+                    attemptCount, CancellationToken.None, item.SourceProofPath, result);
+                return result;
+            }
             var exhausted = attemptCount >= MaxItemAttempts;
             await WriteItemStateAsync(
                 endpointJobsFolder,
@@ -1307,6 +1344,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             EndpointVolumeWorkLaneKind.ContentHash,
             async scheduledToken =>
             {
+                using var rootPin = twoWay ? EndpointSyncRoot.FileSystem(_fs).PinMirrorDirectory(request.RootPath!) : null;
                 EndpointSyncRoot.Require(_fs, request, pathPolicy, mustBePresent: true);
                 using var parentPin = twoWay ? EndpointSyncRoot.FileSystem(_fs)
                     .PinMirrorDirectory(Path.GetDirectoryName(item.DestinationPath!)!) : null;
@@ -1336,13 +1374,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 
                 if (stagedMeta.SizeBytes != item.ExpectedSizeBytes)
                 {
-                    MoveFailedPayload(endpointJobsFolder, request.OperationId, item);
-                    return FailedItem(
-                        item,
-                        "Staged payload size did not match expected size.",
-                        EndpointFailureKind.EndpointReturnedError,
-                        actualChecksum: null,
-                        actualSize: stagedMeta.SizeBytes);
+                return FailedItem(item, "Staged payload size did not match expected size.",
+                    EndpointFailureKind.PayloadVerificationFailed, null, stagedMeta.SizeBytes);
                 }
 
                 if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
@@ -1375,15 +1408,10 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                     string.IsNullOrWhiteSpace(hash.Hash) ||
                     !string.Equals(hash.Hash, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
                 {
-                    MoveFailedPayload(endpointJobsFolder, request.OperationId, item);
-                    return FailedItem(
-                        item,
-                        hash.Status == FileStatus.Ok
-                            ? "Endpoint-local hash did not match expected."
-                            : "Staged payload was unstable during endpoint-local hash.",
-                        EndpointFailureKind.EndpointReturnedError,
-                        hash.Hash,
-                        stagedMeta.SizeBytes);
+                return FailedItem(item, hash.Status == FileStatus.Ok
+                    ? "Endpoint-local hash did not match expected."
+                    : "Staged payload was unstable during endpoint-local hash.",
+                    EndpointFailureKind.PayloadVerificationFailed, hash.Hash, stagedMeta.SizeBytes);
                 }
 
                 var precondition = CheckDestinationPrecondition(work);
@@ -1609,6 +1637,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                  EndpointWorkInterruption.IsRecoveredRename(result?.Message)) ? result?.Message : null,
             SourceProofPath = sourceProofPath,
             StagedPayloadPath = result?.StagedPayloadPath ?? item.StagedPayloadPath,
+            FailedPayloadPath = result?.FailedPayloadPath,
             FinalDestinationPath = result?.DestinationPath ?? item.DestinationPath,
             ExpectedChecksum = expectedChecksum,
             ActualChecksum = actualChecksum,
@@ -1618,35 +1647,6 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         };
         await _artifacts.WriteItemStateAsync(state, ItemStatePath(endpointJobsFolder, request, item), cancellationToken);
     }
-
-    private static EndpointWorkResultItem ItemFromState(EndpointWorkItem item, EndpointWorkItemState state) =>
-        new()
-        {
-            ActionId = item.ActionId,
-            RelativePath = item.RelativePath,
-            Status = state.Status switch
-            {
-                EndpointWorkItemStatus.Succeeded => EndpointOperationStatus.Succeeded,
-                EndpointWorkItemStatus.Rejected => EndpointOperationStatus.Rejected,
-                EndpointWorkItemStatus.Cancelled => EndpointOperationStatus.Cancelled,
-                _ => EndpointOperationStatus.Failed
-            },
-            AttemptCount = state.AttemptCount,
-            FailureKind = state.LastFailureKind,
-            Message = state.LastFailureMessage ?? state.CompletionMessage ?? state.Status switch
-            {
-                EndpointWorkItemStatus.Succeeded => "Endpoint item already completed.",
-                EndpointWorkItemStatus.Rejected => "Endpoint item was previously rejected.",
-                EndpointWorkItemStatus.Cancelled => "Endpoint item was previously cancelled.",
-                _ => "Endpoint item previously exhausted retry attempts."
-            },
-            StagedPayloadPath = state.StagedPayloadPath ?? item.StagedPayloadPath,
-            DestinationPath = state.FinalDestinationPath ?? item.DestinationPath,
-            ExpectedChecksum = state.ExpectedChecksum ?? item.ExpectedChecksum,
-            ActualChecksum = state.ActualChecksum,
-            ChecksumAlgorithm = state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
-            FinalSizeBytes = state.FinalSizeBytes
-        };
 
     private EndpointSourceProof SourceProofFromResult(
         EndpointWorkRequest request,
@@ -1691,37 +1691,6 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             proof.ChecksumAlgorithm,
             proof.FinalSizeBytes);
 
-    private static bool SourceProofMatches(
-        EndpointWorkRequest request,
-        EndpointWorkItem item,
-        EndpointSourceProof proof) =>
-        proof.ActionId == item.ActionId &&
-        (request.ExpectedSyncRoot is null ||
-         proof.OperationId == TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: true)) &&
-        (item.SourceProofPath is null
-            ? proof.OperationId == request.OperationId
-            : EndpointJobLayout.IsSafeSegment(proof.OperationId.Value) &&
-              string.Equals(Path.GetFileName(item.SourceProofPath),
-                  EndpointJobLayout.EndpointSourceProofFileName(proof.OperationId.Value, item.ActionId),
-                  StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.RunId, request.RunId, StringComparison.Ordinal) &&
-        string.Equals(proof.RelativePath, item.RelativePath, StringComparison.Ordinal) &&
-        proof.SourceSide == item.SourceSide &&
-        proof.DestinationSide == item.DestinationSide &&
-        Equals(proof.SourceEndpointId, request.SourceEndpointId) &&
-        Equals(proof.DestinationEndpointId, request.DestinationEndpointId) &&
-        string.Equals(proof.StagedPayloadPath, item.SourcePathView?.StagedPayloadPath ?? item.StagedPayloadPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(proof.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        proof.FinalSizeBytes == item.ExpectedSizeBytes &&
-        (string.IsNullOrWhiteSpace(item.ExpectedChecksum) ||
-         string.Equals(proof.Checksum, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.ChecksumAlgorithm, item.ExpectedChecksumAlgorithm, StringComparison.OrdinalIgnoreCase) &&
-        proof.ExpectedSourceSizeBytes == item.ExpectedSizeBytes &&
-        proof.ExpectedSourceLastModifiedUtc == item.ExpectedLastModifiedUtc &&
-        proof.FinalizationMode == item.FinalizationMode;
-
     private static string ItemStatePath(
         string endpointJobsFolder,
         EndpointWorkRequest request,
@@ -1762,21 +1731,23 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             ExpectedDestinationChecksum = item.ExpectedDestinationChecksum
         };
 
-    private void MoveFailedPayload(
-        string endpointJobsFolder,
-        EndpointOperationId operationId,
-        EndpointWorkItem item)
+    private EndpointWorkResultItem PreserveMismatch(string root, EndpointOperationId operation,
+        EndpointWorkItem item, EndpointWorkResultItem result)
     {
-        if (!_fs.FileExists(item.StagedPayloadPath!))
-            return;
-
-        var failedPayloadPath = Path.Combine(
-            endpointJobsFolder,
-            EndpointJobLayout.FailedDir,
-            operationId.Value,
-            item.ActionId + ".payload.aegissync-failed");
-        _fs.EnsureDirectoryFor(failedPayloadPath);
-        _fs.PreserveFailedEndpointPayload(item.StagedPayloadPath!, failedPayloadPath);
+        var failed = EndpointItemEvidence.FailedPath(root, operation, item.ActionId);
+        try
+        {
+            _fs.EnsureDirectoryFor(failed);
+            _fs.PreserveFailedEndpointPayload(item.StagedPayloadPath!, failed);
+            // Restricted endpoints deliberately retain the original stage.
+            if (!_fs.FileExists(item.StagedPayloadPath!) && _fs.FileExists(failed))
+                return result with { FailedPayloadPath = failed };
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return result with { Message = $"{result.Message} Could not relocate the failed payload. {ex.Message}" };
+        }
     }
 
     private async Task<ProcessOutcome> ProcessCancelAsync(
@@ -2178,11 +2149,21 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
     private async Task<string?> FindFirstRequestAsync(
         string jobsRoot, string incomingDir, EndpointIdentity endpoint, CancellationToken cancellationToken)
     {
+        foreach (var (operation, retry) in _deferredClaims)
+        {
+            if (_activeClaims.ContainsKey(operation) || retry.Due > _clock.UtcNow)
+                continue;
+            if (retry.WorkingPath is not null)
+                return retry.WorkingPath;
+            _deferredClaims.TryRemove(new(operation, retry));
+        }
+        if (!_fs.DirectoryExists(incomingDir))
+            return null;
         foreach (var path in _fs.EnumerateFiles(incomingDir, "*.endpoint-work.json"))
         {
             var operation = OperationIdFromRequestPath(path);
             // An operation can be requeued before its watcher and control acknowledgement have drained.
-            if (_activeClaims.ContainsKey(operation))
+            if (_activeClaims.ContainsKey(operation) || _deferredClaims.ContainsKey(operation))
                 continue;
 
             var control = await _operatorControl.ReadAsync(jobsRoot, operation, endpoint, cancellationToken);

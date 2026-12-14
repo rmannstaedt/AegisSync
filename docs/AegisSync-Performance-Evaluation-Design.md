@@ -8,7 +8,7 @@ submitted or retained run is active. AegisSync also records inspectable per-save
 sidecars under `<ProfilesFolder>\performance`, keyed by folder pair and source/destination root
 identity, and includes additive report-level performance summaries. Phase 9.2 adds hard
 destination-space proof before execution for current copy plans. Optional benchmark/diagnostic
-commands and complete finished-solution user/admin documentation are deferred to Phase 15 in
+commands and complete finished-solution user/admin documentation are deferred to Phase 16 in
 `docs/AegisSync-ImplementationPlan.md`. Pipelined ETA remains future work and should not be enabled
 until Phase 9.3 introduces bounded concurrent staged execution.
 
@@ -700,7 +700,7 @@ or save performance history must not change the terminal job outcome or prevent 
 ## 18. Performance Diagnostics
 
 AegisSync should eventually provide a diagnostic command to measure separate costs. This is deferred
-to Phase 15 in `docs/AegisSync-ImplementationPlan.md`; it is not part of the current performance
+to Phase 16 in `docs/AegisSync-ImplementationPlan.md`; it is not part of the current performance
 progress/ETA implementation plan.
 
 Possible command:
@@ -914,7 +914,7 @@ The first live-progress and performance-history implementation of this feature i
 10. Historical data can seed ETA when live evidence is absent, but current and rolling live rates outrank history once available.
 11. Markdown/JSON run reports include additive performance summaries and prior-history comparisons when observations exist.
 
-Advanced bucket-weighted ETA, richer anomaly analysis, benchmark commands, and complete finished-solution user/admin documentation are later acceptance criteria. Benchmark and documentation work belongs to Phase 15 in `docs/AegisSync-ImplementationPlan.md`.
+Advanced bucket-weighted ETA, richer anomaly analysis, benchmark commands, and complete finished-solution user/admin documentation are later acceptance criteria. Benchmark and documentation work belongs to Phase 16 in `docs/AegisSync-ImplementationPlan.md`.
 
 ## 25. Recommended Implementation Phases
 
@@ -960,7 +960,7 @@ Deliverable:
 
 ### Phase F — Diagnostics
 
-Add optional performance benchmark commands as part of Phase 15 in
+Add optional performance benchmark commands as part of Phase 16 in
 `docs/AegisSync-ImplementationPlan.md`.
 
 Deliverable:

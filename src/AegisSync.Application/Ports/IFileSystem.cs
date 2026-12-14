@@ -62,7 +62,10 @@ public sealed class FileStorageUnavailableException(IOException innerException)
     : IOException(innerException.Message, innerException);
 
 // Identifies an underlying file object independently of its current path.
-public sealed record FileObjectIdentity(ulong Volume, ulong IdLow, ulong IdHigh);
+public sealed record FileObjectIdentity(ulong Volume, ulong IdLow, ulong IdHigh)
+{
+    public string DirectoryKey() => $"{IdLow:X16}{IdHigh:X16}";
+}
 
 // Ties the metadata accepted by the application to a specific file object at the mutation boundary.
 public sealed record VerifiedFile(FileObjectIdentity Identity, FileMetadataSnapshot Metadata);

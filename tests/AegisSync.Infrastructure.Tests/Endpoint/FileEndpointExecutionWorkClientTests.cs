@@ -9,6 +9,53 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
 
+    [Theory]
+    [InlineData(FileShare.None)]
+    [InlineData(FileShare.Delete)]
+    public async Task LockedRequestDefersWithoutBlockingTheNextRequest(FileShare sharing)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var ct = TestContext.Current.CancellationToken;
+        var fs = new SystemFileSystem();
+        var clock = new ClaimClock(Now);
+        var hash = new StreamingSha256HashCalculator();
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var endpoint = EndpointIdentity.Parse("aegis");
+        var service = new EndpointWorkService(fs, hash,
+            new ScanService(new FileSystemReader(), hash, new JsonlManifestWriter(), clock), _store, trust, clock);
+        var policy = new PathAllowlist([_dir.Root]);
+        var data = Directory.CreateDirectory(Path.Combine(_dir.Root, "data")).FullName;
+        foreach (var id in new[] { "op-a", "op-b" })
+        {
+            var request = new EndpointWorkRequest
+            {
+                OperationId = EndpointOperationId.Parse(id), EndpointId = endpoint,
+                OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+                OperationKind = EndpointOperationKind.EnumerateAndHash, Side = EndpointSide.Right,
+                FolderPairId = "pair", RootPath = data, RequestedAt = Now
+            };
+            await _store.WriteRequestAsync(trust.Sign(request),
+                Path.Combine(AegisRoot, "incoming", EndpointJobLayout.EndpointWorkRequestFileName(id)), ct);
+        }
+
+        var first = fs.EnumerateFiles(Path.Combine(AegisRoot, "incoming"), "*.endpoint-work.json").First();
+        using (File.Open(first, FileMode.Open, FileAccess.Read, sharing))
+        {
+            Assert.Null(await service.ProcessOneAsync(AegisRoot, endpoint, policy, ct));
+            Assert.Equal(EndpointOperationStatus.Succeeded, (await service.ProcessOneAsync(AegisRoot, endpoint, policy, ct))?.Status);
+        }
+        clock.UtcNow = Now.AddSeconds(2);
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await service.ProcessOneAsync(AegisRoot, endpoint, policy, ct))?.Status);
+        Assert.Null(await service.ProcessOneAsync(AegisRoot, endpoint, policy, ct));
+    }
+
+    // Advances the claim retry deadline independently of machine speed.
+    private sealed class ClaimClock(DateTimeOffset now) : IClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = now;
+    }
+
     [Fact]
     public async Task SubmitSourcePushAsync_WritesSignedRequestIntoSourceEndpointIncomingRoot()
     {
@@ -558,6 +605,18 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
     private string FirebirdRoot => Path.Combine(_dir.Root, "firebird");
     private string AegisRoot => Path.Combine(_dir.Root, "aegis");
+
+    [Fact]
+    public async Task SettledBatchesReleaseRegistrationsWithoutDroppingOtherRuns()
+    {
+        var client = BuildClient();
+        var request = DestinationBatchRequest();
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(request);
+        client.ReleaseSettledRun("another-run");
+        Assert.NotNull(await client.GetExecutionStatusAsync(request.OperationId));
+        client.ReleaseSettledRun(request.RunId);
+        Assert.Null(await client.GetExecutionStatusAsync(request.OperationId));
+    }
 
     private FileEndpointExecutionWorkClient BuildClient(EndpointJobRootMap? map = null, DateTimeOffset? now = null) =>
         new(

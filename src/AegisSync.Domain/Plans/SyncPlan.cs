@@ -14,6 +14,8 @@ public sealed record SyncPlan
     public string RightEndpointId { get; init; } = ManagedEndpointRoles.RightId;
     public string? EndpointPathRevision { get; init; }
     public string? JobDefinitionId { get; init; }
+    public string? ReviewedFolderPairId { get; init; }
+    public DeletePolicy? ReviewedDeletePolicy { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.VerifyOnly;
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public DateTimeOffset GeneratedAt { get; init; }

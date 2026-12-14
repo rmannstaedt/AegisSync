@@ -232,6 +232,8 @@ public sealed class SetupDataResetServiceTests
     // Supplies admission queue state for setup data reset service.
     private sealed class AdmissionQueue(IReadOnlyList<string> accepted) : IJobAdmissionQueue
     {
+        public bool HasPendingSubmission(string runId) => accepted.Contains(runId);
+
         public string ApprovedPlanPath(string runId) => throw new NotSupportedException();
 
         public string SubmitPath(string runId, bool groupChild) => throw new NotSupportedException();

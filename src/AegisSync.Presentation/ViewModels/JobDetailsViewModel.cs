@@ -69,44 +69,16 @@ public partial class JobDetailsViewModel : ObservableObject
 
     public async Task LoadAsync(string runId, CancellationToken ct = default)
     {
-        CancelRefresh();
+        Clear();
         RunId = runId;
-        IsGroup = false;
-        IsDeepVerification = false;
-        DeepVerificationTask = null;
-        _deepVerificationDisplayName = null;
-        GroupChildren.Clear();
-        _groupLastEventIndexes.Clear();
-        Events.Clear();
-        ClearLiveFileEvents();
-        LastEventIndex = 0;
-        _eventPosition = 0;
-        _hasMoreEvents = false;
-        Report = null;
-        ReportFilePath = null;
-        ResetTerminalNotificationTracking();
-        NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
 
     public async Task LoadGroupAsync(string groupId, CancellationToken ct = default)
     {
-        CancelRefresh();
+        Clear();
         RunId = groupId;
         IsGroup = true;
-        IsDeepVerification = false;
-        DeepVerificationTask = null;
-        _deepVerificationDisplayName = null;
-        Events.Clear();
-        ClearLiveFileEvents();
-        _groupLastEventIndexes.Clear();
-        LastEventIndex = 0;
-        _eventPosition = 0;
-        _hasMoreEvents = false;
-        Report = null;
-        ReportFilePath = null;
-        ResetTerminalNotificationTracking();
-        NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
 
@@ -115,29 +87,18 @@ public partial class JobDetailsViewModel : ObservableObject
         string? displayName = null,
         CancellationToken ct = default)
     {
-        CancelRefresh();
+        Clear();
         RunId = taskId;
-        IsGroup = false;
         IsDeepVerification = true;
         _deepVerificationDisplayName = displayName;
-        Status = null;
-        Events.Clear();
-        ClearLiveFileEvents();
-        _groupLastEventIndexes.Clear();
-        GroupChildren.Clear();
-        LastEventIndex = 0;
-        _eventPosition = 0;
-        _hasMoreEvents = false;
-        Report = null;
-        JobFolder = null;
-        ReportFilePath = null;
-        ResetTerminalNotificationTracking();
-        NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
 
+    private long _selectionVersion;
+
     public void Clear()
     {
+        _selectionVersion++;
         CancelRefresh();
         IsLoading = false;
         RunId = null;
@@ -206,6 +167,9 @@ public partial class JobDetailsViewModel : ObservableObject
                     var childStatuses = await RefreshGroupChildrenAsync(group, refresh);
                     refresh.ThrowIfCancellationRequested();
                     Status = ToStatus(group, childStatuses);
+                    ErrorMessage = string.Join(Environment.NewLine, group.Children.Where(c => c.SubmissionFailure is not null)
+                        .Select(c => $"{c.DisplayName ?? c.RunId} — {c.SubmissionFailure}"));
+                    if (ErrorMessage.Length == 0) ErrorMessage = null;
                     ApplyGroupArtifactPaths(group);
                 }
                 return;
@@ -218,6 +182,13 @@ public partial class JobDetailsViewModel : ObservableObject
             {
                 _hasMoreEvents = false;
                 Report = null;
+                return;
+            }
+
+            if (status?.SubmissionFailure is { } failure)
+            {
+                _hasMoreEvents = false;
+                ErrorMessage = failure;
                 return;
             }
 
@@ -276,52 +247,51 @@ public partial class JobDetailsViewModel : ObservableObject
     private void CancelRefresh() => _activeRefresh?.Cancel();
 
     [RelayCommand(CanExecute = nameof(CanPause))]
-    public async Task PauseAsync(CancellationToken ct = default)
-    {
-        if (RunId is null) return;
-        if (!await PrepareUserActionAsync(ct))
-            return;
-
-        if (IsGroup)
-            await _client.PauseGroupAsync(RunId, ct);
-        else
-            await _client.PauseAsync(RunId, ct);
-        await RefreshAsync(ct);
-    }
+    public Task PauseAsync(CancellationToken ct = default) => ApplyControlAsync(JobControlMode.Pause, ct);
 
     [RelayCommand(CanExecute = nameof(CanResume))]
-    public async Task ResumeAsync(CancellationToken ct = default)
-    {
-        if (RunId is null) return;
-        if (!await PrepareUserActionAsync(ct))
-            return;
-
-        if (IsGroup)
-            await _client.ResumeGroupAsync(RunId, ct);
-        else
-            await _client.ResumeAsync(RunId, ct);
-        await RefreshAsync(ct);
-    }
+    public Task ResumeAsync(CancellationToken ct = default) => ApplyControlAsync(JobControlMode.Resume, ct);
 
     [RelayCommand(CanExecute = nameof(CanCancel))]
-    public async Task CancelAsync(CancellationToken ct = default)
+    public Task CancelAsync(CancellationToken ct = default) => ApplyControlAsync(JobControlMode.Cancel, ct);
+
+    private async Task ApplyControlAsync(JobControlMode mode, CancellationToken ct)
     {
-        if (RunId is null) return;
-        if (!await PrepareUserActionAsync(ct))
+        var version = _selectionVersion;
+        var group = IsGroup;
+        var verification = IsDeepVerification;
+        if (RunId is not { } target || !Allowed() || !await PrepareUserActionAsync(ct) ||
+            !StillSelected() || !Allowed())
             return;
 
-        if (IsDeepVerification)
+        if (verification)
         {
-            DeepVerificationTask = await _client.CancelWizardTaskAsync(RunId, ct);
-            NotifyStatusProjectionChanged();
+            var result = await _client.CancelWizardTaskAsync(target, ct);
+            if (StillSelected())
+                DeepVerificationTask = result;
             return;
         }
 
-        if (IsGroup)
-            await _client.CancelGroupAsync(RunId, ct);
-        else
-            await _client.CancelAsync(RunId, ct);
-        await RefreshAsync(ct);
+        await (mode switch
+        {
+            JobControlMode.Pause => group ? _client.PauseGroupAsync(target, ct) : _client.PauseAsync(target, ct),
+            JobControlMode.Resume => group ? _client.ResumeGroupAsync(target, ct) : _client.ResumeAsync(target, ct),
+            JobControlMode.Cancel => group ? _client.CancelGroupAsync(target, ct) : _client.CancelAsync(target, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        });
+        if (StillSelected())
+            await RefreshAsync(ct);
+
+        bool StillSelected() => version == _selectionVersion && target == RunId &&
+            group == IsGroup && verification == IsDeepVerification;
+
+        bool Allowed() => mode switch
+        {
+            JobControlMode.Pause => CanPause,
+            JobControlMode.Resume => CanResume,
+            JobControlMode.Cancel => CanCancel,
+            _ => false
+        };
     }
 
     public bool HasRunId => RunId is not null;
@@ -334,7 +304,8 @@ public partial class JobDetailsViewModel : ObservableObject
 
     public bool CanPause => !IsDeepVerification && Status is { IsPaused: false, ControlPhase: not "Cancelling" } s &&
         !JobStatuses.IsTerminal(s.Status);
-    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true, ControlPhase: not "Cancelling" };
+    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true, ControlPhase: not "Cancelling" } s &&
+        !JobStatuses.IsTerminal(s.Status);
     public bool CanCancel => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
         : Status is { } s && !JobStatuses.IsTerminal(s.Status);
@@ -694,12 +665,13 @@ public partial class JobDetailsViewModel : ObservableObject
         };
 
     [RelayCommand(CanExecute = nameof(CanRunAgain))]
-    public void RunAgain()
+    public async Task RunAgainAsync(CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(RunId))
+        var selected = RunId;
+        if (!CanRunAgain || !await PrepareUserActionAsync(ct) || selected != RunId || !CanRunAgain)
             return;
 
-        RunAgainRequested?.Invoke(this, RunId);
+        RunAgainRequested?.Invoke(this, selected!);
     }
 
     [RelayCommand(CanExecute = nameof(CanReviewPlan))]
@@ -742,7 +714,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ? !string.IsNullOrWhiteSpace(ReportFilePath)
         : !string.IsNullOrWhiteSpace(RunId) && (IsDeepVerification
             ? DeepVerificationTask is { Status: "Succeeded", DeepVerificationResult: not null }
-            : Status is { } status && JobStatuses.IsTerminal(status.Status));
+            : Status is { SubmissionFailure: null } status && JobStatuses.IsTerminal(status.Status));
 
     [RelayCommand(CanExecute = nameof(CanOpenChildReport))]
     public async Task OpenChildReportAsync(JobGroupChildRowViewModel? child, CancellationToken ct = default)
@@ -752,7 +724,7 @@ public partial class JobDetailsViewModel : ObservableObject
     }
 
     private bool CanOpenChildReport(JobGroupChildRowViewModel? child) =>
-        _fileOpener is not null && child is not null && JobStatuses.IsTerminal(child.Status);
+        _fileOpener is not null && child is { SubmissionFailure: null } && JobStatuses.IsTerminal(child.Status);
 
     private async Task OpenDownloadedReportAsync(string id, bool deepVerification, CancellationToken ct)
     {
@@ -810,8 +782,13 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(RunIdText));
     }
 
-    private async Task<bool> PrepareUserActionAsync(CancellationToken ct) =>
-        BeforeUserActionAsync is null || await BeforeUserActionAsync(ct);
+    private async Task<bool> PrepareUserActionAsync(CancellationToken ct)
+    {
+        // A save can outlive the selection, even when the operator returns to the same run.
+        var version = _selectionVersion;
+        return (BeforeUserActionAsync is null || await BeforeUserActionAsync(ct)) &&
+            !ct.IsCancellationRequested && version == _selectionVersion;
+    }
 
     partial void OnStatusChanged(JobStatusDto? value)
     {
@@ -901,7 +878,7 @@ public partial class JobDetailsViewModel : ObservableObject
             Skipped: 0,
             Failed: 0,
             VerificationFailed: 0,
-            IsPaused: false,
+            IsPaused: group.IsPaused,
             IsCancelRequested: false,
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
@@ -975,6 +952,8 @@ public partial class JobDetailsViewModel : ObservableObject
                 if (status is null)
                     return (request.Child, null, request.Since, [], false, false);
 
+                if (status.SubmissionFailure is not null)
+                    return (request.Child, status, request.Since, [], false, false);
                 var page = await _client.GetEventPageAsync(request.Child.RunId, request.Since, 128, ct);
                 return (request.Child, status, page.NextPosition, page.Events, page.HasMore, page.ResetRequired);
             }
@@ -1469,6 +1448,7 @@ public sealed class JobGroupChildRowViewModel
         Status = child.Status;
         JobFolder = child.JobFolder;
         LastUpdatedAt = child.LastUpdatedAt;
+        SubmissionFailure = child.SubmissionFailure;
     }
 
     public string RunId { get; }
@@ -1477,4 +1457,5 @@ public sealed class JobGroupChildRowViewModel
     public JobStatus Status { get; }
     public string? JobFolder { get; }
     public DateTimeOffset? LastUpdatedAt { get; }
+    public string? SubmissionFailure { get; }
 }

@@ -107,6 +107,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         var active = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
         var waiting = new FairWorkQueue(StringComparer.OrdinalIgnoreCase);
         var scanFailures = 0;
+        var nextClaimScan = DateTimeOffset.MinValue;
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -119,6 +120,15 @@ public sealed class OrchestratorHostedService : BackgroundService
                 IReadOnlyList<string> candidates;
                 try
                 {
+                    // Only this loop starts submission workers. Never recover a live claim, even on a slow share.
+                    if (DateTimeOffset.UtcNow >= nextClaimScan)
+                    {
+                        var owned = active.Keys.Select(FileSubmitQueue.ToProcessingPath)
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        foreach (var runId in await _startupRecovery.RecoverInactiveClaimsAsync(owned, stoppingToken))
+                            _deferredRunIds.TryAdd(runId, 0);
+                        nextClaimScan = DateTimeOffset.UtcNow.AddSeconds(5);
+                    }
                     candidates = _submitQueue.ListPendingSubmitFiles();
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -210,9 +220,9 @@ public sealed class OrchestratorHostedService : BackgroundService
                 return;
             }
 
-            if (_submitQueue.HasFailedSubmission(claim.Request.RunId))
+            if (await _submitQueue.IsFailedAsync(claim.Request.RunId, ct))
             {
-                _submitQueue.AcknowledgeFailedClaim(claim);
+                await _submitQueue.AcknowledgeFailedClaimAsync(claim, ct);
                 return;
             }
         }
@@ -287,7 +297,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
         catch (Exception ex)
         {
-            // Non-fatal: log and leave the .processing file for inspection.
+            // The next inactive-claim scan resolves ownership before retrying or releasing the claim.
             Console.Error.WriteLine($"[orchestrator] Error executing {request.RunId}: {ex.Message}");
         }
     }
