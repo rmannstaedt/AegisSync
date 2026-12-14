@@ -82,6 +82,7 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string StateHoverInfoText => Action?.StateHoverInfoText ?? "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
+    public bool UsesTwoWayChevron => Action?.UsesTwoWayChevron == true;
     public virtual bool CanEditInclusion => Action?.AllowsSkip != false;
     public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
     public virtual ActionState? ExecutionState => Action?.ExecutionState;
@@ -308,9 +309,9 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string Type => IsTwoWay && !Summary.HasUnresolvedChoices && Summary.UsesLeftSide && Summary.UsesRightSide
         ? "MixedDirection"
         : Action is { } action
-        ? action.NeedsResolution ? "Unresolved" : action.Type
+        ? action.NeedsResolution ? nameof(SyncActionType.Conflict) : action.Type
         : IsTwoWay
-        ? Summary.HasUnresolvedChoices ? "Unresolved" : nameof(SyncActionType.CopyNew)
+        ? Summary.HasUnresolvedChoices ? nameof(SyncActionType.Conflict) : nameof(SyncActionType.CopyNew)
         : Summary.TotalActions > 0 && Summary.IncludedActions == 0
             ? nameof(SyncActionType.Skip) : nameof(SyncActionType.CopyNew);
     public override bool IsRightToLeft { get; }
@@ -480,6 +481,9 @@ public sealed record SyncPlanActionIdentity(
     bool IsTwoWay = false,
     bool AllowsSkip = false)
 {
+    // The plan sets AllowsSkip for a one-way pair promoted to directional Review.
+    internal bool UsesTwoWayComparisonByDefault => IsTwoWay && !AllowsSkip;
+
     public static SyncPlanActionIdentity Single(PlanResultDto plan) =>
         new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot,
             PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay), plan.AllowsSkip);

@@ -77,11 +77,19 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
+                verifiedCopyRoots = a.VerifiedCopyRoots is { } roots ? new
+                {
+                    left = RootObservation(roots.Left),
+                    right = RootObservation(roots.Right)
+                } : null,
                 failedPayloadPath = a.FailedPayloadPath,
                 mirrorHoldingPath = a.MirrorHoldingPath,
                 mirrorRetainedParent = a.MirrorRetainedParent
             })
         };
+
+    private static object RootObservation(ObservedSyncRoot root) =>
+        new { physicalPath = root.PhysicalPath, volumeIdentity = root.VolumeIdentity, present = root.Present, directoryIdentity = root.DirectoryIdentity };
 
     public string Render(DeepVerificationReport report)
     {

@@ -119,7 +119,8 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
             ExpectedChecksum = state.ExpectedChecksum ?? item.ExpectedChecksum,
             ActualChecksum = state.ActualChecksum,
             ChecksumAlgorithm = state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
-            FinalSizeBytes = state.FinalSizeBytes
+            FinalSizeBytes = state.FinalSizeBytes,
+            VerifiedCopyRoots = state.VerifiedCopyRoots
         };
 
     public static bool SourceProofMatches(

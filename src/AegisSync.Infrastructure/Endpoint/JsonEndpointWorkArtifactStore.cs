@@ -292,7 +292,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedSourceSizeBytes = root.GetProperty("expectedSourceSizeBytes").GetInt64(),
             ExpectedSourceLastModifiedUtc = root.GetProperty("expectedSourceLastModifiedUtc").GetDateTimeOffset(),
             FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!, ignoreCase: true),
-            CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset()
+            CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset(),
+            SourceRootObservation = root.TryGetProperty("sourceRootObservation", out var observation)
+                ? observation.Deserialize<ObservedSyncRoot>(Options) : null
         }.Validate();
     }
 
@@ -353,6 +355,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ActualChecksum = ReadNullableString(root, "actualChecksum"),
             ChecksumAlgorithm = ReadNullableString(root, "checksumAlgorithm"),
             FinalSizeBytes = ReadNullableLong(root, "finalSizeBytes"),
+            VerifiedCopyRoots = ReadVerifiedCopyRoots(root),
             UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
         }.Validate();
     }
@@ -593,9 +596,13 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedChecksum = ReadNullableString(item, "expectedChecksum"),
             ActualChecksum = ReadNullableString(item, "actualChecksum"),
             ChecksumAlgorithm = ReadNullableString(item, "checksumAlgorithm"),
-            FinalSizeBytes = ReadNullableLong(item, "finalSizeBytes")
+            FinalSizeBytes = ReadNullableLong(item, "finalSizeBytes"),
+            VerifiedCopyRoots = ReadVerifiedCopyRoots(item)
         }).ToArray();
     }
+
+    private static VerifiedCopyRoots? ReadVerifiedCopyRoots(JsonElement item) =>
+        item.TryGetProperty("verifiedCopyRoots", out var roots) ? roots.Deserialize<VerifiedCopyRoots>(Options) : null;
 
     private static object RequestDto(EndpointWorkRequest request) => new
     {
@@ -728,6 +735,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         actualChecksum = state.ActualChecksum,
         checksumAlgorithm = state.ChecksumAlgorithm,
         finalSizeBytes = state.FinalSizeBytes,
+        verifiedCopyRoots = state.VerifiedCopyRoots,
         updatedAt = state.UpdatedAt
     };
 
@@ -750,7 +758,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         expectedSourceSizeBytes = proof.ExpectedSourceSizeBytes,
         expectedSourceLastModifiedUtc = proof.ExpectedSourceLastModifiedUtc,
         finalizationMode = proof.FinalizationMode.ToString(),
-        createdAt = proof.CreatedAt
+        createdAt = proof.CreatedAt,
+        sourceRootObservation = proof.SourceRootObservation
     };
 
     private static object ResultDto(EndpointWorkResult result) => new
@@ -787,7 +796,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         actualChecksum = item.ActualChecksum,
         checksumAlgorithm = item.ChecksumAlgorithm,
         attemptCount = item.AttemptCount,
-        finalSizeBytes = item.FinalSizeBytes
+        finalSizeBytes = item.FinalSizeBytes,
+        verifiedCopyRoots = item.VerifiedCopyRoots
     };
 
     private static object OwnershipDto(EndpointWorkOwnershipMarker marker) => new

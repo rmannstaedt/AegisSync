@@ -92,7 +92,12 @@ them back by choosing left-to-right.
 ### FR-009 - Two-way baseline requirement
 
 Two-way sync shall capture complete endpoint inventories for a named job and its stable folder
-pair. Review shall require explicit resolution of differing files during the first comparison.
+pair. Review shall require explicit resolution when the available evidence cannot determine a
+direction. For two versions of the same file, Review may compare both checksums with the latest
+applicable verified one-way copy for that pair and path.
+Verified one-way copies shall retain the observed volume and directory IDs of both configured
+folders when available. With a matching pair of folder IDs, confirmed absence on one side,
+and an unchanged surviving copy, Review shall propose a file removal for approval.
 Subsequent runs shall compare each side to its recorded state, expose conflicts and removals, and
 advance the baseline only after verified settlement. A pair without checksum evidence shall start
 a fresh comparison when switching to Checksum. Unavailable or unreadable storage shall block

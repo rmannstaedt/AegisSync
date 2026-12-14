@@ -1,7 +1,13 @@
 namespace AegisSync.Application;
 
 // Holds two complete endpoint observations and their binding to the saved folder pair.
-public sealed record TwoWaySnapshot(TwoWaySnapshotMetadata Metadata, ManifestDocument Left, ManifestDocument Right);
+public sealed record TwoWaySnapshot(TwoWaySnapshotMetadata Metadata, ManifestDocument Left, ManifestDocument Right)
+{
+    public IReadOnlyList<OneWayCopyProof>? PriorOneWayCopies { get; init; }
+}
+
+// Records a common file version proved by a finalized one-way copy.
+public sealed record OneWayCopyProof(string Path, string RunId, long SizeBytes, string Sha256, bool SameFolders = false);
 
 // Separates immutable Review evidence from the current verified generation of a pair.
 public interface ITwoWayBaselineStore

@@ -647,6 +647,8 @@ public class OrchestratorJobReconciliationService
             details["failedPayloadPath"] = failedPath;
         if (toState is ActionState.Failed or ActionState.DestinationVerificationFailed)
             details.TryAdd("failureKind", evidence.FailureKind?.ToString() ?? "EndpointWorkItemFailed");
+        if (toState == ActionState.Finalized)
+            VerifiedCopyRootDetails.AddTo(details, evidence.ResultItem?.VerifiedCopyRoots ?? evidence.ItemState?.VerifiedCopyRoots);
 
         return details;
     }

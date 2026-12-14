@@ -406,7 +406,7 @@ static async Task<int> RunOrchestratorAsync(
         OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths, availability: endpointAvailability);
     var manifestImporter = new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock, endpointAvailability);
     var baselineStore = new FileTwoWayBaselineStore(jobsRoot);
-    var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths, profileRepo, wizardWorkspace);
+    var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths, profileRepo, wizardWorkspace, new(jobStore, fs));
     var twoWayVerification = new TwoWayRunVerification(
         baselineStore, endpointPreparationWorker, manifestImporter, wizardWorkspace, fs,
         new CreatedRootEvidence(endpointWorkArtifactStore, endpointWorkTrust, endpointJobRoots, endpointPaths, endpointAvailability));

@@ -462,6 +462,7 @@ public sealed record EndpointWorkItemState
     public string? ActualChecksum { get; init; }
     public string? ChecksumAlgorithm { get; init; }
     public long? FinalSizeBytes { get; init; }
+    public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
 
     public EndpointWorkItemState Validate()
@@ -537,6 +538,7 @@ public sealed record EndpointSourceProof
     public required DateTimeOffset ExpectedSourceLastModifiedUtc { get; init; }
     public required FinalizationMode FinalizationMode { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
+    public ObservedSyncRoot? SourceRootObservation { get; init; }
 
     public EndpointSourceProof Validate()
     {
@@ -584,6 +586,8 @@ public sealed record EndpointWorkResultItem
     public string? ActualChecksum { get; init; }
     public string? ChecksumAlgorithm { get; init; }
     public long? FinalSizeBytes { get; init; }
+    public ObservedSyncRoot? SourceRootObservation { get; init; }
+    public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
 
     public EndpointWorkResultItem Validate()
     {

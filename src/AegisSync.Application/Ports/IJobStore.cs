@@ -98,6 +98,9 @@ public interface IJobStore
     /// <summary>Open the Markdown for the published completion revision. The caller owns the stream.</summary>
     Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken) =>
         Task.FromResult<Stream?>(null);
+
+    Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken cancellationToken) =>
+        Task.FromResult<RunReport?>(null);
 }
 
 // Keeps a run's reviewed plan, metadata and event writer together for its execution lifetime.

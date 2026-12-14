@@ -211,7 +211,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var files = new FileTwoWayBaselineStore(jobsRoot);
         var baselineStore = wrapBaselineStore?.Invoke(files) ?? files;
         var twoWayReview = new TwoWayReviewService(baselineStore, clock, EndpointPathNamespaces.Shared,
-            new JsonProfileRepository(), wizardWorkspace);
+            new JsonProfileRepository(), wizardWorkspace, new(jobStore, fs));
         var manifestReader = new JsonlManifestReader();
         var twoWay = new TwoWayRunVerification(baselineStore, preparationWorker,
             new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock),

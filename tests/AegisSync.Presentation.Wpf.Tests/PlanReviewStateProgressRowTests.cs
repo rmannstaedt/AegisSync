@@ -20,6 +20,46 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class PlanReviewStateProgressRowTests
 {
     [Fact]
+    public void ReviewFooterCentersTheLiveSummaryAboveTheRunMessage()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "OneWayLeftToRight", "Checksum", 2, 1, 0, 0, 0, 10,
+                [
+                    new("copy", "new.txt", "CopyNew", "MissingRight", 10),
+                    new("delete", "extra.txt", "Delete", "MissingLeft", null, ExpectedDestinationSizeBytes: 10)
+                ]));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var summary = Assert.IsType<TextBlock>(view.FindName("ReviewActionSummary"));
+            var runMessage = Assert.IsType<TextBlock>(view.FindName("ReviewRunDirection"));
+
+            ArrangeReviewAndReadGridTop(view, grid);
+
+            Assert.True(wizard.PlanReviewStep.HasSafetyWarning);
+            Assert.Equal(Visibility.Visible, summary.Visibility);
+            Assert.Equal(TextAlignment.Center, summary.TextAlignment);
+            Assert.Equal(wizard.PlanReviewStep.Summary, summary.Text);
+            Assert.Contains("Remove=1", summary.Text);
+            Assert.StartsWith("Run approves the included removals", runMessage.Text);
+            Assert.True(grid.TranslatePoint(new Point(0, grid.ActualHeight), view).Y < summary.TranslatePoint(new Point(), view).Y);
+            Assert.True(summary.TranslatePoint(new Point(), view).Y < runMessage.TranslatePoint(new Point(), view).Y);
+
+            var removal = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>(),
+                row => row.Action.Type == "Delete");
+            wizard.PlanReviewStep.ApplyApprovalToRows([removal], "Ignore");
+            PumpDispatcher();
+            Assert.False(wizard.PlanReviewStep.HasSafetyWarning);
+            Assert.Equal(Visibility.Visible, summary.Visibility);
+            Assert.Equal(wizard.PlanReviewStep.Summary, summary.Text);
+            Assert.DoesNotContain("Remove=1", summary.Text);
+        });
+    }
+
+    [Fact]
     public void TwoWayRowActionMenuShowsOnlyTheThreeKeyboardTargetableArrowIcons()
     {
         RunOnStaThread(() =>
@@ -27,8 +67,9 @@ public sealed class PlanReviewStateProgressRowTests
             using var client = new HttpOrchestratorControlClient(new HttpClient());
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
-                "TwoWay", "Checksum", 1, 0, 0, 0, 1, 0,
-                [new("act", "file.txt", "Conflict", "SyncConflict", 10, NeedsResolution: true)]));
+                "TwoWay", "Checksum", 1, 0, 0, 0, 0, 0,
+                [new("act", "file.txt", "Conflict", "SyncConflict", 10, ExpectedDestinationSizeBytes: 12,
+                    NeedsResolution: true, TwoWayChoice: nameof(TwoWayChoice.TwoWay))]));
             wizard.PlanReviewStep.SelectedReviewRow = null;
             var view = new NewJobView { DataContext = wizard };
             var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
@@ -47,10 +88,21 @@ public sealed class PlanReviewStateProgressRowTests
                 var row = Assert.IsType<FileSyncRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
                 Assert.Equal("file.txt", row.RelativePath);
                 grid.SelectedItems.Add(folder);
-                var button = FindActionMenuButton(GetGeneratedRow(grid, row));
+                var fileRow = GetGeneratedRow(grid, row);
+                foreach (var conflictRow in new[] { fileRow, GetGeneratedRow(grid, folder) })
+                {
+                    var symbol = FindElement<TextBlock>(conflictRow, "OperationSymbol");
+                    Assert.True(symbol.IsVisible);
+                    Assert.Equal("?", symbol.Text);
+                    var background = FindElement<Border>(conflictRow, "OperationBackground");
+                    Assert.Equal(Color.FromRgb(255, 242, 204), Assert.IsType<SolidColorBrush>(background.Background).Color);
+                }
+
+                var button = FindActionMenuButton(fileRow);
                 Assert.True(button.IsEnabled);
                 Assert.True(button.Focusable);
                 Assert.True(button.IsTabStop);
+                Assert.StartsWith("Choose a direction", AutomationProperties.GetName(button));
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 var popup = Assert.IsType<ContextMenu>(button.ContextMenu);
                 Assert.True(popup.IsOpen);
@@ -67,6 +119,59 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.Equal(items.Select(item => item.Header), VisualDescendants(popup).OfType<System.Windows.Shapes.Shape>());
                 Assert.Equal(KeyboardNavigationMode.Cycle, KeyboardNavigation.GetDirectionalNavigation(popup));
                 popup.IsOpen = false;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReviewArrowsDistinguishTwoWayResultsFromDirectionalChoices(bool hasOneWayDefault)
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            var cases = new (PlanActionDto Action, bool Chevron, double ScaleX)[]
+            {
+                (new("default", "default.txt", "CopyOverwrite", "HashDiffers", 10,
+                    ReviewedSourceSide: "Left"), !hasOneWayDefault, 1),
+                (new("sync-left", "sync-left.txt", "CopyOverwrite", "HashDiffers", 10,
+                    ReviewedSourceSide: "Left", TwoWayChoice: nameof(TwoWayChoice.TwoWay)), true, 1),
+                (new("sync-right", "sync-right.txt", "CopyNew", "MissingLeft", 10,
+                    ReviewedSourceSide: "Right", TwoWayChoice: nameof(TwoWayChoice.TwoWay)), true, -1),
+                (new("choose-left", "choose-left.txt", "CopyOverwrite", "HashDiffers", 10,
+                    ReviewedSourceSide: "Left", TwoWayChoice: nameof(TwoWayChoice.LeftToRight)), false, 1),
+                (new("choose-right", "choose-right.txt", "CopyOverwrite", "HashDiffers", 10,
+                    ReviewedSourceSide: "Right", TwoWayChoice: nameof(TwoWayChoice.RightToLeft)), false, -1)
+            };
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "TwoWay", "Checksum", cases.Length, 1, 4, 0, 0, 50, cases.Select(item => item.Action).ToArray(),
+                AllowsSkip: hasOneWayDefault));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+                var chevron = Assert.IsAssignableFrom<Geometry>(view.FindResource("ReviewTwoWayChevron"));
+                foreach (var (action, usesChevron, scaleX) in cases)
+                {
+                    var file = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>(),
+                        row => row.Action.ActionId == action.ActionId);
+                    var row = GetGeneratedRow(grid, file);
+                    var arrow = FindElement<System.Windows.Shapes.Path>(row, "DirectionArrow");
+                    Assert.True(arrow.IsVisible);
+                    Assert.Equal(usesChevron, chevron.ToString() == arrow.Data.ToString());
+                    Assert.Equal(scaleX, arrow.RenderTransform.Value.M11);
+                    var name = AutomationProperties.GetName(FindActionMenuButton(row));
+                    Assert.Equal(usesChevron, name.Contains("(two-way sync)", StringComparison.Ordinal));
+                }
             }
             finally
             {

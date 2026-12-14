@@ -8,6 +8,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
     private readonly TwoWayInventory _right = new(captured.Right, captured.Metadata.CompareMode);
     private readonly TwoWayInventory? _previousLeft = baseline is null ? null : new(baseline.Left, baseline.Metadata.CompareMode);
     private readonly TwoWayInventory? _previousRight = baseline is null ? null : new(baseline.Right, baseline.Metadata.CompareMode);
+    private readonly Dictionary<RelativeFilePath, OneWayCopyProof>? _priorOneWayCopies =
+        captured.PriorOneWayCopies?.ToDictionary(proof => RelativeFilePath.Parse(proof.Path));
     private readonly bool _useCurrentContentProof =
         Guid.TryParseExact(captured.Metadata.Id, "N", out var id) && id.Version == 7;
 
@@ -263,12 +265,18 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
 
     private FileResolution Classify(RelativeFilePath path, ManifestFileEntry? left, ManifestFileEntry? right)
     {
+        if (_priorOneWayCopies?.GetValueOrDefault(path) is { } prior &&
+            ClassifyPriorCopy(left, right, prior) is { } known)
+            return known;
+
         if (_previousLeft is null || _previousRight is null)
+        {
             return new(null, left is null ? "Initial comparison found this file on the right only." :
                 right is null ? "Initial comparison found this file on the left only." :
                 left.SizeBytes != right.SizeBytes ? "Initial comparison found different file sizes." :
                 _metadata.CompareMode == CompareMode.Fast ? "Initial comparison found different modification times." :
                 "Initial comparison found different file contents.");
+        }
         var oldLeft = _previousLeft.Files.GetValueOrDefault(path);
         var oldRight = _previousRight.Files.GetValueOrDefault(path);
         var leftChanged = !TwoWayInventory.Matches(left, oldLeft, _metadata.CompareMode);
@@ -291,6 +299,32 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             ? "One side removed the file while the other side edited it."
             : "Both sides changed this file since the verified baseline.");
     }
+
+    private static FileResolution? ClassifyPriorCopy(ManifestFileEntry? left, ManifestFileEntry? right, OneWayCopyProof prior)
+    {
+        if (left is null || right is null)
+        {
+            if (!prior.SameFolders || (left ?? right) is not { } surviving ||
+                !MirrorActions.IsSha256(surviving.Checksum, surviving.ChecksumAlgorithm))
+                return null;
+            if (!MatchesPriorCopy(surviving, prior))
+                return new(null, "One side removed the file while the other side edited it since the verified one-way copy.", prior);
+            var missing = left is null ? EndpointSide.Left : EndpointSide.Right;
+            return new(missing, $"The {missing.ToString().ToLowerInvariant()} side deleted this file since the verified one-way copy. Copy it back to keep it.", prior);
+        }
+
+        if (ManifestComparison.MatchContentProof(left, right) != false)
+            return null;
+        var leftMatches = MatchesPriorCopy(left, prior);
+        var rightMatches = MatchesPriorCopy(right, prior);
+        if (leftMatches == rightMatches)
+            return new(null, "Both sides differ from the last verified one-way copy.", prior);
+        var source = leftMatches ? EndpointSide.Right : EndpointSide.Left;
+        return new(source, $"Only the {source.ToString().ToLowerInvariant()} side changed since the verified one-way copy.", prior);
+    }
+
+    private static bool MatchesPriorCopy(ManifestFileEntry file, OneWayCopyProof prior) =>
+        file.SizeBytes == prior.SizeBytes && string.Equals(file.Checksum, prior.Sha256, StringComparison.OrdinalIgnoreCase);
 
     private EndpointSide? DefaultDirectorySource(RelativeFilePath path, EndpointSide present)
     {
@@ -435,6 +469,12 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             writer.Write(path.Value);
             writer.Write(resolution.AutomaticSource?.ToString() ?? "");
             writer.Write(resolution.Message);
+            if (resolution.PriorCopy is { } proof)
+            {
+                writer.Write(proof.RunId);
+                writer.Write(proof.SizeBytes);
+                writer.Write(proof.Sha256);
+            }
             Write(left);
             Write(right);
 
@@ -450,5 +490,5 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         });
 
     // Sets the default direction when the history proves a change on only one side.
-    private sealed record FileResolution(EndpointSide? AutomaticSource, string Message);
+    private sealed record FileResolution(EndpointSide? AutomaticSource, string Message, OneWayCopyProof? PriorCopy = null);
 }

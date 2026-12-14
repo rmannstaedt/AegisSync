@@ -2383,7 +2383,7 @@ public sealed class WizardStepViewModelsTests
         Assert.False(directory.CanExpand);
         Assert.Equal(0, directory.Summary.TotalFiles);
         Assert.Equal(path == "." ? 0 : 1, directory.Depth);
-        Assert.Equal(needsResolution ? "Unresolved" : kind, directory.Type);
+        Assert.Equal(needsResolution ? nameof(SyncActionType.Conflict) : kind, directory.Type);
         Assert.Equal(reason == "MissingLeft", directory.IsFolderMissingOnLeft);
         Assert.Equal(reason == "MissingRight" ? "<not present>" : "empty", directory.RightFolderPresenceText);
         vm.SelectedReviewRow = directory;
