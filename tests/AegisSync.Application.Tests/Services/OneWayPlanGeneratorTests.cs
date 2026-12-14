@@ -1,13 +1,12 @@
 namespace AegisSync.Application.Tests;
 
-// Verifies one way left to right plan generator behavior against its callers' expectations.
-public class OneWayLeftToRightPlanGeneratorTests
+public class OneWayPlanGeneratorTests
 {
     private static readonly DateTimeOffset Now = new(2025, 6, 1, 12, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset T1 = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset T2 = new(2025, 6, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private static OneWayLeftToRightPlanGenerator BuildGenerator(DateTimeOffset? now = null) =>
+    private static OneWayPlanGenerator BuildGenerator(DateTimeOffset? now = null) =>
         new(new FakeClock(now ?? Now));
 
     private static ManifestFileEntry Entry(string path, long size, DateTimeOffset mtime,
@@ -260,14 +259,46 @@ public class OneWayLeftToRightPlanGeneratorTests
     }
 
     [Fact]
+    public void Generate_RightToLeft_PreservesDisplaySidesAndUsesRightFileProofs()
+    {
+        var left = Entry("different.txt", 5, T2, "left-checksum");
+        var right = Entry("different.txt", 6, T1, "right-checksum");
+        var diff = BuildDiff(CompareMode.Checksum,
+            new(left.RelativePath, DiffKind.Different, left, right),
+            new(RelativeFilePath.Parse("new.txt"), DiffKind.OnlyInRight, null, Entry("new.txt", 3, T1)),
+            new(RelativeFilePath.Parse("extra.txt"), DiffKind.OnlyInLeft, Entry("extra.txt", 7, T1), null));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayRightToLeft, @"C:\Left", @"H:\Right");
+
+        Assert.Equal(@"C:\Left", plan.LeftRoot);
+        Assert.Equal(@"H:\Right", plan.SourceRoot);
+        Assert.Collection(plan.Actions,
+            overwrite =>
+            {
+                Assert.Equal(SyncActionType.CopyOverwrite, overwrite.Type);
+                Assert.Equal(ActionReason.NewerLeft, overwrite.Reason);
+                Assert.Equal(right.Checksum, overwrite.ExpectedChecksum);
+                Assert.Equal(left.Checksum, overwrite.ExpectedDestinationChecksum);
+            },
+            copy =>
+            {
+                Assert.Equal(SyncActionType.CopyNew, copy.Type);
+                Assert.Equal(ActionReason.MissingLeft, copy.Reason);
+            },
+            report =>
+            {
+                Assert.Equal(SyncActionType.Report, report.Type);
+                Assert.Equal(ActionReason.MissingRight, report.Reason);
+            });
+    }
+
+    [Fact]
     public void Generate_UnsupportedMode_Throws()
     {
         var diff = BuildDiff(CompareMode.Fast);
 
         Assert.Throws<ArgumentException>(() =>
             BuildGenerator().Generate(diff, SyncMode.TwoWay, "L", "R"));
-        Assert.Throws<ArgumentException>(() =>
-            BuildGenerator().Generate(diff, SyncMode.OneWayRightToLeft, "L", "R"));
     }
 
     [Fact]

@@ -3,26 +3,31 @@ namespace AegisSync.Service.Tests;
 public sealed class MirrorRecoveryTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RecoveredMirrorRequest_SettlesHeldFileWithoutRemovingAReplacement(bool replacementAppeared)
+    [InlineData(EndpointSide.Right, false)]
+    [InlineData(EndpointSide.Right, true)]
+    [InlineData(EndpointSide.Left, false)]
+    [InlineData(EndpointSide.Left, true)]
+    public async Task RecoveredMirrorRequest_SettlesHeldFileWithoutRemovingAReplacement(
+        EndpointSide destinationSide, bool replacementAppeared)
     {
         var ct = TestContext.Current.CancellationToken;
         using var temp = new TempDirectory();
-        var right = Directory.CreateDirectory(Path.Combine(temp.Root, "right")).FullName;
+        var destinationRoot = Directory.CreateDirectory(Path.Combine(temp.Root, "destination")).FullName;
+        var destination = ManagedEndpointRoles.ForSide(destinationSide);
+        var source = ManagedEndpointRoles.ForSide(destinationSide.Opposite());
         var jobs = Path.Combine(temp.Root, "endpoint-jobs");
         var stage = Path.Combine(temp.Root, "stage");
         var slot = Guid.NewGuid().ToString("N");
         var runId = Guid.NewGuid().ToString("N");
         var relativePath = $"AegisSync-Mirror-Recovery-Test-{slot}.txt";
-        var original = Path.Combine(right, relativePath);
+        var original = Path.Combine(destinationRoot, relativePath);
         var held = Path.Combine(stage, "mirror-removals", runId, slot, relativePath);
         var operation = EndpointMirrorOperations.DestinationFor(runId);
         var clock = new SystemClock();
         var fs = new SystemFileSystem();
         var hashCalculator = new StreamingSha256HashCalculator();
         var store = new JsonEndpointWorkArtifactStore();
-        var trust = new HmacEndpointWorkTrustService("mirror-test", ManagedEndpointRoles.DestinationId, "test",
+        var trust = new HmacEndpointWorkTrustService("mirror-test", destination.Value, "test",
             Guid.NewGuid().ToString("N"));
         await File.WriteAllTextAsync(original, "approved mirror removal", ct);
         var proof = new VerifiedFile(Assert.IsType<FileObjectIdentity>(fs.TryGetFileIdentity(original)),
@@ -31,21 +36,21 @@ public sealed class MirrorRecoveryTests
         var item = new EndpointWorkItem
         {
             ActionId = "act-0001", RelativePath = relativePath, MirrorAction = SyncActionType.Delete,
-            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            SourceSide = destinationSide.Opposite(), DestinationSide = destinationSide,
             ExpectedDestinationSizeBytes = proof.Metadata.SizeBytes,
             ExpectedDestinationLastModifiedUtc = proof.Metadata.LastModifiedUtc,
             ExpectedChecksum = hash.Hash, ExpectedChecksumAlgorithm = hash.AlgorithmName
         };
         var request = trust.Sign(new EndpointWorkRequest
         {
-            RunId = runId, OperationId = operation, EndpointId = ManagedEndpointRoles.Destination,
+            RunId = runId, OperationId = operation, EndpointId = destination,
             OrchestratorId = OrchestratorIdentity.Parse("mirror-test"),
-            SourceEndpointId = ManagedEndpointRoles.Source, DestinationEndpointId = ManagedEndpointRoles.Destination,
+            SourceEndpointId = source, DestinationEndpointId = destination,
             OperationKind = EndpointOperationKind.MirrorDestinationApply,
-            RootPath = right, Items = [item], RequestedAt = clock.UtcNow
+            RootPath = destinationRoot, Items = [item], RequestedAt = clock.UtcNow
         });
 
-        // Emulate a process stop after the rename and before AEGIS records the holding phase.
+        // Emulate a process stop after the rename and before the worker records the holding phase.
         await store.WriteRequestAsync(request,
             Path.Combine(EndpointJobLayout.Working(jobs), EndpointJobLayout.EndpointWorkRequestFileName(operation.Value)), ct);
         await store.WriteMirrorIntentAsync(
@@ -57,11 +62,11 @@ public sealed class MirrorRecoveryTests
             await File.WriteAllTextAsync(original, "replacement file", ct);
 
         var recovery = new EndpointWorkRecoveryService(fs, store, clock);
-        await recovery.RecoverAsync(jobs, ManagedEndpointRoles.Destination, ct);
+        await recovery.RecoverAsync(jobs, destination, ct);
         var worker = new EndpointWorkService(fs, hashCalculator,
             new ScanService(new FileSystemReader(), hashCalculator, new JsonlManifestWriter(), clock),
-            store, trust, clock, new EndpointWorkServiceOptions { DestinationStagingRoot = stage });
-        var outcome = await worker.ProcessOneAsync(jobs, ManagedEndpointRoles.Destination, UnrestrictedEndpointPathPolicy.Instance, ct);
+            store, trust, clock, new EndpointWorkServiceOptions { StagingRoots = new DestinationStagingRoots(stage) });
+        var outcome = await worker.ProcessOneAsync(jobs, destination, UnrestrictedEndpointPathPolicy.Instance, ct);
         Assert.NotNull(outcome);
         if (replacementAppeared)
         {

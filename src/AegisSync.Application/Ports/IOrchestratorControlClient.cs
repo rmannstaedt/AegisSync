@@ -367,7 +367,7 @@ public sealed record RunPreparationProgressDto(
 public sealed record PlanRequestDto(
     string LeftManifestPath,
     string RightManifestPath,
-    string SyncMode,        // "OneWayLeftToRight" | "VerifyOnly"
+    string SyncMode,        // "OneWayLeftToRight" | "OneWayRightToLeft" | "VerifyOnly"
     string CompareMode,     // "Fast" | "Checksum"
     string DeletePolicy = "ReportOnly");
 

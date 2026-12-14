@@ -48,6 +48,8 @@ public sealed class FileSystemJobStore : IJobStore
             : plan.RunIdCandidate;
         EndpointJobLayout.EnsureSafeSegment(runId);
         dispatchProof?.Validate();
+        if (dispatchProof is not null && dispatchProof.SourceSide != plan.SourceSide)
+            throw new InvalidDataException("Dispatch direction does not match the reviewed plan.");
         cancellationToken.ThrowIfCancellationRequested();
 
         var jobFolder = Path.Combine(_root, runId);
@@ -488,6 +490,7 @@ public sealed class FileSystemJobStore : IJobStore
                     executorKind = metadata.ExecutionDispatchProof.ExecutorKind,
                     planRevision = metadata.ExecutionDispatchProof.PlanRevision,
                     safetyAssessmentRevision = metadata.ExecutionDispatchProof.SafetyAssessmentRevision,
+                    sourceSide = metadata.ExecutionDispatchProof.SourceSide.ToString(),
                     endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds,
                     pathReservation = metadata.ExecutionDispatchProof.PathReservation,
                     volumeReservations = metadata.ExecutionDispatchProof.VolumeReservations
@@ -657,6 +660,9 @@ public sealed class FileSystemJobStore : IJobStore
             PlanRevision = proofElement.TryGetProperty("planRevision", out var revision) ? revision.GetString() : null,
             SafetyAssessmentRevision = proofElement.TryGetProperty("safetyAssessmentRevision", out var assessment)
                 ? assessment.GetString() : null,
+            SourceSide = proofElement.TryGetProperty("sourceSide", out var sourceSide)
+                ? StrictEnumParser.Parse<EndpointSide>(sourceSide.GetString(), "sourceSide")
+                : EndpointSide.Left,
             EndpointOperationIds = ReadEndpointOperationIds(proofElement),
             PathReservation = proofElement.TryGetProperty("pathReservation", out var paths)
                 ? paths.Deserialize<JobPathReservation>(Options)

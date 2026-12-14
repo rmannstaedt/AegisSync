@@ -60,7 +60,8 @@ internal sealed record PlanReviewTreeKey(
     int PlanIndex,
     string PlanPath,
     string LeftRoot,
-    string RightRoot);
+    string RightRoot,
+    bool IsRightToLeft);
 
 // Collects direct and descendant actions while building folder review rows.
 internal sealed class PlanReviewTreeFolderNode

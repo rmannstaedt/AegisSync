@@ -170,9 +170,9 @@ public sealed class EndpointDeepVerificationService
 
         return
         [
-            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.SourceId, EndpointSide.Left,
+            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.LeftId, EndpointSide.Left,
                 selectedPairs, scratch, hashPathsByPairId),
-            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.DestinationId, EndpointSide.Right,
+            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.RightId, EndpointSide.Right,
                 selectedPairs, scratch, hashPathsByPairId)
         ];
     }

@@ -86,9 +86,12 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
         var removals = processActions.Where(MirrorActions.IsRemoval).ToArray();
         if (removals.Length > 0)
         {
+            var side = plan.DestinationSide.ToString().ToLowerInvariant();
+            var endpoint = plan.DestinationEndpointId.ToUpperInvariant();
             findings.Add(new PlanSafetyFinding(
                 "MIRROR_REMOVALS",
-                $"Run will remove {removals.Length:N0} approved right-only item(s). AEGIS uses the Recycle Bin when available. Right-only files that cannot be recycled are permanently deleted.",
+                $"Run will remove {removals.Length:N0} approved {side}-only item(s). {endpoint} uses the Recycle Bin when available. " +
+                $"{plan.DestinationSide}-only files that cannot be recycled are permanently deleted.",
                 removals.Length,
                 removals.Sum(action => action.ExpectedDestinationSizeBytes ?? 0)));
         }

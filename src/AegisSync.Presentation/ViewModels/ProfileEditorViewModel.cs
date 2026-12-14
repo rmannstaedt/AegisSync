@@ -564,11 +564,22 @@ public partial class EditableFolderPair : ObservableObject
     [ObservableProperty] private string _rightPath = "";
     [ObservableProperty] private string? _leftEndpointId;
     [ObservableProperty] private string? _rightEndpointId;
-    [ObservableProperty] private string _syncMode = "OneWayLeftToRight";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeletePolicyToolTip))]
+    private string _syncMode = "OneWayLeftToRight";
     [ObservableProperty] private string _compareMode = "Checksum";
     [ObservableProperty] private string _verificationMode = "ModifiedAndNewFilesOnly";
     [ObservableProperty] private string _deletePolicy = "ReportOnly";
     [ObservableProperty] private string _conflictPolicy = "LeaveUnresolved";
+
+    public string DeletePolicyToolTip
+    {
+        get
+        {
+            var side = SyncMode == nameof(Domain.SyncMode.OneWayRightToLeft) ? "left" : "right";
+            return $"Keep preserves and reports {side}-only items. Mirror uses checksums and lists {side}-only removals in Review.";
+        }
+    }
 
     public static EditableFolderPair From(FolderPairDto dto) => new()
     {

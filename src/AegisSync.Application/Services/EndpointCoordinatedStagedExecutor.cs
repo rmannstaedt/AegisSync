@@ -50,14 +50,16 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             throw new InvalidOperationException(invalidBinding.Message);
         if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
+        if (job.Metadata.ExecutionDispatchProof is { } proof && proof.SourceSide != job.Plan.SourceSide)
+            throw new InvalidOperationException("Endpoint dispatch direction does not match the reviewed plan.");
 
         var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
         var mirrorActions = job.Plan.Actions.Where(MirrorActions.IsApproved).ToArray();
         if ((copyActions.Length > 0 || mirrorActions.Length > 0) && _fileSystem is not null &&
             job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
-            (!string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.LeftRoot).CanonicalPath, roots.SourceRoot,
+            (!string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.SourceRoot).CanonicalPath, roots.SourceRoot,
                 StringComparison.OrdinalIgnoreCase) ||
-             !string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.RightRoot).CanonicalPath, roots.DestinationRoot,
+             !string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.DestinationRoot).CanonicalPath, roots.DestinationRoot,
                 StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("A reserved root changed before endpoint dispatch.");
 
@@ -130,7 +132,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
     {
         dispatchPreconditions.Validate();
         if (_fileSystem is not null &&
-            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.DestinationStagingRoot,
+            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.StagingRoots,
                 endpointExecution: true) is { } writeConflict)
             throw new InvalidOperationException(writeConflict.Message);
         var actionsById = actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
@@ -153,18 +155,21 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
 
         var sourceOperationId = EndpointCopyBatchOperations.SourceFor(job.RunId);
         var destinationOperationId = EndpointCopyBatchOperations.DestinationFor(job.RunId);
-        var sourceEndpoint = _options.SourceEndpointId;
-        var destinationEndpoint = _options.DestinationEndpointId;
+        var sourceSide = job.Plan.SourceSide;
+        var destinationSide = job.Plan.DestinationSide;
+        var sourceEndpoint = ManagedEndpointRoles.ForSide(sourceSide);
+        var destinationEndpoint = ManagedEndpointRoles.ForSide(destinationSide);
         var paths = _options.PathNamespaces;
+        var stagingOverride = _options.StagingRoots.GetConfiguredRoot(destinationEndpoint.Value);
         var stagingRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var batchItems = actions.Select(action =>
         {
-            var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
+            var finalDestinationPath = CombineUnderRoot(job.Plan.DestinationRoot, action.RelativePath);
             var directory = Path.GetDirectoryName(finalDestinationPath) ?? finalDestinationPath;
             if (!stagingRoots.TryGetValue(directory, out var stagingRoot))
             {
                 stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
-                    finalDestinationPath, _options.DestinationStagingRoot, _fileSystem);
+                    finalDestinationPath, stagingOverride, _fileSystem);
                 stagingRoots.Add(directory, stagingRoot);
             }
             var stagedPayloadPath = Path.Combine(
@@ -190,16 +195,16 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
 
         var sourceRequest = new EndpointSourceTransferBatchRequest(
             sourceOperationId,
-            _options.SourceEndpointId,
-            _options.DestinationEndpointId,
+            sourceEndpoint,
+            destinationEndpoint,
             job.RunId,
             batchItems.Select(item =>
                 new EndpointSourceTransferItem(
                     item.Action.ActionId,
                     item.Action.RelativePath,
-                    EndpointSide.Left,
-                    EndpointSide.Right,
-                     paths.Resolve(sourceEndpoint, CombineUnderRoot(job.Plan.LeftRoot, item.Action.RelativePath)),
+                    sourceSide,
+                    destinationSide,
+                     paths.Resolve(sourceEndpoint, CombineUnderRoot(job.Plan.SourceRoot, item.Action.RelativePath)),
                      item.SourceView.StagedPayloadPath,
                      item.SourceView.DestinationPath,
                     item.FinalizationMode,
@@ -214,8 +219,8 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             new EndpointDestinationVerifyFinalizeItem(
                 item.Action.ActionId,
                 item.Action.RelativePath,
-                EndpointSide.Left,
-                EndpointSide.Right,
+                sourceSide,
+                destinationSide,
                  item.DestinationView.StagedPayloadPath,
                  item.DestinationView.DestinationPath,
                 item.Action.ExpectedSizeBytes!.Value,
@@ -229,8 +234,8 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                  item.SourceView == item.DestinationView ? null : item.SourceView)).ToArray();
         var destinationRequest = new EndpointDestinationVerifyFinalizeBatchRequest(
             destinationOperationId,
-            _options.SourceEndpointId,
-            _options.DestinationEndpointId,
+            sourceEndpoint,
+            destinationEndpoint,
             job.RunId,
             destinationItems);
 
@@ -366,7 +371,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                     ActionState.CopiedToStaging,
                     ActionState.DestinationVerifying,
                     "Destination endpoint verified staged payload.",
-                    new Dictionary<string, string> { ["destinationEndpointId"] = _options.DestinationEndpointId.Value },
+                    new Dictionary<string, string> { ["destinationEndpointId"] = destinationEndpoint.Value },
                     cancellationToken);
             }
 
@@ -572,7 +577,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                     observedActionIds.Contains(completedAction.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
                     ActionState.CopiedToStaging,
                     $"Source endpoint staged {finalSize} bytes; hash={proofChecksum}.",
-                    SourceResultDetails(status.OperationId, item, proofChecksum, finalSize),
+                    SourceResultDetails(status, item, proofChecksum, finalSize),
                     cancellationToken);
             }
         }
@@ -633,7 +638,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                         ActionState.CopiedToStaging,
                         ActionState.DestinationVerifying,
                         "Destination endpoint verified staged payload.",
-                        new Dictionary<string, string> { ["destinationEndpointId"] = _options.DestinationEndpointId.Value },
+                        new Dictionary<string, string> { ["destinationEndpointId"] = status.DestinationEndpointId.Value },
                         cancellationToken);
                 }
 
@@ -721,16 +726,16 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         return details;
     }
 
-    private Dictionary<string, string> SourceResultDetails(
-        EndpointOperationId sourceOperationId,
+    private static Dictionary<string, string> SourceResultDetails(
+        EndpointExecutionStatusSnapshot status,
         EndpointExecutionItemStatus item,
         string proofChecksum,
         long finalSize) =>
         new()
         {
-            ["sourceEndpointId"] = _options.SourceEndpointId.Value,
-            ["destinationEndpointId"] = _options.DestinationEndpointId.Value,
-            ["sourceOperationId"] = sourceOperationId.Value,
+            ["sourceEndpointId"] = status.SourceEndpointId.Value,
+            ["destinationEndpointId"] = status.DestinationEndpointId.Value,
+            ["sourceOperationId"] = status.OperationId.Value,
             ["stagingPath"] = item.StagedPayloadPath ?? "",
             ["stagingHash"] = proofChecksum,
             ["bytes"] = finalSize.ToString(System.Globalization.CultureInfo.InvariantCulture)

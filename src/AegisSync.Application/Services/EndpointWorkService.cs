@@ -48,7 +48,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         _time = timeProvider ?? TimeProvider.System;
         _preparation = new EndpointPreparationWork(fs, scanService, artifacts, clock, _time);
         _finalization = new EndpointFinalization(fs, hashCalculator, artifacts);
-        _mirror = new EndpointMirrorWork(fs, hashCalculator, artifacts, _options.DestinationStagingRoot);
+        _mirror = new EndpointMirrorWork(fs, hashCalculator, artifacts, _options.StagingRoots);
         _operatorControl = new EndpointOperationControl(fs, artifacts, trustService);
     }
 
@@ -317,7 +317,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             var intent = await _finalization.ReadAsync(jobsRoot, work, item.ActionId, cancellationToken);
             if (intent is not null)
             {
-                if (DestinationPathProblem(item, pathPolicy) is { } problem)
+                if (DestinationPathProblem(request, item, pathPolicy) is { } problem)
                     return RejectedItem(item, problem, EndpointFailureKind.PathPolicyRejected);
 
                 if (item.SourceProofPath is not null)
@@ -429,9 +429,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
-            request.DestinationPath!,
-            _options.DestinationStagingRoot, _fs);
+        var stagingRoot = ExpectedStagingRoot(request, request.DestinationPath!);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -610,9 +608,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
-            request.DestinationPath!,
-            _options.DestinationStagingRoot, _fs);
+        var stagingRoot = ExpectedStagingRoot(request, request.DestinationPath!);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -1006,9 +1002,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         if (!pathPolicy.IsAllowed(item.SourcePath!))
             return RejectedItem(item, "Source path is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
-            item.DestinationPath!,
-            _options.DestinationStagingRoot, _fs);
+        var stagingRoot = ExpectedStagingRoot(request, item.DestinationPath!);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
         {
             return RejectedItem(
@@ -1262,7 +1256,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         IPathAllowlist pathPolicy,
         CancellationToken cancellationToken)
     {
-        if (DestinationPathProblem(item, pathPolicy) is { } pathProblem)
+        if (DestinationPathProblem(request, item, pathPolicy) is { } pathProblem)
             return RejectedItem(item, pathProblem, EndpointFailureKind.PathPolicyRejected);
 
         return await RunScheduledAsync(
@@ -1380,12 +1374,16 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             cancellationToken);
     }
 
-    private string? DestinationPathProblem(EndpointWorkItem item, IPathAllowlist policy)
+    private string ExpectedStagingRoot(EndpointWorkRequest request, string destinationPath) =>
+        DestinationVolumeStagingPaths.ResolveStagingRoot(destinationPath,
+            _options.StagingRoots.GetConfiguredRoot(request.DestinationEndpointId?.Value), _fs);
+
+    private string? DestinationPathProblem(EndpointWorkRequest request, EndpointWorkItem item, IPathAllowlist policy)
     {
         if (!policy.IsAllowed(item.DestinationPath!))
             return "Destination path is outside endpoint path policy.";
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(item.DestinationPath!, _options.DestinationStagingRoot, _fs);
+        var stagingRoot = ExpectedStagingRoot(request, item.DestinationPath!);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
             return $"Staged payload is outside expected staging root '{stagingRoot}'.";
 

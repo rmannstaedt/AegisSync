@@ -1,19 +1,26 @@
 namespace AegisSync.Domain;
 
-// Defines the source and destination roles supported by managed one-way runs.
+// Binds the two display sides to their managed endpoint identities.
 public static class ManagedEndpointRoles
 {
-    public const string SourceId = "firebird";
-    public const string DestinationId = "aegis";
+    public const string LeftId = "firebird";
+    public const string RightId = "aegis";
 
-    public static EndpointIdentity Source { get; } = EndpointIdentity.Parse(SourceId);
-    public static EndpointIdentity Destination { get; } = EndpointIdentity.Parse(DestinationId);
+    public static EndpointIdentity Left { get; } = EndpointIdentity.Parse(LeftId);
+    public static EndpointIdentity Right { get; } = EndpointIdentity.Parse(RightId);
+
+    public static EndpointIdentity ForSide(EndpointSide side) => side switch
+    {
+        EndpointSide.Left => Left,
+        EndpointSide.Right => Right,
+        _ => throw new ArgumentOutOfRangeException(nameof(side), side, "Unknown endpoint side.")
+    };
 
     public static bool Matches(string? left, string? right) =>
-        string.Equals(left, SourceId, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(right, DestinationId, StringComparison.OrdinalIgnoreCase);
+        string.Equals(left, LeftId, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(right, RightId, StringComparison.OrdinalIgnoreCase);
 
     public static bool MatchesConfiguredPair(FolderPair pair) =>
-        Matches(string.IsNullOrWhiteSpace(pair.LeftEndpointId) ? SourceId : pair.LeftEndpointId.Trim(),
-            string.IsNullOrWhiteSpace(pair.RightEndpointId) ? DestinationId : pair.RightEndpointId.Trim());
+        Matches(string.IsNullOrWhiteSpace(pair.LeftEndpointId) ? LeftId : pair.LeftEndpointId.Trim(),
+            string.IsNullOrWhiteSpace(pair.RightEndpointId) ? RightId : pair.RightEndpointId.Trim());
 }

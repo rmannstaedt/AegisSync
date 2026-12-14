@@ -1,9 +1,9 @@
 namespace AegisSync.Application;
 
 // Adds destination tree changes to the existing one-way copy plan using complete endpoint inventories.
-internal sealed class LeftToRightMirrorPlanner(IClock clock)
+internal sealed class OneWayMirrorPlanner(IClock clock)
 {
-    public SyncPlan Generate(ManifestDocument left, ManifestDocument right)
+    public SyncPlan Generate(ManifestDocument left, ManifestDocument right, SyncMode mode)
     {
         var diff = ManifestComparison.Compare(left, right, CompareMode.Checksum);
         if (left.Footer.TotalDirectories is null || right.Footer.TotalDirectories is null)
@@ -19,17 +19,21 @@ internal sealed class LeftToRightMirrorPlanner(IClock clock)
             right.Entries.Any(file => leftDirectories.Contains(file.RelativePath) || rightDirectories.Contains(file.RelativePath)))
             throw new InvalidDataException("Mirror cannot use conflicting directory names or replace a file with a directory at the same path.");
 
-        var plan = new OneWayLeftToRightPlanGenerator(clock).Generate(diff, SyncMode.OneWayLeftToRight,
-            left.Header.RootPath, right.Header.RootPath);
-        var actions = plan.Actions.Select(MirrorRightOnly).ToList();
+        var plan = new OneWayPlanGenerator(clock).Generate(diff, mode, left.Header.RootPath, right.Header.RootPath);
+        var sourceMissing = plan.SourceSide.MissingReason();
+        var sourceIsLeft = plan.SourceSide == EndpointSide.Left;
+        var source = sourceIsLeft ? left : right;
+        var sourceDirectories = sourceIsLeft ? leftDirectories : rightDirectories;
+        var destinationDirectories = sourceIsLeft ? rightDirectories : leftDirectories;
+        var actions = plan.Actions.Select(action => MirrorDestinationOnly(action, sourceMissing)).ToList();
 
         // File copies create their own parents. A directory leaf with no file work still needs a reviewed action.
-        var leftParents = left.Entries.Select(file => ParentOf(file.RelativePath))
-            .Concat(left.Directories.Select(ParentOf)).OfType<RelativeFilePath>().ToHashSet();
-        foreach (var path in leftDirectories.Where(path => !rightDirectories.Contains(path) && !leftParents.Contains(path)).Order())
-            actions.Add(DirectoryAction(path, SyncActionType.CreateDirectory, ActionReason.MissingRight));
-        foreach (var path in rightDirectories.Except(leftDirectories).Order())
-            actions.Add(DirectoryAction(path, SyncActionType.RemoveEmptyDirectory, ActionReason.MissingLeft));
+        var sourceParents = source.Entries.Select(file => ParentOf(file.RelativePath))
+            .Concat(source.Directories.Select(ParentOf)).OfType<RelativeFilePath>().ToHashSet();
+        foreach (var path in sourceDirectories.Except(destinationDirectories).Where(path => !sourceParents.Contains(path)).Order())
+            actions.Add(DirectoryAction(path, SyncActionType.CreateDirectory, plan.DestinationSide.MissingReason()));
+        foreach (var path in destinationDirectories.Except(sourceDirectories).Order())
+            actions.Add(DirectoryAction(path, SyncActionType.RemoveEmptyDirectory, sourceMissing));
 
         return plan with
         {
@@ -37,9 +41,9 @@ internal sealed class LeftToRightMirrorPlanner(IClock clock)
         };
     }
 
-    private static SyncAction MirrorRightOnly(SyncAction action)
+    private static SyncAction MirrorDestinationOnly(SyncAction action, ActionReason sourceMissing)
     {
-        if (action.Type != SyncActionType.Report || action.Reason != ActionReason.MissingLeft)
+        if (action.Type != SyncActionType.Report || action.Reason != sourceMissing)
             return action;
         if (!MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm))
             throw new InvalidDataException($"Destination-only file '{action.RelativePath}' has no verified checksum. Prepare the pair again.");

@@ -162,7 +162,7 @@ public sealed class JobAdmissionService(
         if (PlanExecutionAdmission.CheckGroupPaths(reservationPlans) is { } conflict)
             throw new JobAdmissionException(conflict.Code, conflict.Message);
         if (fileSystem is not null &&
-            PlanExecutionAdmission.CheckPhysicalWritePaths(fileSystem, plans, endpointOptions?.DestinationStagingRoot,
+            PlanExecutionAdmission.CheckPhysicalWritePaths(fileSystem, plans, endpointOptions?.StagingRoots,
                 endpointExecution: true) is { } writeConflict)
             throw new JobAdmissionException(writeConflict.Code, writeConflict.Message);
         if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans, endpointBatches: true) is { } rejection)

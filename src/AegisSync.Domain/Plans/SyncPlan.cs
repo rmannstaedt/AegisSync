@@ -9,12 +9,19 @@ public sealed record SyncPlan
     public string RunIdCandidate { get; init; } = string.Empty;
     public string LeftRoot { get; init; } = string.Empty;
     public string RightRoot { get; init; } = string.Empty;
-    public string LeftEndpointId { get; init; } = ManagedEndpointRoles.SourceId;
-    public string RightEndpointId { get; init; } = ManagedEndpointRoles.DestinationId;
+    public string LeftEndpointId { get; init; } = ManagedEndpointRoles.LeftId;
+    public string RightEndpointId { get; init; } = ManagedEndpointRoles.RightId;
     public string? EndpointPathRevision { get; init; }
     public string? JobDefinitionId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.VerifyOnly;
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public DateTimeOffset GeneratedAt { get; init; }
     public IReadOnlyList<SyncAction> Actions { get; init; } = [];
+
+    public EndpointSide SourceSide => SyncMode.SourceSide();
+    public EndpointSide DestinationSide => SourceSide.Opposite();
+    public string SourceRoot => SourceSide == EndpointSide.Left ? LeftRoot : RightRoot;
+    public string DestinationRoot => DestinationSide == EndpointSide.Right ? RightRoot : LeftRoot;
+    public string SourceEndpointId => SourceSide == EndpointSide.Left ? LeftEndpointId : RightEndpointId;
+    public string DestinationEndpointId => DestinationSide == EndpointSide.Right ? RightEndpointId : LeftEndpointId;
 }

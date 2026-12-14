@@ -12,7 +12,7 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
     private readonly JobCompletionService _completion;
     private readonly IFileSystem? _fileSystem;
-    private readonly string? _endpointStagingRoot;
+    private readonly DestinationStagingRoots? _stagingRoots;
 
     public OrchestratorPlanSubmissionService(
         IJobStore jobStore,
@@ -29,7 +29,7 @@ public sealed class OrchestratorPlanSubmissionService
         PerformanceObservationBuilder? performanceObservationBuilder = null,
         EndpointPathNamespaces? endpointPaths = null,
         IFileSystem? fileSystem = null,
-        string? endpointStagingRoot = null)
+        DestinationStagingRoots? stagingRoots = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -38,7 +38,7 @@ public sealed class OrchestratorPlanSubmissionService
         _clock = clock;
         _destinationSpaceScheduler = destinationSpaceScheduler;
         _fileSystem = fileSystem;
-        _endpointStagingRoot = endpointStagingRoot;
+        _stagingRoots = stagingRoots;
         _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard(), endpointPaths);
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
             performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
@@ -100,7 +100,7 @@ public sealed class OrchestratorPlanSubmissionService
         if (PlanExecutionAdmission.HasDestinationWrites(plan))
             storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
         if (_fileSystem is not null)
-            storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _endpointStagingRoot,
+            storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _stagingRoots,
                 endpointExecution: true);
         if (storage is not null)
         {
@@ -293,9 +293,16 @@ public sealed class OrchestratorPlanSubmissionService
             if (!JobStatuses.IsTerminal(metadata.Status))
             {
                 var incumbent = await _jobStore.LoadJobAsync(candidate.RunId, cancellationToken);
-                var reservedPlan = proof.PathReservation is { } paths
-                    ? incumbent.Plan with { LeftRoot = paths.SourceRoot, RightRoot = paths.DestinationRoot }
-                    : incumbent.Plan;
+                var reservedPlan = incumbent.Plan;
+                if (proof.PathReservation is { } paths)
+                {
+                    var sourceIsLeft = reservedPlan.SourceSide == EndpointSide.Left;
+                    reservedPlan = reservedPlan with
+                    {
+                        LeftRoot = sourceIsLeft ? paths.SourceRoot : paths.DestinationRoot,
+                        RightRoot = sourceIsLeft ? paths.DestinationRoot : paths.SourceRoot
+                    };
+                }
                 if (PlanExecutionAdmission.CheckGroupPaths([plan, reservedPlan]) is { } conflict)
                     return $"Active run '{candidate.RunId}' has a conflicting path reservation. {conflict.Message}";
             }
@@ -342,8 +349,9 @@ public sealed class OrchestratorPlanSubmissionService
             ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
             PlanRevision = request.PlanRevision,
             SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
+            SourceSide = plan.SourceSide,
             EndpointOperationIds = endpointOperationIds,
-            PathReservation = endpointOperationIds.Count > 0 ? new JobPathReservation(plan.LeftRoot, plan.RightRoot) : null,
+            PathReservation = endpointOperationIds.Count > 0 ? new JobPathReservation(plan.SourceRoot, plan.DestinationRoot) : null,
             VolumeReservations = volumes.Select(volume =>
                 new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()
         }.Validate();

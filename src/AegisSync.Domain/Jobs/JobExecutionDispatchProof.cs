@@ -18,6 +18,8 @@ public sealed record JobExecutionDispatchProof
     public string? ExecutorKind { get; init; }
     public string? PlanRevision { get; init; }
     public string? SafetyAssessmentRevision { get; init; }
+    // Control and progress observers route the approved buckets without loading the plan.
+    public EndpointSide SourceSide { get; init; } = EndpointSide.Left;
     public IReadOnlyList<string> EndpointOperationIds { get; init; } = Array.Empty<string>();
     public IReadOnlyList<JobVolumeReservation> VolumeReservations { get; init; } = [];
     public JobPathReservation? PathReservation { get; init; }
@@ -31,6 +33,8 @@ public sealed record JobExecutionDispatchProof
             throw new InvalidOperationException("Destination-space proof is required before endpoint execution dispatch.");
         if (!PlanSafetyProofSatisfied)
             throw new InvalidOperationException("Plan safety proof is required before endpoint execution dispatch.");
+        if (!Enum.IsDefined(SourceSide))
+            throw new ArgumentOutOfRangeException(nameof(SourceSide));
         foreach (var operationId in EndpointOperationIds)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(operationId);

@@ -48,7 +48,7 @@ public sealed class WizardEngineService
                 "unknown-sync-mode",
                 $"Unknown sync mode '{request.SyncMode}'.",
                 request.SyncMode);
-        if (syncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
+        if (!syncMode.IsOneWay() && syncMode != SyncMode.VerifyOnly)
             throw new WizardEngineValidationException(
                 "sync-mode-not-implemented",
                 $"Sync mode '{syncMode}' is not implemented.",
@@ -62,13 +62,13 @@ public sealed class WizardEngineService
         if (!StrictEnumParser.TryParse<DeletePolicy>(request.DeletePolicy, out var deletePolicy))
             throw new WizardEngineValidationException("unknown-delete-policy", $"Unknown removal policy '{request.DeletePolicy}'.", request.DeletePolicy);
         var mirror = deletePolicy == DeletePolicy.Delete;
-        if (mirror && (syncMode != SyncMode.OneWayLeftToRight || string.IsNullOrWhiteSpace(jobDefinitionId)))
-            throw new WizardEngineValidationException("mirror-job-required", "Mirror requires a saved left-to-right job definition.");
+        if (mirror && (!syncMode.IsOneWay() || string.IsNullOrWhiteSpace(jobDefinitionId)))
+            throw new WizardEngineValidationException("mirror-job-required", "Mirror requires a saved one-way job definition.");
 
         stageProgress?.Report("Comparing manifests and building plan...");
         var plan = (mirror
-            ? new LeftToRightMirrorPlanner(_clock).Generate(leftDoc, rightDoc)
-            : new OneWayLeftToRightPlanGenerator(_clock).Generate(
+            ? new OneWayMirrorPlanner(_clock).Generate(leftDoc, rightDoc, syncMode)
+            : new OneWayPlanGenerator(_clock).Generate(
                 ManifestComparison.Compare(leftDoc, rightDoc, compareMode), syncMode,
                 leftDoc.Header.RootPath, rightDoc.Header.RootPath)) with
         {

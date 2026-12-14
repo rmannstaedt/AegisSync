@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-Current application version: **0.93 beta**. Package and assembly metadata are maintained in
+Current application version: **0.94 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
@@ -30,9 +30,9 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 - UI controls and observes.
 - Orchestrator owns policy, safety gates, preparation coordination, durable jobs, upfront endpoint
   bucket dispatch, recovery/reconciliation, progress, reports, and setup cleanup.
-- Endpoint firebird owns FIREBIRD-local enumeration, hashing, source proof, and endpoint artifacts.
-- Endpoint aegis owns AEGIS-local enumeration, hashing, destination verification, finalization,
-  failed payload evidence, and endpoint artifacts.
+- FIREBIRD owns the left-hand paths and AEGIS owns the right-hand paths. Each endpoint prepares its
+  local inventory. The authoritative endpoint supplies copy proof and the receiving endpoint verifies
+  and commits approved changes.
 
 Endpoint communication is file-based. The orchestrator is configured with endpoint-work roots by id:
 
@@ -77,21 +77,26 @@ and safety limits. For example, a pair on a fast SSD can finish before a pair on
 hard disk, even when the SSD pair appears later in the list. Use the **State** column to
 follow the run.
 
+Set **Sync** to **Left to right** to copy from FIREBIRD to AEGIS or **Right to left** to copy from
+AEGIS to FIREBIRD. The arrow shows the receiving side. The same named job can have independent
+pairs in both directions. Review shows each pair's direction and the paths it will change.
+
 ### Mirroring a folder pair
 
-1. In **Jobs**, check **Right-only** on the left-to-right folder pair. New pairs start with
+1. In **Jobs**, check **Dest. only** on the folder pair. New pairs start with
    **Mirror**. For a saved pair, select **Mirror** and save to enable it.
 2. Open **Run** to prepare a new plan. Mirror uses checksums and compares the directory tree, including
    empty folders. Review the removal rows and skip any items you want to keep.
-3. Click **Run** in Review to approve the included actions. AEGIS removes the right-only files and
-   prunes the approved right-only directories once empty. A skipped item keeps the folders that contain it.
+3. Click **Run** in Review to approve the included actions. The receiving endpoint removes the
+   approved destination-only files and prunes the approved directories once empty. A skipped item keeps
+   the folders that contain it.
 
-AEGIS sends files to the Recycle Bin under its Windows account when the bin can accept them. When
-recycling is unavailable, AEGIS permanently deletes the approved files. Empty directories are removed
+The receiving endpoint sends eligible files to its Windows account's Recycle Bin. When
+recycling is unavailable, that endpoint permanently deletes the approved files. Empty directories are removed
 directly. The run report records the outcome for each item. For a recycled file, Windows restores it to
-the holding path shown in the report. Move the restored file from there to its original right-side path.
+the holding path shown in the report. Move the restored file from there to its original destination path.
 
-Choose **Keep** to preserve right-only items and record them in the report. Mirror compares supported
+Choose **Keep** to preserve destination-only items and record them in the report. Mirror compares supported
 file contents and relative paths on stable trees. AegisSync blocks mirror preparation for missing or
 unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
 on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
@@ -104,7 +109,7 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
 - Checksum compare and `Run with deep verify` hash same-size counterparts. Mirror also hashes
-  right-only files so AEGIS can verify the exact reviewed content before removal.
+  destination-only files so the receiving endpoint can verify the exact reviewed content before removal.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
 - Destination buckets wait for source proof/payload and must not finalize from source proof alone.
@@ -193,6 +198,9 @@ aegissync execute --plan "C:\Tmp\plan.json"
 aegissync report --job <runId>
 ```
 
+Use `--mode oneway-rl` to make the right manifest's root authoritative. The command keeps the
+left and right arguments in their displayed positions.
+
 The local `execute` command is a diagnostic path. Service-owned execution uses the Orchestrator
 and endpoints. To stop a diagnostic run, press Ctrl+C and wait for `Cancelled` and exit code `130`
 while it publishes the action snapshot and both final reports. The next valid `execute` against that jobs
@@ -201,8 +209,8 @@ root records a cancelled outcome for unfinished diagnostic runs whose writer has
 
 ## Local service workflow
 
-Managed work uses FIREBIRD for the authoritative left side and AEGIS for right-side verification
-and finalization. Run three service processes using matching builds.
+Managed work binds FIREBIRD to the left side and AEGIS to the right. Either endpoint can receive
+work. Run all three service processes using matching builds.
 
 ```powershell
 AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --orchestrator-id local-orchestrator --pairing-key "local-dev-pairing-key"
@@ -291,27 +299,32 @@ Use the path visible to the Orchestrator in the named job and its reviewed plan.
 that address the same storage under different names, set `EndpointPathMappings` in the
 Orchestrator's service JSON. The most specific matching root wins. UNC paths can also be used
 as-is by multiple identities when they refer to the same storage and those identities have access.
-For example, the Orchestrator and FIREBIRD can see the destination as `\\AEGIS\Mirror`, while
-AEGIS opens the same destination locally as `E:\Mirror`.
+For example, use `\\FIREBIRD\SyncData\Left` and `\\AEGIS\SyncData\Right` as the folder pair.
+Make the staging directories siblings of the sync trees. The Orchestrator's JSON would include
+the following mappings and receiving-endpoint staging paths.
 
 ```json
 {
   "EndpointPathMappings": [
-    { "EndpointId": "firebird", "OrchestratorRoot": "\\\\FIREBIRD\\Input", "EndpointRoot": "D:\\Input" },
-    { "EndpointId": "aegis", "OrchestratorRoot": "\\\\AEGIS\\Mirror", "EndpointRoot": "E:\\Mirror" }
-  ]
+    { "EndpointId": "firebird", "OrchestratorRoot": "\\\\FIREBIRD\\SyncData", "EndpointRoot": "D:\\SyncData" },
+    { "EndpointId": "aegis", "OrchestratorRoot": "\\\\AEGIS\\SyncData", "EndpointRoot": "E:\\SyncData" }
+  ],
+  "DestinationStagingRoots": {
+    "firebird": "\\\\FIREBIRD\\SyncData\\.AegisSyncStaging",
+    "aegis": "\\\\AEGIS\\SyncData\\.AegisSyncStaging"
+  }
 }
 ```
 
-For share roots below a volume root, configure `--destination-staging-root` as a directory on
-the final destination volume. Give each service the same staging directory expressed in its own
-namespace. In this example the Orchestrator and FIREBIRD use `\\AEGIS\Mirror\.AegisSyncStaging`
-and AEGIS uses `E:\Mirror\.AegisSyncStaging`. Use a consistent UNC address for the same
-storage across Orchestrator job definitions so admission can identify shared capacity. Use direct
-destination and staging paths in each endpoint's namespace. Windows payload writes reject
-junctions and other reparse-point redirects within those paths. AEGIS
-also needs to read FIREBIRD's proof spool. Map that spool's proof path if AEGIS addresses it
-through a different name. Re-prepare and review the plan after changing mappings.
+In each endpoint's service JSON, set `DestinationStagingRoots` to the same directories as seen by
+that process. FIREBIRD uses `D:\SyncData\.AegisSyncStaging` for `firebird` and the AEGIS UNC path for
+`aegis`. AEGIS uses `E:\SyncData\.AegisSyncStaging` for `aegis` and the FIREBIRD UNC path for `firebird`.
+These entries take precedence over the shared `--destination-staging-root` fallback.
+Use a consistent UNC address for the same storage so the Orchestrator can identify shared capacity.
+Windows payload writes require direct paths without junctions or other reparse points.
+Each receiving endpoint needs read access to the other endpoint's source proof spool.
+Map the proof paths if the receivers address those spools by different names.
+Re-prepare and review the plan after changing mappings.
 
 ### Shared-workstation control
 
@@ -323,7 +336,7 @@ the same job actions through the named pipe, including actions on jobs created b
 Pre-create the dedicated submit, job, profile, and scratch roots with the Orchestrator as their
 writer. On each endpoint spool, grant only the respective endpoint and the Orchestrator the
 rights required for intake and results. The `control` folder has the Orchestrator as writer and
-is readable by its endpoint. The destination endpoint also reads FIREBIRD's source proofs.
+is readable by its endpoint. Each receiver also reads the authoritative endpoint's source proofs.
 Pairing keys and spool write privileges belong to the service identities. Shared mode verifies
 configured directory owners and writers before admitting work on that root.
 

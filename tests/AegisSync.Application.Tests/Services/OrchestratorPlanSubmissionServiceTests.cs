@@ -51,7 +51,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     [Theory]
-    [InlineData(SyncMode.OneWayRightToLeft, SyncActionType.CopyNew, "cannot be executed")]
+    [InlineData(SyncMode.TwoWay, SyncActionType.CopyNew, "cannot be executed")]
     [InlineData(SyncMode.VerifyOnly, SyncActionType.CopyNew, "verify-only plan")]
     [InlineData(SyncMode.OneWayLeftToRight, SyncActionType.CopyOverwrite, "destination size or timestamp")]
     public async Task ProcessAsync_RejectsUnsupportedActionsAndIncompleteOverwrites(

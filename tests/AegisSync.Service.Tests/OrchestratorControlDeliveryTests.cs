@@ -7,21 +7,23 @@ namespace AegisSync.Service.Tests;
 // Verifies orchestrator control delivery behavior against its callers' expectations.
 public sealed class OrchestratorControlDeliveryTests
 {
-    [Fact]
-    public async Task StalledDestinationDoesNotDelayNewControlForReachableSource()
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    public async Task StalledDestinationDoesNotDelayNewControlForReachableSource(SyncMode direction)
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var clock = new SystemClock();
-        var options = new EndpointCoordinatedStagedExecutorOptions();
         const string runId = "control-lanes";
         await host.JobStore.CreateJobAsync(
-            new SyncPlan { RunIdCandidate = runId, GeneratedAt = clock.UtcNow },
+            new SyncPlan { RunIdCandidate = runId, GeneratedAt = clock.UtcNow, SyncMode = direction },
             dispatchProof: new JobExecutionDispatchProof
             {
                 ProofId = "control-test",
                 CreatedAt = clock.UtcNow,
                 PlanRevision = "test-revision",
+                SourceSide = direction.SourceSide(),
                 PlanSafetyProofSatisfied = true,
                 DestinationSpaceProofSatisfied = true,
                 EndpointOperationIds =
@@ -31,9 +33,9 @@ public sealed class OrchestratorControlDeliveryTests
                 ]
             }, cancellationToken: limit.Token);
         var controls = new DurableJobPauseController(new FileSystemJobControlIntentStore(host.JobsRoot), clock);
-        var transport = new StalledDestination(options.DestinationEndpointId);
+        var transport = new StalledDestination(ManagedEndpointRoles.ForSide(direction.DestinationSide()));
         using var delivery = new OrchestratorControlDelivery(
-            controls, host.JobStore, transport, options, NullLogger<OrchestratorControlDelivery>.Instance);
+            controls, host.JobStore, transport, NullLogger<OrchestratorControlDelivery>.Instance);
 
         controls.Pause(runId);
         await delivery.StartAsync(limit.Token);
@@ -73,7 +75,11 @@ public sealed class OrchestratorControlDeliveryTests
             JobControlIntent intent, EndpointOperationId operation, EndpointIdentity endpoint,
             CancellationToken cancellationToken)
         {
-            if (endpoint == destination && intent.Mode == JobControlMode.Pause)
+            var isDestination = endpoint == destination;
+            Assert.Equal(
+                isDestination ? EndpointCopyBatchOperations.DestinationFor(intent.RunId) : EndpointCopyBatchOperations.SourceFor(intent.RunId),
+                operation);
+            if (isDestination && intent.Mode == JobControlMode.Pause)
             {
                 DestinationBlocked.TrySetResult();
                 await ResumeDestination.Task.WaitAsync(cancellationToken);

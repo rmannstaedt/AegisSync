@@ -81,6 +81,8 @@ The review must answer:
 Accepted design decisions:
 
 - Review is side-by-side: left item, planned action, right item, and reason.
+- Each copy arrow points toward the destination. A combined review can show both directions.
+  Mirror removal labels name the destination side affected by that action.
 - Supported review modes are **Grouped by folder** and **Folder tree**.
 - Folder tree is preferred for large trees because current left/right folder-path headers keep
   context visible.

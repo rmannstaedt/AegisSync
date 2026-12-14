@@ -7,7 +7,7 @@ public enum SyncActionType
     CopyNew,        // file missing on destination; copy from source
     CopyOverwrite,  // file differs; overwrite destination from source
     Report,         // surface a file in the report without acting (BR-ONEWAY-003)
-    Delete,         // remove a verified right-only file in an explicitly configured mirror
+    Delete,         // remove a verified destination-only file in a reviewed mirror
     CreateDirectory,
     RemoveEmptyDirectory
 }

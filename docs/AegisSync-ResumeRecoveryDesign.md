@@ -69,19 +69,20 @@ safe.
 
 ### Destination rename recovery
 
-After local checksum verification, AEGIS flushes a version 2 finalization intent before renaming the staged file.
+After local checksum verification, the destination endpoint flushes a version 2 finalization intent before
+renaming the staged file.
 The intent identifies the verified file object, the prior destination object for an overwrite, the signed
 operation and attempt, the approved destination preconditions, and the expected payload and timestamp.
 Recovery rejects an intent with any other version and preserves the payload files.
-The commit stays on the destination volume. For an overwrite, AEGIS opens and checks both
+The commit stays on the destination volume. For an overwrite, the destination endpoint opens and checks both
 objects, moves the approved prior destination to the retained path, then installs the verified
 stage only if the final name is vacant. The final name may be briefly absent between renames.
-If installation fails, AEGIS attempts to restore the prior file into a vacant final name.
+If installation fails, the worker attempts to restore the prior file into a vacant final name.
 
 On restart, if the stage and verified prior backup are both present and the final name is vacant,
-AEGIS restores the prior object before retrying or settling cancellation. If the stage is gone,
+the worker restores the prior object before retrying or settling cancellation. If the stage is gone,
 it recovers a successful commit only when the final file has the staged identity, size and
-checksum, and an overwrite also has the expected prior identity at the retained path. AEGIS sets
+checksum, and an overwrite also has the expected prior identity at the retained path. The worker sets
 the approved timestamp on the verified file object and publishes the outcome. It removes the
 retained prior object only after success is durable and the backup can still be attributed to
 that commit. A changed or unattributable destination and its available evidence are preserved
@@ -90,20 +91,20 @@ investigating.
 
 ### Mirror removal recovery
 
-Approved mirror operations have durable FIREBIRD and AEGIS operation IDs. AEGIS writes an intent
+Approved mirror operations have durable source and destination operation IDs. The receiving endpoint writes an intent
 that binds the signed request, action, original destination path and filesystem identity before it
 moves a file to a same-volume holding path or removes an empty directory.
 
-If AEGIS restarts after moving a file, it can recover the held object by identity and checksum and
+If the receiving endpoint restarts after moving a file, it can recover the held object by identity and checksum and
 complete its disposal. A recorded disposal is reused during recovery. If the file is absent and the
 disposition could not be recorded, the outcome needs inspection. If another item appears at the original
-path, AEGIS preserves it. Keep the intent, report and holding path when investigating an interruption.
+path, the worker preserves it. Keep the intent, report and holding path when investigating an interruption.
 For a recorded recycle, Windows restores the file to the holding path shown in the report. Copy or move
 it back to the original destination after checking for a replacement there.
 
 Pause and cancellation let the item being settled finish or leave inspectable recovery evidence.
-AEGIS acknowledges controls before starting any further filesystem work. The Orchestrator reconciles
-the completed AEGIS mirror result into the run log after an interruption.
+The receiving endpoint acknowledges controls before starting any further filesystem work. The Orchestrator reconciles
+the completed mirror result into the run log after an interruption.
 
 ## 5. Orchestrator recovery
 
@@ -111,7 +112,9 @@ On startup, the orchestrator:
 
 1. Reloads durable jobs.
 2. Reconstructs action state from job metadata and event logs.
-3. Uses dispatch proof to know which endpoint operations were submitted.
+3. Uses the dispatch proof to identify the submitted operations and authoritative side. Recovery
+   checks that side against the reviewed plan before dispatching. In a right-to-left run it observes
+   source progress on AEGIS and checks destination evidence on FIREBIRD.
 4. Reads endpoint item state, source proof sidecars, and terminal endpoint-work result artifacts
    from configured endpoint roots.
 5. Updates job/action state truthfully.
@@ -132,12 +135,12 @@ A responsive endpoint can acknowledge cancellation while another endpoint is sti
 
 The Orchestrator signs and saves both endpoint requests before either is delivered. Recovery checks
 the saved requests against the approved work, then delivers any missing request with the original
-operation ID and signature. A temporarily inaccessible spool leaves delivery pending. AEGIS uses
+operation ID and signature. A temporarily inaccessible spool leaves delivery pending. The receiving endpoint uses
 terminal source item evidence from the same authorized operation to finish failed or cancelled rows
 without committing a payload for those rows. Successful rows still require a matching source proof
 and local checksum verification.
 
-If FIREBIRD loses access to destination staging during a copy, the source item records
+If the source endpoint loses access to destination staging during a copy, the source item records
 `WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that
 grows from one to 32 seconds. The retry time, remaining file-failure attempts, and proofs from
 completed rows survive a service restart. Source changes and permanent processing failures follow

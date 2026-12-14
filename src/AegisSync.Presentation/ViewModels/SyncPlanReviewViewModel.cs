@@ -34,8 +34,11 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string FullReviewRightFolderPathText => "";
     public virtual string ContainingFolderDisplayName => "";
     public virtual string HoverInfoText => "";
+    public virtual bool IsRightToLeft => false;
     public virtual bool IsFolderMissingOnRight => false;
-    public virtual string RightFolderPresenceText => IsFolderMissingOnRight ? "<not present>" : "";
+    public virtual string RightFolderPresenceText => IsFolderMissingOnRight
+        ? IsRightToLeft ? "<no reviewed items>" : "<not present>"
+        : "";
     public virtual string RightFolderHoverInfoText => IsFolderMissingOnRight
         ? BuildMissingRightFolderHoverInfo()
         : HoverInfoText;
@@ -83,6 +86,9 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
         var folderName = string.IsNullOrWhiteSpace(FolderDisplayName) ? "Folder" : FolderDisplayName;
         var source = string.IsNullOrWhiteSpace(FullReviewFolderPathText) ? "<unknown>" : FullReviewFolderPathText;
         var target = string.IsNullOrWhiteSpace(FullReviewRightFolderPathText) ? "<unknown>" : FullReviewRightFolderPathText;
+
+        if (IsRightToLeft)
+            return $"{folderName}{Environment.NewLine}No reviewed items in this folder are present on the right/source side.";
 
         return
             $"{folderName}{Environment.NewLine}" +
@@ -181,7 +187,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         int depth,
         bool isExpanded,
         FolderSummary summary,
-        Action<string> toggleFolder)
+        Action<string> toggleFolder,
+        bool isRightToLeft = false)
     {
         FolderKey = folderKey;
         RelativeFolderPath = relativeFolderPath;
@@ -194,6 +201,7 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         Depth = depth;
         IsExpanded = isExpanded;
         Summary = summary;
+        IsRightToLeft = isRightToLeft;
         ToggleExpandedCommand = new RelayCommand(() => toggleFolder(FolderKey));
     }
 
@@ -215,6 +223,7 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
     public override string Type => "CopyNew";
+    public override bool IsRightToLeft { get; }
     public override string OperationToolTip =>
         "Apply this decision to every planned action currently shown in this folder.";
     public override bool IsIncluded
@@ -273,6 +282,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override string RightSubtext => Action.RightSubtext;
     public override string LeftSizeText => Action.LeftSizeText;
     public override string RightSizeText => Action.RightSizeText;
+    public override bool IsRightToLeft => Action.IsRightToLeft;
     public override bool UseCompactPathRow { get; }
     public override string ReasonLabel => Action.ReasonLabel;
     public override string ReasonHoverInfoText => Action.ReasonHoverInfoText;
@@ -372,7 +382,7 @@ public sealed record SyncPlanReviewSource(
         var left = string.IsNullOrWhiteSpace(pair?.LeftPath) ? plan.LeftRoot : pair.LeftPath;
         var right = string.IsNullOrWhiteSpace(pair?.RightPath) ? plan.RightRoot : pair.RightPath;
         if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
-            return $"{left} -> {right}";
+            return PlanReviewDisplayFormatter.FormatFolderContextText(left, right, "", PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode));
 
         return $"Folder pair {planIndex + 1}";
     }
@@ -401,10 +411,12 @@ public sealed record SyncPlanActionIdentity(
     string? FolderPairId,
     string FolderPairDisplayName,
     string LeftRoot,
-    string RightRoot)
+    string RightRoot,
+    bool IsRightToLeft = false)
 {
     public static SyncPlanActionIdentity Single(PlanResultDto plan) =>
-        new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot);
+        new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot,
+            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode));
 }
 
 // Exposes sync plan review plan state and commands to WPF.
@@ -522,28 +534,42 @@ public partial class SyncPlanReviewViewModel : ObservableObject
         {
             if (_plans.Count == 0)
                 return "";
-            if (Actions.Any(action => action.IsIncluded && action.IsMirrorRemoval))
-                return "Run authorizes the included removals from the right. Right-only files are permanently deleted if the Recycle Bin cannot accept them.";
-            if (Actions.Any(action => action.IsIncluded && action.IsMirrorAction))
-                return "Run applies the included mirror changes from left to right.";
-
             var modes = _plans
                 .Select(p => p.Plan.SyncMode)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
+            var removalSides = Actions.Where(action => action.IsIncluded && action.IsMirrorRemoval)
+                .Select(action => action.DestinationSideLabel)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (removalSides.Length > 0)
+            {
+                var location = removalSides.Length == 1
+                    ? $"the {removalSides[0]} side"
+                    : "the destination side of each affected pair";
+                return $"Run approves the included removals from {location}. Files that cannot go to the Recycle Bin are permanently deleted.";
+            }
+
             if (modes.Length > 1)
-                return "This run combines folder pairs with different sync modes. Review each action carefully before approving.";
+                return "Folder pairs use different sync modes. Check each pair’s direction before approving.";
 
             return modes[0] switch
             {
-                "OneWayLeftToRight" => "This is a one-way run: approved actions copy from left to right. It is not a two-way synchronisation.",
-                "VerifyOnly" => "This is a verification run: AegisSync reports differences without copying files.",
-                "OneWayRightToLeft" => "This is a one-way run: approved actions copy from right to left. It is not a two-way synchronisation.",
+                "OneWayLeftToRight" or "OneWayRightToLeft" => OneWayRunText(modes[0]),
+                "VerifyOnly" => "This verification run reports differences.",
                 "TwoWay" => "This is a two-way synchronisation run. Review every planned action carefully before approving.",
                 _ => $"Sync mode: {modes[0]}."
             };
         }
+    }
+
+    private string OneWayRunText(string mode)
+    {
+        var direction = PlanReviewDisplayFormatter.IsRightToLeft(mode) ? "right to left" : "left to right";
+        return Actions.Any(action => action.IsIncluded && action.IsMirrorAction)
+            ? $"Run applies the included mirror changes from {direction}."
+            : $"Approved actions copy one way from {direction}.";
     }
 
     public void Load(IReadOnlyList<SyncPlanReviewSource> sources)
@@ -555,13 +581,12 @@ public partial class SyncPlanReviewViewModel : ObservableObject
         {
             var plan = new SyncPlanReviewPlanViewModel(source);
             _plans.Add(plan);
-            var identity = new SyncPlanActionIdentity(
-                source.PlanIndex,
-                source.Plan.PlanPath,
-                source.FolderPairId,
-                source.FolderPairDisplayName,
-                source.Plan.LeftRoot,
-                source.Plan.RightRoot);
+            var identity = SyncPlanActionIdentity.Single(source.Plan) with
+            {
+                PlanIndex = source.PlanIndex,
+                FolderPairId = source.FolderPairId,
+                FolderPairDisplayName = source.FolderPairDisplayName
+            };
 
             foreach (var action in source.Plan.Actions)
                 Actions.Add(new PlanActionReviewViewModel(action, identity));

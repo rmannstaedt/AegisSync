@@ -10,24 +10,28 @@ public class PreflightServiceTests
         FolderPairs = pairs
     };
 
-    [Fact]
-    public void Run_LeftMissing_ErrorsForEnabledPair()
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight, @"C:\Left", @"C:\Right", "PREFLIGHT_LEFT_MISSING")]
+    [InlineData(SyncMode.OneWayRightToLeft, @"C:\Right", @"C:\Left", "PREFLIGHT_RIGHT_MISSING")]
+    public void Run_MissingAuthoritativeRoot_ErrorsForEnabledPair(
+        SyncMode direction, string source, string destination, string expectedCode)
     {
         var fs = new FakeFileSystem();
-        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(destination);
         var profile = Build(new FolderPair
         {
             Id = "p",
             LeftPath = @"C:\Left",
             RightPath = @"C:\Right",
+            SyncMode = direction,
             IsEnabled = true
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        var issue = Assert.Single(results, r => r.Code == "PREFLIGHT_LEFT_MISSING");
+        var issue = Assert.Single(results, r => r.Code == expectedCode);
         Assert.Equal(PreflightSeverity.Error, issue.Severity);
         Assert.Equal("Source folder does not exist.", issue.Message);
-        Assert.Equal(@"C:\Left", issue.Subject);
+        Assert.Equal(source, issue.Subject);
         Assert.DoesNotContain("Pair", issue.Message);
     }
 

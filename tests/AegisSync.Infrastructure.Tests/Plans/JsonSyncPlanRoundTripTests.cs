@@ -33,8 +33,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal(plan.RunIdCandidate, read.RunIdCandidate);
         Assert.Equal(plan.LeftRoot, read.LeftRoot);
         Assert.Equal(plan.RightRoot, read.RightRoot);
-        Assert.Equal(ManagedEndpointRoles.SourceId, read.LeftEndpointId);
-        Assert.Equal(ManagedEndpointRoles.DestinationId, read.RightEndpointId);
+        Assert.Equal(ManagedEndpointRoles.LeftId, read.LeftEndpointId);
+        Assert.Equal(ManagedEndpointRoles.RightId, read.RightEndpointId);
         Assert.Equal(plan.SyncMode, read.SyncMode);
         Assert.Equal(plan.CompareMode, read.CompareMode);
         Assert.Equal(plan.GeneratedAt, read.GeneratedAt);

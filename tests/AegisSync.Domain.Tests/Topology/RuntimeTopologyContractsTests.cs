@@ -49,13 +49,17 @@ public sealed class RuntimeTopologyContractsTests
         Assert.DoesNotContain(names, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact]
-    public void MirrorRequest_BindsRemovalToAegisAndRequiresARelativePath()
+    [Theory]
+    [InlineData(EndpointSide.Left)]
+    [InlineData(EndpointSide.Right)]
+    public void MirrorRequest_BindsRemovalToTheReceivingEndpointAndRequiresARelativePath(EndpointSide sourceSide)
     {
+        var source = ManagedEndpointRoles.ForSide(sourceSide);
+        var destination = ManagedEndpointRoles.ForSide(sourceSide.Opposite());
         var item = new EndpointWorkItem
         {
-            ActionId = "act-1", RelativePath = "right-only.txt", MirrorAction = SyncActionType.Delete,
-            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            ActionId = "act-1", RelativePath = "extra.txt", MirrorAction = SyncActionType.Delete,
+            SourceSide = sourceSide, DestinationSide = sourceSide.Opposite(),
             ExpectedDestinationSizeBytes = 1, ExpectedDestinationLastModifiedUtc = DateTimeOffset.UtcNow,
             ExpectedChecksum = new string('a', 64)
         };
@@ -64,12 +68,16 @@ public sealed class RuntimeTopologyContractsTests
             OperationId = EndpointOperationId.Parse("run-1-mirror-destination"), RunId = "run-1",
             OperationKind = EndpointOperationKind.MirrorDestinationApply,
             OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
-            SourceEndpointId = ManagedEndpointRoles.Source, DestinationEndpointId = ManagedEndpointRoles.Destination,
-            EndpointId = ManagedEndpointRoles.Destination, RootPath = @"C:\Mirror", Items = [item],
+            SourceEndpointId = source, DestinationEndpointId = destination,
+            EndpointId = destination, RootPath = @"C:\Mirror", Items = [item],
             RequestedAt = DateTimeOffset.UtcNow
         };
         Assert.Same(request, request.Validate());
-        Assert.Throws<ArgumentException>(() => (request with { EndpointId = ManagedEndpointRoles.Source }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { EndpointId = source }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with
+        {
+            Items = [item with { SourceSide = item.DestinationSide, DestinationSide = item.SourceSide }]
+        }).Validate());
         Assert.Throws<ArgumentException>(() => (request with { Items = [item with { RelativePath = "../unapproved.txt" }] }).Validate());
         Assert.Throws<ArgumentException>(() => (request with { Items = [item with { ExpectedChecksum = null }] }).Validate());
     }

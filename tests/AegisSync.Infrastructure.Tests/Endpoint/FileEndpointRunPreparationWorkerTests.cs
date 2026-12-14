@@ -69,7 +69,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         var clock = new FakeClock(Now);
         const string taskId = "partial-prepare";
         var controls = new PreparationControlLedger(new FileSystemWizardTaskStore(taskRoot), clock);
-        controls.Register(taskId, ManagedEndpointRoles.Source, EndpointOperationId.Parse("succeeded-pair"), default);
+        controls.Register(taskId, ManagedEndpointRoles.Left, EndpointOperationId.Parse("succeeded-pair"), default);
         var worker = BuildWorker(
             endpointRoot,
             new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
@@ -87,7 +87,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
 
         var reopened = new PreparationControlLedger(new FileSystemWizardTaskStore(taskRoot), clock);
         var abandoned = Assert.Single(Assert.Single(reopened.Pending()).Targets);
-        Assert.Equal(ManagedEndpointRoles.DestinationId, abandoned.EndpointId);
+        Assert.Equal(ManagedEndpointRoles.RightId, abandoned.EndpointId);
         Assert.NotNull(abandoned.CancellationRequestedAt);
         Assert.True(reopened.HasPendingTargets(taskId));
         reopened.Acknowledge(taskId, abandoned);

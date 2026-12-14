@@ -21,6 +21,12 @@ public interface IJobControlIntentStore
     void Save(IReadOnlyCollection<JobControlIntent> intents);
 }
 
+public enum JobControlEndpointRole
+{
+    Source,
+    Destination
+}
+
 // Tracks effective job controls and endpoint acknowledgements across service restarts.
 public sealed class DurableJobPauseController(IJobControlIntentStore store, IClock clock) : IJobPauseController
 {
@@ -76,7 +82,7 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
             return _intents.Values.Where(intent => !intent.Acknowledged).ToArray();
     }
 
-    public void Acknowledge(JobControlIntent delivered, EndpointSide? side = null)
+    public void Acknowledge(JobControlIntent delivered, JobControlEndpointRole? role = null)
     {
         lock (_gate)
         {
@@ -85,8 +91,8 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
                 current.RequestedAt != delivered.RequestedAt)
                 return;
 
-            var source = current.SourceAcknowledged || side is null or EndpointSide.Left;
-            var destination = current.DestinationAcknowledged || side is null or EndpointSide.Right;
+            var source = current.SourceAcknowledged || role is null or JobControlEndpointRole.Source;
+            var destination = current.DestinationAcknowledged || role is null or JobControlEndpointRole.Destination;
             if (source == current.SourceAcknowledged && destination == current.DestinationAcknowledged)
                 return;
 

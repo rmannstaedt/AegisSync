@@ -318,3 +318,11 @@ provisional estimate while fresh samples accumulate. See the
 The Orchestrator serves compact progress snapshots and bounded journal pages. The endpoints
 publish monotonic timing for copy and verify in the existing file-size buckets. Only eligible
 normal work seeds the matching route's history. Unproven overlap uses a conservative sum.
+
+## ADR-021 - One-way direction selects endpoint roles
+
+FIREBIRD owns the left and AEGIS owns the right. The reviewed mode selects the authoritative side
+and receiving endpoint per pair. Plan revisions and durable dispatch bind that direction.
+The same signed work and checksum gates apply in both directions. Capacity and staging use the
+receiving volume, with optional per-endpoint staging directories in each process's path namespace.
+Keep preserves destination extras. Mirror requires Review approval for each included removal.

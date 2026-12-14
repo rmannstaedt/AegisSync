@@ -179,7 +179,7 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "right-manifest-not-found", path = request.RightManifestPath });
             if (!StrictEnumParser.TryParse<SyncMode>(request.SyncMode, out var syncMode))
                 return Results.BadRequest(new { error = "unknown-sync-mode", value = request.SyncMode });
-            if (syncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
+            if (!syncMode.IsOneWay() && syncMode != SyncMode.VerifyOnly)
                 return Results.BadRequest(new { error = "sync-mode-not-implemented", value = syncMode.ToString() });
             if (!StrictEnumParser.TryParse<CompareMode>(request.CompareMode, out _))
                 return Results.BadRequest(new { error = "unknown-compare-mode", value = request.CompareMode });
@@ -480,9 +480,11 @@ public static class OrchestratorEngineEndpoints
                 || !PathsEqual(savedPair.RightPath, pair.RightPath)
                 || !SameEndpoint(savedPair.LeftEndpointId, pair.LeftEndpointId)
                 || !SameEndpoint(savedPair.RightEndpointId, pair.RightEndpointId)
+                || !StrictEnumParser.TryParse<SyncMode>(pair.SyncMode, out var direction)
+                || direction != savedPair.SyncMode
                 || !StrictEnumParser.TryParse<DeletePolicy>(pair.DeletePolicy, out var deletePolicy)
                 || deletePolicy != savedPair.DeletePolicy
-                || (deletePolicy == DeletePolicy.Delete && savedPair.SyncMode != SyncMode.OneWayLeftToRight))
+                || (deletePolicy == DeletePolicy.Delete && !direction.IsOneWay()))
             {
                 return Results.BadRequest(new
                 {

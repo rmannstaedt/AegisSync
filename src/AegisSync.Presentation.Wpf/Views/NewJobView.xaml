@@ -1499,6 +1499,11 @@
                                                                    VerticalAlignment="Center"
                                                                    Visibility="Collapsed" />
                                                     </Grid>
+                                                    <TextBlock x:Name="LeftCompactMissingText"
+                                                               Text="&lt;not present&gt;"
+                                                               Foreground="#6E7781"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Visibility="Collapsed" />
                                                     <TextBlock x:Name="LeftSubtextText"
                                                                Grid.Row="1"
                                                                Text="{Binding LeftSubtext}"
@@ -1513,6 +1518,13 @@
                                                 <Setter TargetName="LeftSubtextText" Property="Visibility" Value="Collapsed" />
                                                 <Setter TargetName="LeftInlineSizeText" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding UseCompactPathRow}" Value="True" />
+                                                    <Condition Binding="{Binding LeftFileExists}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter TargetName="LeftCompactMissingText" Property="Visibility" Value="Visible" />
+                                            </MultiDataTrigger>
                                             <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
                                                 <Setter TargetName="TreeHeaderPanel" Property="Visibility" Value="Visible" />
                                                 <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
@@ -1534,6 +1546,7 @@
                                                         ToolTip="{Binding OperationToolTip}">
                                                 <ToggleButton IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                               Tag="Process"
+                                                              AutomationProperties.Name="{Binding OperationToolTip}"
                                                               Click="OnPlanReviewDecisionClick"
                                                               Style="{StaticResource PlanActionToggleButtonStyle}"
                                                               ToolTip="{Binding OperationToolTip}">
@@ -1544,9 +1557,10 @@
                                                         <Border x:Name="OperationBackground"
                                                                 CornerRadius="2"
                                                                 Background="#E5E7EB" />
-                                                        <Path x:Name="RightDirectionArrow"
+                                                        <Path x:Name="DirectionArrow"
                                                               Data="M 6 6 L 17 6 L 17 3 L 26 8 L 17 13 L 17 10 L 6 10 Z"
                                                               Fill="#00A83B"
+                                                              RenderTransformOrigin="0.5,0.5"
                                                               Visibility="Collapsed" />
                                                         <TextBlock x:Name="VerifyGlyph"
                                                                    Text="OK"
@@ -1579,11 +1593,18 @@
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
-                                                <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyOverwrite">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
-                                                <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
+                                                <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsRightToLeft}" Value="True">
+                                                <Setter TargetName="DirectionArrow" Property="RenderTransform">
+                                                    <Setter.Value>
+                                                        <ScaleTransform ScaleX="-1" />
+                                                    </Setter.Value>
+                                                </Setter>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Verify">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
@@ -1613,7 +1634,7 @@
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
-                                                <Setter TargetName="RightDirectionArrow" Property="Fill" Value="#8C959F" />
+                                                <Setter TargetName="DirectionArrow" Property="Fill" Value="#8C959F" />
                                                 <Setter TargetName="VerifyGlyph" Property="Foreground" Value="#8C959F" />
                                                 <Setter TargetName="ReportGlyph" Property="Foreground" Value="#8C959F" />
                                             </DataTrigger>

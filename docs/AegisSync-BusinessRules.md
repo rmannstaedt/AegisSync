@@ -110,7 +110,8 @@ In left-to-right sync, left is authoritative.
 
 ### BR-ONEWAY-002 - Right-to-left authority
 
-Right-to-left sync is future work and shall invert authority explicitly.
+In right-to-left sync, right is authoritative. AEGIS reads the right side and FIREBIRD applies
+approved changes on the left.
 
 ### BR-ONEWAY-003 - Copy/update does not manage extras
 
@@ -122,7 +123,7 @@ The authoritative side is not modified in one-way sync.
 
 ### BR-ONEWAY-005 - Mirror cleanup is explicit
 
-Mirror is a per-pair policy. It plans right-only removals using complete source and destination inventories.
+Mirror is a per-pair policy. It plans destination-only removals using complete source and destination inventories.
 The operator can skip individual entries before approving the included actions with **Run** in Review.
 
 ## Two-way sync rules
@@ -223,12 +224,12 @@ Endpoint services write durable completed or failed result artifacts.
 ### BR-DELETE-001 - Deletion requires prior approval
 
 The **Keep** policy reports destination extras and preserves them. For **Mirror**, the approved plan
-determines which right-only items AEGIS removes.
+determines which destination-only items the receiving endpoint removes.
 
 ### BR-DELETE-002 - Deletion requires explicit action or configuration
 
 Mirror deletion requires the **Mirror** policy and an approved action for the specific
-right-only path. AEGIS prefers the Recycle Bin and permanently deletes an approved file when recycling is
+destination-only path. The receiving endpoint prefers the Recycle Bin and permanently deletes an approved file when recycling is
 unavailable. The report records the disposal outcome.
 
 ### BR-DAMAGE-001 - Suspicious mass changes are escalated

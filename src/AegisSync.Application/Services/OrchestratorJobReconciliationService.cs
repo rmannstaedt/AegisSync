@@ -25,28 +25,29 @@ public class OrchestratorJobReconciliationService
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
 
-    internal bool HasTerminalCopyBatchArtifacts(string runId, IReadOnlyList<string> endpointJobRoots) =>
-        HasTerminalArtifact(EndpointCopyBatchOperations.SourceFor(runId), endpointJobRoots) &&
-        HasTerminalArtifact(EndpointCopyBatchOperations.DestinationFor(runId), endpointJobRoots);
+    internal bool HasTerminalCopyBatchArtifacts(string runId, EndpointSide sourceSide, IReadOnlyList<string> endpointJobRoots) =>
+        HasTerminalArtifact(EndpointCopyBatchOperations.SourceFor(runId),
+            RootsFor(ManagedEndpointRoles.ForSide(sourceSide), endpointJobRoots)) &&
+        HasTerminalArtifact(EndpointCopyBatchOperations.DestinationFor(runId),
+            RootsFor(ManagedEndpointRoles.ForSide(sourceSide.Opposite()), endpointJobRoots));
 
     // Keeps progress observation information together while orchestrator job reconciliation service processes it.
     internal sealed record ProgressObservation(
         IReadOnlySet<string> Actions, EndpointWorkerTiming? Copy, EndpointWorkerTiming? Verify);
 
     internal async Task<ProgressObservation> ReadProgressAsync(
-        string runId, IReadOnlyList<string> roots, CancellationToken ct)
+        string runId, EndpointSide sourceSide, IReadOnlyList<string> roots, CancellationToken ct)
     {
         var actions = new HashSet<string>(StringComparer.Ordinal);
         EndpointWorkerTiming? copy = null;
         EndpointWorkerTiming? verify = null;
         foreach (var (operation, endpointId, isCopy) in new[]
         {
-            (EndpointCopyBatchOperations.SourceFor(runId), EndpointIdentity.Parse("firebird"), true),
-            (EndpointCopyBatchOperations.DestinationFor(runId), EndpointIdentity.Parse("aegis"), false)
+            (EndpointCopyBatchOperations.SourceFor(runId), ManagedEndpointRoles.ForSide(sourceSide), true),
+            (EndpointCopyBatchOperations.DestinationFor(runId), ManagedEndpointRoles.ForSide(sourceSide.Opposite()), false)
         })
         {
-            var endpointRoots = _configuredRoots is null ? roots : [_configuredRoots.GetRequired(endpointId)];
-            foreach (var root in endpointRoots.Where(CanReadRoot))
+            foreach (var root in RootsFor(endpointId, roots).Where(CanReadRoot))
             {
                 var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(operation.Value));
                 EndpointWorkProgress progress;
@@ -82,6 +83,9 @@ public class OrchestratorJobReconciliationService
             _artifacts.ResultExists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)));
 
     private bool CanReadRoot(string path) => _availability?.CanAccess(path) != false;
+
+    private IReadOnlyList<string> RootsFor(EndpointIdentity endpoint, IReadOnlyList<string> fallback) =>
+        _configuredRoots is null ? fallback : [_configuredRoots.GetRequired(endpoint)];
 
     public async Task<ReconciliationOutcome> ReconcileAsync(
         JobHandle job,
@@ -120,6 +124,10 @@ public class OrchestratorJobReconciliationService
         IReadOnlyList<ActionCurrentState>? cachedStates,
         CancellationToken cancellationToken)
     {
+        if (!string.Equals(job.Plan.EndpointPathRevision, _endpointPaths.Revision, StringComparison.Ordinal) ||
+            (job.Metadata.ExecutionDispatchProof is { } proof && proof.SourceSide != job.Plan.SourceSide))
+            return new ReconciliationOutcome(0);
+
         var roots = endpointJobRoots
             .Where(root => !string.IsNullOrWhiteSpace(root))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -166,7 +174,7 @@ public class OrchestratorJobReconciliationService
                 if (destinationTarget == ActionState.Finalized && interrupted is null)
                 {
                     // Reconciliation runs during normal execution too. Read restart evidence once per batch.
-                    interrupted = await WasCopyBatchRecoveredAsync(job.RunId, roots, cancellationToken);
+                    interrupted = await WasCopyBatchRecoveredAsync(job, roots, cancellationToken);
                 }
 
                 synthesized += await AppendTransitionPathAsync(
@@ -212,20 +220,19 @@ public class OrchestratorJobReconciliationService
         return new ReconciliationOutcome(synthesized);
     }
 
-    private async Task<bool> WasCopyBatchRecoveredAsync(string runId, IReadOnlyList<string> endpointJobRoots,
+    private async Task<bool> WasCopyBatchRecoveredAsync(JobHandle job, IReadOnlyList<string> endpointJobRoots,
         CancellationToken cancellationToken)
     {
         var batches = new[]
         {
-            (ManagedEndpointRoles.Source, EndpointCopyBatchOperations.SourceFor(runId)),
-            (ManagedEndpointRoles.Destination, EndpointCopyBatchOperations.DestinationFor(runId))
+            (ManagedEndpointRoles.ForSide(job.Plan.SourceSide), EndpointCopyBatchOperations.SourceFor(job.RunId)),
+            (ManagedEndpointRoles.ForSide(job.Plan.DestinationSide), EndpointCopyBatchOperations.DestinationFor(job.RunId))
         };
         foreach (var (endpoint, operation) in batches)
         {
-            var roots = _configuredRoots is null ? endpointJobRoots : [_configuredRoots.GetRequired(endpoint)];
-            foreach (var root in roots.Where(CanReadRoot))
+            foreach (var root in RootsFor(endpoint, endpointJobRoots).Where(CanReadRoot))
             {
-                if (await EndpointWorkInterruption.WasRecoveredAsync(_artifacts, root, operation, endpoint, runId,
+                if (await EndpointWorkInterruption.WasRecoveredAsync(_artifacts, root, operation, endpoint, job.RunId,
                     cancellationToken))
                     return true;
             }
@@ -238,17 +245,15 @@ public class OrchestratorJobReconciliationService
         IReadOnlyDictionary<string, ActionCurrentState> states, CancellationToken cancellationToken)
     {
         var operation = EndpointMirrorOperations.DestinationFor(job.RunId);
-        if (job.Metadata.ExecutionDispatchProof?.EndpointOperationIds.Contains(operation.Value) != true ||
-            !string.Equals(job.Plan.EndpointPathRevision, _endpointPaths.Revision, StringComparison.Ordinal))
+        if (job.Metadata.ExecutionDispatchProof?.EndpointOperationIds.Contains(operation.Value) != true)
             return 0;
         var approved = job.Plan.Actions.Where(MirrorActions.IsApproved)
             .ToDictionary(action => action.ActionId, StringComparer.Ordinal);
         if (approved.Count == 0)
             return 0;
 
-        var destination = ManagedEndpointRoles.Destination;
-        var roots = _configuredRoots is null ? endpointJobRoots : [_configuredRoots.GetRequired(destination)];
-        foreach (var root in roots.Where(CanReadRoot))
+        var destination = ManagedEndpointRoles.ForSide(job.Plan.DestinationSide);
+        foreach (var root in RootsFor(destination, endpointJobRoots).Where(CanReadRoot))
         {
             var artifact = await TryReadResultAsync(root, operation, failed: false, cancellationToken)
                 ?? await TryReadResultAsync(root, operation, failed: true, cancellationToken);
@@ -268,7 +273,8 @@ public class OrchestratorJobReconciliationService
                     continue;
                 if (item.Status == EndpointOperationStatus.Succeeded)
                 {
-                    var target = _endpointPaths.Resolve(destination, Path.Combine(job.Plan.RightRoot, action.RelativePath.Value));
+                    var target = _endpointPaths.Resolve(destination,
+                        Path.GetFullPath(Path.Combine(job.Plan.DestinationRoot, action.RelativePath.Value)));
                     if (!string.Equals(item.DestinationPath, target, StringComparison.OrdinalIgnoreCase) ||
                         (action.Type == SyncActionType.Delete &&
                          !string.Equals(item.ActualChecksum, action.ExpectedDestinationChecksum, StringComparison.OrdinalIgnoreCase)))
@@ -277,8 +283,8 @@ public class OrchestratorJobReconciliationService
 
                 var succeeded = item.Status == EndpointOperationStatus.Succeeded;
                 await AppendAsync(job, action.ActionId, state, succeeded ? ActionState.Finalized : ActionState.Failed,
-                    item.Message ?? artifact.Result.Message ?? "AEGIS recorded the mirror result.",
-                    MirrorActions.EventDetails(succeeded ? item.ActualChecksum : null, item.StagedPayloadPath), cancellationToken);
+                    item.Message ?? artifact.Result.Message ?? $"{destination.Value} recorded the mirror result.",
+                    MirrorActions.EventDetails(job.Plan, succeeded ? item.ActualChecksum : null, item.StagedPayloadPath), cancellationToken);
                 count++;
             }
             return count;
@@ -297,17 +303,17 @@ public class OrchestratorJobReconciliationService
         CancellationToken cancellationToken)
     {
         var isDestination = stage == EndpointActionEvidenceStage.Destination;
-        var endpointId = EndpointIdentity.Parse(isDestination ? "aegis" : "firebird");
+        var endpointId = ManagedEndpointRoles.ForSide(isDestination ? job.Plan.DestinationSide : job.Plan.SourceSide);
         var expectedOperation = isDestination
             ? EndpointCopyBatchOperations.DestinationFor(job.RunId)
             : EndpointCopyBatchOperations.SourceFor(job.RunId);
         if (operationId != expectedOperation || action.ExpectedSizeBytes is not { } expectedSize)
             return null;
 
-        var destination = Path.GetFullPath(Path.Combine(job.Plan.RightRoot, action.RelativePath.Value));
+        var destination = _endpointPaths.Resolve(endpointId,
+            Path.GetFullPath(Path.Combine(job.Plan.DestinationRoot, action.RelativePath.Value)));
         var algorithm = action.ExpectedChecksumAlgorithm ?? "SHA-256";
-        var roots = _configuredRoots is null ? endpointJobRoots : [_configuredRoots.GetRequired(endpointId)];
-        foreach (var root in roots.Where(CanReadRoot))
+        foreach (var root in RootsFor(endpointId, endpointJobRoots).Where(CanReadRoot))
         {
             foreach (var failed in new[] { true, false })
             {
@@ -340,7 +346,7 @@ public class OrchestratorJobReconciliationService
             var state = await TryReadItemStateAsync(itemStatePath, cancellationToken);
             if (state is null ||
                 !EndpointCompletionEvidence.MatchesIdentity(
-                    state, operationId, endpointId, job.RunId, action.ActionId, action.RelativePath.Value) ||
+                    state, operationId, endpointId, job.RunId, action.ActionId, action.RelativePath.Value, job.Plan.SourceSide) ||
                 !string.Equals(destination, state.FinalDestinationPath, StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -383,7 +389,7 @@ public class OrchestratorJobReconciliationService
                 currentState,
                 toState,
                 MessageFor(toState, evidence, interrupted),
-                DetailsFor(toState, evidence),
+                DetailsFor(toState, evidence, job.Plan),
                 cancellationToken);
 
             currentState = toState;
@@ -585,7 +591,7 @@ public class OrchestratorJobReconciliationService
             _ => "Reconciled endpoint-work item state."
         };
 
-    private static Dictionary<string, string> DetailsFor(ActionState toState, EndpointActionEvidence evidence)
+    private static Dictionary<string, string> DetailsFor(ActionState toState, EndpointActionEvidence evidence, SyncPlan plan)
     {
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -593,6 +599,8 @@ public class OrchestratorJobReconciliationService
             ["endpointJobRoot"] = evidence.EndpointJobRoot,
             ["endpointOperationId"] = evidence.OperationId.Value,
             ["endpointId"] = evidence.EndpointId.Value,
+            ["sourceEndpointId"] = plan.SourceEndpointId,
+            ["destinationEndpointId"] = plan.DestinationEndpointId,
             ["stage"] = evidence.Stage.ToString()
         };
 

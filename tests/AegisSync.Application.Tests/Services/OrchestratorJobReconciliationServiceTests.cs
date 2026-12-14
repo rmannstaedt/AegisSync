@@ -240,6 +240,53 @@ public sealed class OrchestratorJobReconciliationServiceTests
     }
 
     [Theory]
+    [InlineData(true, EndpointSide.Right, 3)]
+    [InlineData(false, EndpointSide.Right, 0)]
+    [InlineData(true, EndpointSide.Left, 0)]
+    public async Task Reconcile_RightToLeft_UsesOnlyMatchingReceiverEvidence(
+        bool onReceiver, EndpointSide evidenceSourceSide, int expectedEvents)
+    {
+        const string runId = "run-1";
+        const string actionId = "act-0001";
+        const string operation = "run-1-copy-batch-destination";
+        var log = new FakeActionEventLog();
+        var proof = DispatchProof(runId) with { SourceSide = EndpointSide.Right };
+        var original = Job(runId, log, proof, actionId);
+        var paths = new EndpointPathNamespaces([new(ManagedEndpointRoles.LeftId, original.Plan.LeftRoot, @"E:\Mirror")]);
+        var job = new JobHandle
+        {
+            RunId = runId, JobFolder = original.JobFolder, EventLog = log,
+            Plan = original.Plan with { SyncMode = SyncMode.OneWayRightToLeft, EndpointPathRevision = paths.Revision },
+            Metadata = original.Metadata with { OrchestratorExecutionInterrupted = true }
+        };
+        var roots = EndpointJobRootMap.FromDictionary(new Dictionary<string, string>
+        {
+            [ManagedEndpointRoles.LeftId] = SourceEndpointJobs,
+            [ManagedEndpointRoles.RightId] = Jobs
+        });
+        var root = onReceiver ? SourceEndpointJobs : Jobs;
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(artifacts, root, operation, actionId, EndpointWorkItemStatus.Succeeded);
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(root, operation, actionId);
+        artifacts.ItemStates[path] = artifacts.ItemStates[path] with
+        {
+            EndpointId = ManagedEndpointRoles.Left, SourceSide = evidenceSourceSide, DestinationSide = evidenceSourceSide.Opposite(),
+            FinalDestinationPath = @"E:\Mirror\act-0001.bin"
+        };
+        var service = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now), roots, endpointPaths: paths);
+
+        var result = await service.ReconcileAsync(job, [Jobs, SourceEndpointJobs]);
+
+        Assert.Equal(expectedEvents, result.SynthesizedEventCount);
+        if (expectedEvents != 0)
+        {
+            Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+            Assert.Equal("Recovered after interruption. Copied and verified.", log.Events[^1].Message);
+            Assert.Equal(ManagedEndpointRoles.LeftId, log.Events[^1].Details!["destinationEndpointId"]);
+        }
+    }
+
+    [Theory]
     [InlineData("run")]
     [InlineData("endpoint")]
     [InlineData("destination")]

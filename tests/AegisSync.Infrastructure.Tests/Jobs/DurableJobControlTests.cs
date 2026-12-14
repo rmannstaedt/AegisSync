@@ -44,19 +44,19 @@ public sealed class DurableJobControlTests : IDisposable
         var controller = new DurableJobPauseController(store, new SystemClock());
         controller.Pause("run");
         var pause = Assert.IsType<JobControlIntent>(controller.CurrentIntent("run"));
-        controller.Acknowledge(pause, EndpointSide.Left);
+        controller.Acknowledge(pause, JobControlEndpointRole.Source);
 
         var restarted = new DurableJobPauseController(store, new SystemClock());
         Assert.True(restarted.CurrentIntent("run")!.SourceAcknowledged);
         Assert.False(restarted.CurrentIntent("run")!.Acknowledged);
         restarted.RequestCancel("run");
-        restarted.Acknowledge(pause, EndpointSide.Right);
+        restarted.Acknowledge(pause, JobControlEndpointRole.Destination);
 
         var cancel = Assert.IsType<JobControlIntent>(restarted.CurrentIntent("run"));
         Assert.False(cancel.DestinationAcknowledged);
-        restarted.Acknowledge(cancel, EndpointSide.Right);
+        restarted.Acknowledge(cancel, JobControlEndpointRole.Destination);
         Assert.False(restarted.CurrentIntent("run")!.Acknowledged);
-        restarted.Acknowledge(cancel, EndpointSide.Left);
+        restarted.Acknowledge(cancel, JobControlEndpointRole.Source);
         Assert.True(restarted.CurrentIntent("run")!.Acknowledged);
     }
 

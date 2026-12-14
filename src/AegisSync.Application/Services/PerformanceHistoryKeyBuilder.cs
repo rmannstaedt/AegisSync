@@ -19,32 +19,21 @@ public static class PerformanceHistoryKeyBuilder
             return null;
         }
 
-        var (sourceRoot, destinationRoot) = SourceAndDestinationRoots(plan);
         var mode = string.IsNullOrWhiteSpace(transferMode) ? DefaultTransferMode : transferMode.Trim();
         return new PerformanceHistoryKey(
             ProfileId: profileId.Trim(),
             FolderPairId: folderPairId.Trim(),
             SyncDirection: plan.SyncMode.ToString(),
-            SourceEndpointId: mode == DefaultTransferMode ? "firebird" : null,
-            DestinationEndpointId: mode == DefaultTransferMode ? "aegis" : null,
-            SourceRootIdentity: NormalizeRootIdentity(sourceRoot),
-            DestinationRootIdentity: NormalizeRootIdentity(destinationRoot),
+            SourceEndpointId: mode == DefaultTransferMode ? plan.SourceEndpointId : null,
+            DestinationEndpointId: mode == DefaultTransferMode ? plan.DestinationEndpointId : null,
+            SourceRootIdentity: NormalizeRootIdentity(plan.SourceRoot),
+            DestinationRootIdentity: NormalizeRootIdentity(plan.DestinationRoot),
             HashAlgorithm: HashAlgorithmFor(plan.Actions),
             TransferMode: mode);
     }
 
-    public static PerformanceHistoryDescription Description(SyncPlan plan)
-    {
-        var (sourceRoot, destinationRoot) = SourceAndDestinationRoots(plan);
-        return new PerformanceHistoryDescription(sourceRoot, destinationRoot);
-    }
-
-    private static (string SourceRoot, string DestinationRoot) SourceAndDestinationRoots(SyncPlan plan) =>
-        plan.SyncMode switch
-        {
-            SyncMode.OneWayRightToLeft => (plan.RightRoot, plan.LeftRoot),
-            _ => (plan.LeftRoot, plan.RightRoot)
-        };
+    public static PerformanceHistoryDescription Description(SyncPlan plan) =>
+        new(plan.SourceRoot, plan.DestinationRoot);
 
     private static string NormalizeRootIdentity(string root) =>
         string.IsNullOrWhiteSpace(root)
