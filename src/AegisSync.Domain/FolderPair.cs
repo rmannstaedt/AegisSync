@@ -14,7 +14,7 @@ public sealed class FolderPair
     public SyncMode SyncMode { get; init; } = SyncMode.VerifyOnly;
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public VerificationMode VerificationMode { get; init; } = VerificationMode.ModifiedAndNewFilesOnly;
-    public DeletePolicy DeletePolicy { get; init; } = DeletePolicy.ReportOnly;
+    public DeletePolicy DeletePolicy { get; init; } = DeletePolicy.Ignore;
     public ConflictPolicy ConflictPolicy { get; init; } = ConflictPolicy.LeaveUnresolved;
 
     public string SourcePath => SyncMode.SourceSide() == EndpointSide.Left ? LeftPath : RightPath;

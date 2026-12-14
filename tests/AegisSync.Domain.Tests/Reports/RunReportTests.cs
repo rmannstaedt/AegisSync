@@ -17,7 +17,7 @@ public class RunReportTests
             Summary = new RunReportSummary
             {
                 Planned = 0, Finalized = 0, Skipped = 0,
-                Failed = 0, VerificationFailed = 0, Reported = 0
+                Failed = 0, VerificationFailed = 0
             }
         };
         // Reports v7: adds additive performance summary metadata.

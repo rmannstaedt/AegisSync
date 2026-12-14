@@ -9,7 +9,7 @@ public sealed class NewJobWizardViewModelTests
         var client = new FakeOrchestratorControlClient();
         var pair = Pair("two-way", "Music", @"D:\Music", @"H:\Music") with { SyncMode = "TwoWay", CompareMode = "Fast" };
         client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [pair], []);
-        var conflict = new PlanActionDto("act-conflict", "song.flac", "Report", "SyncConflict", 10,
+        var conflict = new PlanActionDto("act-conflict", "song.flac", "Conflict", "SyncConflict", 10,
             ExpectedDestinationSizeBytes: 10, Message: "Both sides changed.", NeedsResolution: true);
         var initial = new PlanResultDto(@"C:\scratch\initial.plan.json", pair.LeftPath, pair.RightPath,
             "TwoWay", "Checksum", 1, 0, 0, 0, 1, 0, [conflict], PlanRevision: "initial");
@@ -112,7 +112,7 @@ public sealed class NewJobWizardViewModelTests
         await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.LeftToRight);
         Assert.Equal(2, client.PlanApprovalCalls.Count);
 
-        static PlanActionDto Conflict(string id, string path) => new(id, path, "Report", "SyncConflict", 10,
+        static PlanActionDto Conflict(string id, string path) => new(id, path, "Conflict", "SyncConflict", 10,
             NeedsResolution: true);
         static PlanResultDto Plan(string name, string left, string right, PlanActionDto[] actions) =>
             new($@"C:\scratch\{name}.json", left, right, "TwoWay", "Checksum", actions.Length, 0, 0, 0, actions.Length,
@@ -285,16 +285,13 @@ public sealed class NewJobWizardViewModelTests
         client.RunPreparationResultFactory = request =>
         {
             pass++;
-            if (pass == 2)
-                return PreparationResult(request, pairResults:
-                    [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "SkippedFailed",
-                        null, "EndpointUnavailable", "Storage unavailable.")]);
-
             var old = new PlanActionDto($"old-{pass}", "album/keep.txt", "CopyNew", "MissingRight", 10);
             PlanActionDto[] actions = pass == 1 ? [old] :
-                [old, new("new-3", "album/new.txt", "CopyNew", "MissingRight", 10)];
+                [old, new("new-2", "album/new.txt", "CopyNew", "MissingRight", 10)];
             var plan = new PlanResultDto($@"C:\scratch\music-{pass}.json", pair.LeftPath, pair.RightPath,
-                pair.SyncMode, pair.CompareMode, actions.Length, actions.Length, 0, 0, 0, 10 * actions.Length, actions);
+                pair.SyncMode, pair.CompareMode, actions.Length, actions.Length, 0, 0, 0, 10 * actions.Length, actions,
+                PlanRevision: $"revision-{pass}");
+            client.PlansByPath[plan.PlanPath] = plan;
             return PreparationResult(request, [plan], pairResults:
                 [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan)]);
         };
@@ -305,17 +302,48 @@ public sealed class NewJobWizardViewModelTests
 
         var folder = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
             row => row.RelativePath == "album");
+        client.SavePlanApprovalRevision = _ => throw new IOException("Storage unavailable.");
         await vm.ApplyReviewActionAsync([folder], ReviewActionChoice.RightToLeft);
-        Assert.False(vm.CanSubmit);
-        Assert.Contains(Assert.Single(client.RunPreparationCalls[1].FolderPairs).DirectionChoices!,
+        Assert.False(vm.IsPreparingPlanReview);
+        Assert.True(vm.ShowPreparationReviewSurface);
+        Assert.Single(client.RunPreparationCalls);
+        Assert.Contains(Assert.Single(client.PlanApprovalCalls).TwoWayChoices!,
             choice => choice.Path == "album" && choice.IsFolder && choice.Choice == "RightToLeft");
 
         await vm.RefreshReviewCommand.ExecuteAsync(null);
 
-        Assert.Null(Assert.Single(client.RunPreparationCalls[2].FolderPairs).DirectionChoices);
-        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-3").IsSkipped);
-        Assert.False(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "new-3").IsSkipped);
+        Assert.Null(Assert.Single(client.RunPreparationCalls[1].FolderPairs).DirectionChoices);
+        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-2").IsSkipped);
+        Assert.False(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "new-2").IsSkipped);
         Assert.True(vm.CanSubmit);
+    }
+
+    [Theory]
+    [InlineData("OneWayLeftToRight", ReviewActionChoice.LeftToRight)]
+    [InlineData("OneWayRightToLeft", ReviewActionChoice.RightToLeft)]
+    public async Task SelectingTheOriginalDirectionRestoresASkippedCopyInPlace(string mode, ReviewActionChoice direction)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var pair = Pair("music", "Music", @"D:\Music", @"H:\Music") with { SyncMode = mode };
+        client.ProfilesByName["backup"] = new("1", "p1", "Backup", [pair], []);
+        var plan = new PlanResultDto(@"C:\scratch\music.json", pair.LeftPath, pair.RightPath,
+            mode, "Checksum", 1, 0, 1, 0, 0, 10, [new("file", "song.txt", "CopyOverwrite", "HashDiffers", 10)],
+            PlanRevision: "original");
+        client.RunPreparationResultFactory = request => PreparationResult(request, [plan],
+            pairResults: [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan)]);
+        var wizard = new NewJobWizardViewModel(client);
+        await wizard.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
+        wizard.PlanReviewStep.FilterText = "song";
+        FileSyncRowViewModel Row() => Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
+
+        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.Skip);
+        Assert.True(Row().IsSkipped);
+        await wizard.ApplyReviewActionAsync([Row()], direction);
+
+        Assert.False(Row().IsSkipped);
+        Assert.Equal("song", wizard.PlanReviewStep.FilterText);
+        Assert.Single(client.RunPreparationCalls);
+        Assert.Empty(client.PlanApprovalCalls);
     }
 
     [Fact]
@@ -553,7 +581,7 @@ public sealed class NewJobWizardViewModelTests
                 PlanPath: @"C:\scratch\out.plan.json",
                 LeftRoot: "L", RightRoot: "R",
                 SyncMode: req.SyncMode, CompareMode: req.CompareMode,
-                TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+                TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                 TotalCopyBytes: 1024,
                 Actions:
                 [
@@ -621,7 +649,7 @@ public sealed class NewJobWizardViewModelTests
                 CopyNew: 50,
                 CopyOverwrite: 0,
                 Verify: 0,
-                Report: 0,
+                Skipped: 0,
                 TotalCopyBytes: 5000,
                 Actions: Enumerable.Range(1, 50)
                     .Select(i => new PlanActionDto(
@@ -663,7 +691,7 @@ public sealed class NewJobWizardViewModelTests
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
 
@@ -683,7 +711,7 @@ public sealed class NewJobWizardViewModelTests
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 0,
             Actions: []));
 
@@ -706,14 +734,14 @@ public sealed class NewJobWizardViewModelTests
                     PlanPath: @"C:\scratch\pair-1.plan.json",
                     LeftRoot: "L", RightRoot: "R",
                     SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                    TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                     TotalCopyBytes: 0,
                     Actions: [])
                 : new PlanResultDto(
                     PlanPath: @"C:\scratch\pair-2.plan.json",
                     LeftRoot: "L", RightRoot: "R",
                     SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                     TotalCopyBytes: 10,
                     Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]);
         };
@@ -777,7 +805,7 @@ public sealed class NewJobWizardViewModelTests
                 CopyNew: 1,
                 CopyOverwrite: 0,
                 Verify: 0,
-                Report: 0,
+                Skipped: 0,
                 TotalCopyBytes: 10,
                 Actions: [new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)]);
             return PreparationResult(
@@ -883,7 +911,7 @@ public sealed class NewJobWizardViewModelTests
                 CopyNew: 0,
                 CopyOverwrite: 0,
                 Verify: 0,
-                Report: 0,
+                Skipped: 0,
                 TotalCopyBytes: 0,
                 Actions: []);
             return PreparationResult(
@@ -980,7 +1008,7 @@ public sealed class NewJobWizardViewModelTests
             CopyNew: 0,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 0,
             Actions: []);
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
@@ -1079,7 +1107,7 @@ public sealed class NewJobWizardViewModelTests
             PlanPath: @"C:\scratch\reviewed.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)],
             PlanRevision: "reviewed-revision"));
@@ -1139,7 +1167,7 @@ public sealed class NewJobWizardViewModelTests
             PlanPath: @"C:\scratch\reviewed.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
 
@@ -1187,7 +1215,7 @@ public sealed class NewJobWizardViewModelTests
                     PlanPath: @"C:\scratch\pair-1.plan.json",
                     LeftRoot: "L1", RightRoot: "R1",
                     SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                     TotalCopyBytes: 10,
                     Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)])),
                 new JobReviewPlanDto(
@@ -1198,7 +1226,7 @@ public sealed class NewJobWizardViewModelTests
                     PlanPath: @"C:\scratch\pair-2.plan.json",
                     LeftRoot: "L2", RightRoot: "R2",
                     SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                     TotalCopyBytes: 10,
                     Actions: [new PlanActionDto("act-0002", "b.bin", "CopyNew", "MissingRight", 10)]))
             ]);
@@ -1239,7 +1267,7 @@ public sealed class NewJobWizardViewModelTests
                         PlanPath: @"C:\scratch\pair-1.plan.json",
                         LeftRoot: "L1", RightRoot: "R1",
                         SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                        TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                        TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]))
             ]);
@@ -1298,7 +1326,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions:
                         [
@@ -1318,7 +1346,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions:
                         [
@@ -1379,7 +1407,7 @@ public sealed class NewJobWizardViewModelTests
             PlanPath: @"C:\scratch\reviewed.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
 
@@ -1471,7 +1499,7 @@ public sealed class NewJobWizardViewModelTests
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 5000,
             Actions: Enumerable.Range(1, 50)
                 .Select(i => new PlanActionDto(
@@ -1551,7 +1579,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1581,7 +1609,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1622,7 +1650,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
         client.WizardTasks.Add(new WizardTaskDto(
@@ -1664,7 +1692,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
         var vm = new NewJobWizardViewModel(client);
@@ -1706,7 +1734,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1743,7 +1771,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
         client.PlanResultFactory = req => new PlanResultDto(
@@ -1756,7 +1784,7 @@ public sealed class NewJobWizardViewModelTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)]);
         var returnedToJobs = false;
@@ -1806,7 +1834,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
         var returnedToJobs = false;
@@ -1840,7 +1868,7 @@ public sealed class NewJobWizardViewModelTests
                     @"D:\Photos", @"H:\Backup\Photos",
                     null, null,
                     "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                    "ReportOnly", "LeaveUnresolved")
+                    "Ignore", "LeaveUnresolved")
             ],
             Endpoints: []);
 
@@ -1869,7 +1897,7 @@ public sealed class NewJobWizardViewModelTests
                 PlanPath: $@"C:\scratch\pair-{index}.plan.json",
                 LeftRoot: "L", RightRoot: "R",
                 SyncMode: req.SyncMode, CompareMode: req.CompareMode,
-                TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
                 TotalCopyBytes: 100,
                 Actions:
                 [
@@ -1978,7 +2006,7 @@ public sealed class NewJobWizardViewModelTests
                 CopyNew: 1,
                 CopyOverwrite: 0,
                 Verify: 0,
-                Report: 0,
+                Skipped: 0,
                 TotalCopyBytes: 100,
                 Actions:
                 [
@@ -2080,7 +2108,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions:
                         [
@@ -2515,7 +2543,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 100 * mebibyte,
                         Actions:
                         [
@@ -2535,7 +2563,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 100 * mebibyte,
                         Actions:
                         [
@@ -2662,7 +2690,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions:
                         [
@@ -2761,7 +2789,7 @@ public sealed class NewJobWizardViewModelTests
                         CopyNew: 1,
                         CopyOverwrite: 0,
                         Verify: 0,
-                        Report: 0,
+                        Skipped: 0,
                         TotalCopyBytes: 10,
                         Actions:
                         [
@@ -2776,7 +2804,7 @@ public sealed class NewJobWizardViewModelTests
             left, right,
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-            "ReportOnly", "LeaveUnresolved");
+            "Ignore", "LeaveUnresolved");
 
     private static RunPreparationResultDto PreparationResult(
         RunPreparationRequestDto request,
@@ -2807,6 +2835,6 @@ public sealed class NewJobWizardViewModelTests
             left, right,
             null, null,
             "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly",
-            "ReportOnly", "LeaveUnresolved");
+            "Ignore", "LeaveUnresolved");
 
 }

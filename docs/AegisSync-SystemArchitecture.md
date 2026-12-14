@@ -135,7 +135,10 @@ record. The worker verifies the snapshot and any approved suspicious-batch findi
 signing work. For one-way execution the job's dispatch proof records the authoritative side.
 For two-way execution it records the endpoint for each approved operation.
 An attended Review override on a one-way pair uses this per-operation routing too. Preparation
-captures both inventories and binds the saved one-way defaults to the comparison snapshot.
+retains both imported inventories with the ordinary plan revision. A direction edit reuses them,
+requests only missing checksums for the revised plan, and binds the saved one-way defaults to
+the comparison snapshot. The endpoints hash the requested paths under the observed roots,
+and the Orchestrator checks their metadata against the retained inventory before revising Review.
 Admission validates the saved pair, reserves both roots and proves the receiver for each approved
 effect. The saved definition continues to supply defaults on future runs.
 
@@ -285,9 +288,8 @@ approved writes. A conflicting run becomes a failed job before it can dispatch e
 Shared reads can proceed when the approved writes are disjoint and stay outside the other runs'
 source roots. The reservation survives pause, deferment, and restart and ends at a terminal state.
 
-The Orchestrator completes a report-only run by recording its reviewed entries and publishing the
-final report. The **Keep** policy preserves destination-only files and includes them in the report. A folder pair
-configured for mirror has an exclusive destination tree. The Orchestrator runs the approved copies
+The Orchestrator records skipped actions as skipped. A saved one-way pair has an exclusive receiving
+tree for its approved writes. The Orchestrator runs the approved copies
 first, checks the mirror actions on the authoritative endpoint, and then signs and dispatches changes
 to the receiving endpoint. File removal uses destination-local checksum and identity verification. Mirror removal
 does not credit capacity to the copy batch.

@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Plans one-way copies from the authoritative side and reports destination-only files.
+// Builds one-way copies and records differences that need a separate approved effect.
 public sealed class OneWayPlanGenerator
 {
     private readonly IClock _clock;
@@ -14,8 +14,8 @@ public sealed class OneWayPlanGenerator
         string rightRoot,
         string? runIdCandidate = null)
     {
-        if (!syncMode.IsOneWay() && syncMode != SyncMode.VerifyOnly)
-            throw new ArgumentException($"Sync mode '{syncMode}' cannot generate a one-way or verify-only plan.", nameof(syncMode));
+        if (!syncMode.IsOneWay())
+            throw new ArgumentException($"Sync mode '{syncMode}' cannot generate a one-way plan.", nameof(syncMode));
 
         var actions = new List<SyncAction>(diff.Entries.Count);
         var nextId = 1;
@@ -23,7 +23,7 @@ public sealed class OneWayPlanGenerator
 
         foreach (var entry in diff.Entries)
         {
-            var action = syncMode == SyncMode.VerifyOnly ? MapVerifyOnly(entry) : MapOneWay(entry, sourceSide);
+            var action = MapOneWay(entry, sourceSide);
 
             if (action is not null)
             {
@@ -55,23 +55,12 @@ public sealed class OneWayPlanGenerator
             DiffKind.Same => null,
             DiffKind.Different => Copy(entry, source!, destination, SyncActionType.CopyOverwrite, ReasonForDifferent(entry)),
             _ when entry.Kind == sourceOnly => Copy(entry, source!, null, SyncActionType.CopyNew, sourceSide.Opposite().MissingReason()),
-            _ when entry.Kind == destinationOnly => Report(entry, destination!, sourceSide.MissingReason()),
-            DiffKind.Unstable => UnstableReport(entry),
-            DiffKind.NameConflict => NameConflictReport(entry),
+            _ when entry.Kind == destinationOnly => Skip(entry, destination!, sourceSide.MissingReason()),
+            DiffKind.Unstable => Skip(entry, entry.Left ?? entry.Right!, ActionReason.Unstable),
+            DiffKind.NameConflict => NameConflict(entry),
             _ => null
         };
     }
-
-    private static SyncAction? MapVerifyOnly(DiffEntry entry) => entry.Kind switch
-    {
-        DiffKind.Same => null, // VerifyOnly with default scope ignores matching files
-        DiffKind.OnlyInLeft => Report(entry, entry.Left!, ActionReason.MissingRight),
-        DiffKind.OnlyInRight => Report(entry, entry.Right!, ActionReason.MissingLeft),
-        DiffKind.Different => Report(entry, entry.Left!, ReasonForDifferent(entry)),
-        DiffKind.Unstable => UnstableReport(entry),
-        DiffKind.NameConflict => NameConflictReport(entry),
-        _ => null
-    };
 
     // Placeholder ActionId — final IDs are assigned during the foreach loop in Generate().
     private const string PlaceholderId = "";
@@ -123,29 +112,26 @@ public sealed class OneWayPlanGenerator
             ExpectedDestinationChecksumAlgorithm = destination?.ChecksumAlgorithm
         };
 
-    private static SyncAction Report(DiffEntry entry, ManifestFileEntry file, ActionReason reason) =>
+    private static SyncAction Skip(DiffEntry entry, ManifestFileEntry file, ActionReason reason) =>
         new()
         {
             ActionId = PlaceholderId,
             RelativePath = entry.RelativePath,
-            Type = SyncActionType.Report,
+            Type = SyncActionType.Skip,
             Reason = reason,
+            Approval = PlanActionApproval.Ignore,
             ExpectedSizeBytes = file.SizeBytes,
             ExpectedLastModifiedUtc = file.LastModifiedUtc,
             ExpectedChecksum = file.Checksum,
             ExpectedChecksumAlgorithm = file.ChecksumAlgorithm
         };
 
-    private static SyncAction UnstableReport(DiffEntry entry) =>
-        Report(entry, entry.Left ?? entry.Right!, ActionReason.Unstable);
-
-    private static SyncAction NameConflictReport(DiffEntry entry)
+    private static SyncAction NameConflict(DiffEntry entry)
     {
         var source = entry.Left ?? entry.Right!;
         var side = entry.Left is not null ? "left" : "right";
-        return Report(entry, source, ActionReason.NameConflict) with
+        return Skip(entry, source, ActionReason.NameConflict) with
         {
-            Approval = PlanActionApproval.Ignore,
             Message = ManifestNameConflictClassifier.MessageForSide(side)
         };
     }

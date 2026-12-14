@@ -14,15 +14,16 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
     public TwoWayResolution[] ReuseChoices(SyncPlan previous, SyncPlan current)
     {
         var oldRows = previous.Actions.ToDictionary(row => RowKey(row));
-        var reusable = new Dictionary<(RelativeFilePath Path, bool IsDirectory), TwoWayChoice>();
+        var reusable = new Dictionary<(RelativeFilePath Path, bool IsDirectory), TwoWayResolution>();
+        var previousChoices = previous.TwoWayReview!.Resolutions.ToDictionary(
+            item => (item.Path.ToUpperInvariant(), item.IsFolder));
         var displayedFolders = new HashSet<RelativeFilePath>();
         var foldersWithNewDecisions = new HashSet<RelativeFilePath>();
         foreach (var row in current.Actions)
         {
             var key = RowKey(row);
             AddFolderScope(key, displayedFolders);
-            if (oldRows.TryGetValue(key, out var old) && old.TwoWayReview?.Choice is { } choice &&
-                HasSameEffect(old, row, choice))
+            if (oldRows.TryGetValue(key, out var old) && ReusableChoice(old, row, key) is { } choice)
             {
                 reusable.Add(key, choice);
             }
@@ -42,8 +43,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                          !displayed.Contains(path) && (_left.Directories.Contains(path) != _right.Directories.Contains(path))))
             {
                 var key = (path, true);
-                if (oldRows.TryGetValue(key, out var old) && old.TwoWayReview?.Choice is { } choice &&
-                    HasSameEffect(old, old, choice))
+                if (oldRows.TryGetValue(key, out var old) && ReusableChoice(old, old, key) is { } choice)
                 {
                     AddFolderScope(key, displayedFolders);
                     reusable.Add(key, choice);
@@ -61,13 +61,21 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         {
             var path = choice.Path == "." ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(choice.Path);
             if (displayedFolders.Contains(path) && !foldersWithNewDecisions.Contains(path))
-                reusable.TryAdd((path, true), choice.Choice);
+                reusable.TryAdd((path, true), choice);
         }
 
         return reusable.Where(row => !row.Key.IsDirectory || !foldersWithNewDecisions.Contains(row.Key.Path))
             .OrderBy(row => row.Key.Path).ThenBy(row => row.Key.IsDirectory)
-            .Select(row => new TwoWayResolution(row.Key.Path.Value, row.Key.IsDirectory, row.Value))
+            .Select(row => row.Value)
             .ToArray();
+
+        TwoWayResolution? ReusableChoice(SyncAction old, SyncAction row, (RelativeFilePath Path, bool IsDirectory) key)
+        {
+            if (old.TwoWayReview?.Choice is not { } choice)
+                return null;
+            var retained = previousChoices.GetValueOrDefault((key.Path.Value.ToUpperInvariant(), key.IsDirectory))?.RetainedChoice;
+            return HasSameEffect(old, row, retained ?? choice) ? new(key.Path.Value, key.IsDirectory, choice, retained) : null;
+        }
     }
 
     public static TwoWayResolution[] KeepVisibleChoices(SyncPlan plan, IReadOnlyList<TwoWayResolution> choices)
@@ -144,24 +152,27 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             }
 
             var resolution = Classify(path, left, right);
-            var choice = ChoiceFor(path, isFolder: false, choices);
-            var useDefault = _metadata.Defaults is not null && (choice is null or TwoWayChoice.Skip);
-            var source = choice is null or TwoWayChoice.TwoWay
+            var selection = ChoiceFor(path, isFolder: false, choices);
+            var skipped = selection?.Choice == TwoWayChoice.Skip;
+            var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
+            var useDefault = _metadata.Defaults is not null && direction is null;
+            var source = direction is null or TwoWayChoice.TwoWay
                 ? resolution.AutomaticSource
-                : ResolveFileDirection(choice, left, right);
+                : ResolveFileDirection(direction, left, right);
             if (useDefault)
                 source = _metadata.Defaults!.Mode.SourceSide();
-            var tie = choice == TwoWayChoice.KeepLastModified && source is null;
-            var action = FileAction(path, left, right, resolution, source, choice, tie);
+            var tie = direction == TwoWayChoice.KeepLastModified && source is null;
+            var action = FileAction(path, left, right, resolution, source, selection?.Choice, tie);
             if (useDefault && action.Type == SyncActionType.Delete && !DefaultCanRemove())
             {
                 action = action with
                 {
-                    Type = SyncActionType.Report,
-                    Message = "The default direction keeps this file on the side where it exists."
+                    Type = SyncActionType.Skip,
+                    Approval = PlanActionApproval.Ignore,
+                    Message = "This review has no approved removal for the file."
                 };
             }
-            if (choice == TwoWayChoice.Skip)
+            if (skipped)
                 action = action with { Approval = PlanActionApproval.Ignore };
             actions.Add(action);
             if (action.Type != SyncActionType.Delete || action.Approval == PlanActionApproval.Ignore)
@@ -181,10 +192,12 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                 continue;
 
             var existing = left ? EndpointSide.Left : EndpointSide.Right;
-            var choice = ChoiceFor(path, isFolder: true, choices);
+            var selection = ChoiceFor(path, isFolder: true, choices);
+            var skipped = selection?.Choice == TwoWayChoice.Skip;
+            var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
             var defaultSource = DefaultDirectorySource(path, existing);
             var needed = (left ? rightNeeds : leftNeeds).Contains(path);
-            var useDefault = _metadata.Defaults is not null && (choice is null or TwoWayChoice.Skip);
+            var useDefault = _metadata.Defaults is not null && direction is null;
             if (useDefault)
             {
                 if (_metadata.Defaults!.DeletePolicy != DeletePolicy.Delete && !needed)
@@ -193,7 +206,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                 if (!needed && defaultSource != existing && !DefaultCanRemove())
                     continue;
             }
-            var source = Direction(choice) ?? (choice == TwoWayChoice.KeepLastModified ? existing : defaultSource);
+            var source = Direction(direction) ?? (direction == TwoWayChoice.KeepLastModified ? existing : defaultSource);
             if (needed)
                 source = existing;
             if (keep.Contains(path))
@@ -207,20 +220,20 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             }
 
             var creates = source == existing;
-            var skipped = choice == TwoWayChoice.Skip && !needed;
+            skipped &= !needed;
             if (creates || source is null || skipped)
                 KeepParents(path, keep);
             actions.Add(new SyncAction
             {
                 ActionId = Id(path, isFolder: true),
                 RelativePath = path,
-                Type = source is null ? SyncActionType.Report :
+                Type = source is null ? SyncActionType.Conflict :
                     creates ? SyncActionType.CreateDirectory : SyncActionType.RemoveEmptyDirectory,
                 Reason = existing.Opposite().MissingReason(),
                 Approval = skipped ? PlanActionApproval.Ignore : PlanActionApproval.Process,
                 Message = source is null ? "This folder was added inside a tree deleted on the other side. Choose a direction." :
                     creates ? "The receiving side needs this folder." : "Remove this folder after its approved contents are settled.",
-                TwoWayReview = new(source, source is null, true, choice, $"directory:{existing}:{defaultSource}")
+                TwoWayReview = new(source, source is null, true, selection?.Choice, $"directory:{existing}:{defaultSource}")
             });
         }
 
@@ -328,7 +341,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
     }
 
     private static SyncActionType FileActionType(EndpointSide? source, ManifestFileEntry? from, ManifestFileEntry? to) =>
-        source is null ? SyncActionType.Report : from is null ? SyncActionType.Delete :
+        source is null ? SyncActionType.Conflict : from is null ? SyncActionType.Delete :
         to is null ? SyncActionType.CopyNew : SyncActionType.CopyOverwrite;
 
     private static EndpointSide? ResolveFileDirection(
@@ -355,25 +368,27 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         _ => null
     };
 
-    private Dictionary<(RelativeFilePath Path, bool IsFolder), TwoWayChoice> ReadChoices(
+    private static Dictionary<(RelativeFilePath Path, bool IsFolder), TwoWayResolution> ReadChoices(
         IReadOnlyList<TwoWayResolution> resolutions, IReadOnlyList<RelativeFilePath> files, IReadOnlyList<RelativeFilePath> dirs)
     {
-        var choices = new Dictionary<(RelativeFilePath, bool), TwoWayChoice>();
+        var choices = new Dictionary<(RelativeFilePath, bool), TwoWayResolution>();
         var filePaths = files.ToHashSet();
         var directoryPaths = dirs.ToHashSet();
         foreach (var resolution in resolutions)
         {
             var path = resolution.IsFolder && resolution.Path == "." ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(resolution.Path);
             if (!(resolution.IsFolder ? directoryPaths : filePaths).Contains(path) ||
-                !Enum.IsDefined(resolution.Choice) || resolution.Choice == TwoWayChoice.Skip && _metadata.Defaults is null ||
-                !choices.TryAdd((path, resolution.IsFolder), resolution.Choice))
+                !Enum.IsDefined(resolution.Choice) ||
+                resolution.RetainedChoice is { } retained &&
+                    (resolution.Choice != TwoWayChoice.Skip || retained == TwoWayChoice.Skip || !Enum.IsDefined(retained)) ||
+                !choices.TryAdd((path, resolution.IsFolder), resolution))
                 throw new WizardEngineValidationException("invalid-two-way-choice", $"The Review choice for '{path}' is invalid or duplicated.");
         }
         return choices;
     }
 
-    private static TwoWayChoice? ChoiceFor(RelativeFilePath path, bool isFolder,
-        Dictionary<(RelativeFilePath, bool), TwoWayChoice> choices)
+    private static TwoWayResolution? ChoiceFor(RelativeFilePath path, bool isFolder,
+        Dictionary<(RelativeFilePath, bool), TwoWayResolution> choices)
     {
         if (!isFolder && choices.TryGetValue((path, false), out var fileChoice))
             return fileChoice;

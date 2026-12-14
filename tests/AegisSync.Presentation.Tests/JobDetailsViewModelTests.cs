@@ -1140,7 +1140,7 @@ public sealed class JobDetailsViewModelTests
         RightRoot = "R",
         Summary = new RunReportSummary
         {
-            Planned = 1, Finalized = 1, Skipped = 0, Failed = 0, VerificationFailed = 0, Reported = 0
+            Planned = 1, Finalized = 1, Skipped = 0, Failed = 0, VerificationFailed = 0
         }
     };
 }

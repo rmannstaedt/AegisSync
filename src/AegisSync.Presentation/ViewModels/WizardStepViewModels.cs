@@ -14,7 +14,7 @@ public sealed class WizardPair
     public string? RightEndpointId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.OneWayLeftToRight;
     public CompareMode CompareMode { get; init; } = CompareMode.Checksum;
-    public DeletePolicy DeletePolicy { get; init; } = DeletePolicy.ReportOnly;
+    public DeletePolicy DeletePolicy { get; init; } = DeletePolicy.Ignore;
     public string? ProfilePath { get; init; }
 }
 
@@ -155,9 +155,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
             RightPath = rightPath ?? "",
             SyncMode = SyncMode,
             CompareMode = CompareMode,
-            DeletePolicy = SelectedFolderPair is null && SyncMode.IsOneWay()
-                ? DeletePolicy.Delete
-                : DeletePolicy.ReportOnly,
+            DeletePolicy = DeletePolicies.ForSavedPair(SyncMode),
             ProfilePath = SelectedProfile?.Path
         };
     }
@@ -243,6 +241,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
 
     private void AddProfilePair(ProfileSummaryDto summary, FolderPairDto pair)
     {
+        var mode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight;
         JobPairs.Add(new WizardPair
         {
             Id = pair.Id,
@@ -252,9 +251,9 @@ public partial class FolderPairsStepViewModel : ObservableObject
             LeftEndpointId = pair.LeftEndpointId,
             RightEndpointId = pair.RightEndpointId,
             ProfilePath = summary.Path,
-            SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight,
+            SyncMode = mode,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum,
-            DeletePolicy = Enum.TryParse<DeletePolicy>(pair.DeletePolicy, ignoreCase: true, out var policy) ? policy : DeletePolicy.ReportOnly
+            DeletePolicy = DeletePolicies.ForSavedPair(mode)
         });
     }
 
@@ -1923,19 +1922,27 @@ public partial class PlanReviewStepViewModel : ObservableObject
         LoadCombined([new SyncPlanReviewSource(0, null, "Folder pair", plan)]);
     }
 
-    public void LoadCombined(IReadOnlyList<SyncPlanReviewSource> sources)
+    public void LoadCombined(IReadOnlyList<SyncPlanReviewSource> sources, bool retainView = false)
     {
+        var reason = ReasonFilter;
         Review.Load(sources);
         Plan = Review.Plans.Count == 1 ? Review.Plans[0].Plan : null;
         ClearActions();
         foreach (var action in Review.Actions)
             AddAction(action);
-        _collapsedTreeFolders.Clear();
         ReloadReasonFilters();
-        FilterText = null;
-        TypeFilter = "All";
-        ApprovalFilter = "All";
-        ReasonFilter = "All";
+        if (retainView)
+        {
+            ReasonFilter = ReasonFilters.Any(filter => filter.Value == reason) ? reason : "All";
+        }
+        else
+        {
+            _collapsedTreeFolders.Clear();
+            FilterText = null;
+            TypeFilter = "All";
+            ApprovalFilter = "All";
+            ReasonFilter = "All";
+        }
         RefreshSafetyWarning();
         PreparationWarningText = null;
         ExecutionBlockText = null;
@@ -2095,7 +2102,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public int CopyNewCount => CountType("CopyNew");
     public int CopyOverwriteCount => CountType("CopyOverwrite");
     public int VerifyCount => CountType("Verify");
-    public int ReportCount => CountType("Report");
     public int FilteredCount => FilteredActions.Count;
     public long FilteredBytes => FilteredActions.Sum(a => a.ExpectedSizeBytes ?? 0);
     public int ProcessCount => FilteredActions.Count(a => string.Equals(a.Approval, "Process", StringComparison.OrdinalIgnoreCase));
@@ -2135,7 +2141,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public bool CollapseSelectedFolder()
     {
-        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header)
+        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel { CanExpand: true } header)
             return false;
 
         if (!header.IsExpanded)
@@ -2148,7 +2154,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public bool ExpandSelectedFolderAndDescendants()
     {
-        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header)
+        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel { CanExpand: true } header)
             return false;
 
         var changed = false;
@@ -2217,7 +2223,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         UpdateRunExecutionProgress(current, current ?? _displayedRunExecutionProgress);
     }
 
-    private IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
+    internal IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
     {
         var target = row.Target;
         if (!target.IsFolder)
@@ -2440,7 +2446,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void ClearReviewRows()
     {
-        foreach (var row in ReviewRows.OfType<FileSyncRowViewModel>())
+        foreach (var row in ReviewRows)
             row.DetachActionNotifications();
         ReviewRows.Clear();
     }
@@ -2465,7 +2471,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
             node.PlanKey.LeftRoot,
             node.PlanKey.RightRoot,
             node.RelativeFolderPath,
-            node.PlanKey.IsRightToLeft);
+            node.DirectoryAction?.IsRightToLeft ?? node.PlanKey.IsRightToLeft);
 
         ReviewRows.Add(new FolderTreeHeaderRowViewModel(
             node.FolderKey,
@@ -2482,7 +2488,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
             ToggleTreeFolder,
             node.PlanKey.IsRightToLeft,
             node.PlanKey.PlanIndex,
-            descendants.Any(action => action.IsTwoWay)));
+            descendants.Any(action => action.IsTwoWay),
+            canExpand: node.DirectActions.Count > 0 || node.Children.Count > 0,
+            action: node.DirectoryAction));
 
         if (!isExpanded)
             return;
@@ -2565,7 +2573,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
             CountIncludedType("CopyNew"),
             CountIncludedType("CopyOverwrite"),
             CountIncludedType("Verify"),
-            CountIncludedType("Report"),
             IncludedBytes,
             CountIncludedType("Delete") + CountIncludedType("RemoveEmptyDirectory"),
             CountIncludedType("CreateDirectory"));
@@ -2592,7 +2599,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(CopyNewCount));
         OnPropertyChanged(nameof(CopyOverwriteCount));
         OnPropertyChanged(nameof(VerifyCount));
-        OnPropertyChanged(nameof(ReportCount));
         OnPropertyChanged(nameof(TypeFilters));
         OnPropertyChanged(nameof(FilteredCount));
         OnPropertyChanged(nameof(FilteredBytes));
@@ -2656,14 +2662,14 @@ public partial class PlanActionReviewViewModel : ObservableObject
         LeftRoot = identity?.LeftRoot ?? "";
         RightRoot = identity?.RightRoot ?? "";
         IsTwoWay = identity?.IsTwoWay == true;
-        AllowsSkip = !IsTwoWay || identity?.AllowsSkip == true;
+        AllowsSkip = !IsTwoWay || identity?.AllowsSkip == true || !action.NeedsResolution;
         ReviewedSourceSide = action.ReviewedSourceSide;
         NeedsResolution = action.NeedsResolution;
         IsTwoWayDirectory = action.IsTwoWayDirectory;
         TwoWayChoice = action.TwoWayChoice;
         IsRightToLeft = IsTwoWay ? ReviewedSourceSide == "Right" : identity?.IsRightToLeft ?? false;
-        // Reports carry metadata for the file being surfaced. Copy and mirror actions use execution roles.
-        var expectedOnRight = Type == "Report" && !IsTwoWay ? !LeftFileExists : IsRightToLeft;
+        // A diagnostic skip can carry metadata for whichever side contains the file.
+        var expectedOnRight = Type == "Skip" && !IsTwoWay ? !LeftFileExists : IsRightToLeft;
         var expected = (ExpectedSizeBytes, ExpectedLastModifiedUtc, ExpectedChecksum, ExpectedChecksumAlgorithm);
         var destination = (ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc,
             ExpectedDestinationChecksum, ExpectedDestinationChecksumAlgorithm);
@@ -2698,6 +2704,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string? ReviewedSourceSide { get; }
     public bool NeedsResolution { get; }
     public bool IsTwoWayDirectory { get; }
+    internal bool IsDirectoryAction => IsTwoWayDirectory ||
+        Type is nameof(SyncActionType.CreateDirectory) or nameof(SyncActionType.RemoveEmptyDirectory);
     public string? TwoWayChoice { get; }
     public string DestinationRoot => IsRightToLeft ? LeftRoot : RightRoot;
     internal string DestinationSideLabel => IsRightToLeft ? "left" : "right";
@@ -2708,7 +2716,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightFullPath => RightFileExists ? CombineForDisplay(RightRoot, RelativePath) : "<not present>";
     public string PlannedLeftFullPath => RelativePath == "." ? LeftRoot : CombineForDisplay(LeftRoot, RelativePath);
     public string PlannedRightFullPath => RelativePath == "." ? RightRoot : CombineForDisplay(RightRoot, RelativePath);
-    public string FileKindLabel => Type is "CreateDirectory" or "RemoveEmptyDirectory" ? "Folder" : GetFileKindLabel(_fileName);
+    public string FileKindLabel => IsDirectoryAction ? "Folder" : GetFileKindLabel(_fileName);
     public bool IsMirrorAction => Type is "Delete" or "CreateDirectory" or "RemoveEmptyDirectory";
     public bool IsMirrorRemoval => Type is "Delete" or "RemoveEmptyDirectory";
     public bool LeftFileExists => IsTwoWay && NeedsResolution && !IsTwoWayDirectory ? ExpectedSizeBytes.HasValue :
@@ -2754,11 +2762,11 @@ public partial class PlanActionReviewViewModel : ObservableObject
     }
     public string OperationGlyph => Type switch
     {
-        "CopyNew" or "CopyOverwrite" => IsRightToLeft ? "<-" : "->",
+        "CopyNew" or "CopyOverwrite" or "CreateDirectory" => IsRightToLeft ? "<-" : "->",
         "Verify" => "OK",
         "Delete" or "RemoveEmptyDirectory" => "×",
-        "CreateDirectory" => "+",
-        _ => "!"
+        "Conflict" => "?",
+        _ => "—"
     };
     public string OperationLabel => NeedsResolution ? "Choose a direction" : Type switch
     {
@@ -2768,7 +2776,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "Delete" => $"Remove {DestinationSideLabel}-only file",
         "CreateDirectory" => $"Create folder on the {DestinationSideLabel}",
         "RemoveEmptyDirectory" => $"Remove {DestinationSideLabel}-only folder if empty",
-        _ => "Report"
+        _ => "Skip"
     };
     public string OperationToolTip => $"{OperationLabel}. Open the action menu for the selected rows.";
 
@@ -2830,7 +2838,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
                     ? ManifestNameConflictClassifier.BaseMessage
                     : Message,
             "Same" =>
-                "This file appears to match on both sides. It is shown because the current plan includes verification or reporting for matching files.",
+                "This file appears to match on both sides.",
             _ =>
                 $"The compare step classified this file as: {ReasonLabel}."
         };
@@ -2841,8 +2849,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 $"Run approves removal from the {DestinationSideLabel}. The destination endpoint uses the Recycle Bin when available and permanently deletes files it cannot recycle.",
             ("RemoveEmptyDirectory", _) =>
                 $"Run approves removal of this {DestinationSideLabel}-only folder once it is empty.",
-            ("Report", "MissingLeft" or "MissingRight") =>
-                "The run records this difference and keeps the existing file in place.",
+            ("Skip", "MissingLeft" or "MissingRight") =>
+                "This item is skipped. Choose a direction in Review to approve an operation.",
             (_, "SyncConflict") =>
                 "Resolve the conflict before allowing AegisSync to choose a side automatically.",
             (_, "Unstable") =>

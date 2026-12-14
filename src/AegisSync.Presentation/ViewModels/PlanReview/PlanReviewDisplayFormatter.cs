@@ -10,7 +10,6 @@ internal static class PlanReviewDisplayFormatter
         int copyNewCount,
         int copyOverwriteCount,
         int verifyCount,
-        int reportCount,
         long includedBytes,
         int removalCount = 0,
         int directoryCreationCount = 0)
@@ -25,7 +24,6 @@ internal static class PlanReviewDisplayFormatter
             $"Copy new={copyNewCount:N0}  ·  " +
             $"Overwrite={copyOverwriteCount:N0}  ·  " +
             $"Verify={verifyCount:N0}  ·  " +
-            $"Report={reportCount:N0}  ·  " +
             $"{mirrorText}data≈{FormatDisplayBytes(includedBytes)}";
     }
 

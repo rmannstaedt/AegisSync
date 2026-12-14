@@ -16,20 +16,26 @@ internal readonly record struct ReviewTarget(int PlanIndex, string Path, bool Is
         new(planIndex, string.IsNullOrEmpty(path) ? "." : path, true);
 
     public static ReviewTarget FromAction(PlanActionReviewViewModel action) =>
-        new(action.PlanIndex, action.RelativePath, action.IsTwoWayDirectory ||
-            action.Type is nameof(SyncActionType.CreateDirectory) or nameof(SyncActionType.RemoveEmptyDirectory));
+        new(action.PlanIndex, action.RelativePath, action.IsDirectoryAction);
 }
 
 // Projects sync plan into a row for WPF binding.
 public abstract partial class SyncPlanRowViewModel : ObservableObject
 {
+    protected SyncPlanRowViewModel(PlanActionReviewViewModel? action = null)
+    {
+        Action = action;
+        if (action is not null)
+            action.PropertyChanged += OnActionPropertyChanged;
+    }
+
     internal abstract ReviewTarget Target { get; }
     public abstract SyncPlanRowKind Kind { get; }
 
     public bool IsFile => Kind == SyncPlanRowKind.File;
     public bool IsFolderTreeHeader => Kind == SyncPlanRowKind.FolderTreeHeader;
     public bool IsStructuralRow => IsFolderTreeHeader;
-    public virtual PlanActionReviewViewModel? Action => null;
+    public virtual PlanActionReviewViewModel? Action { get; }
     public virtual string RelativePath => "";
     public virtual string FolderDisplayName => "";
     public virtual string FolderContextText => "";
@@ -47,7 +53,10 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string ContainingFolderDisplayName => "";
     public virtual string HoverInfoText => "";
     public virtual bool IsRightToLeft => false;
+    public virtual bool IsFolderMissingOnLeft => false;
     public virtual bool IsFolderMissingOnRight => false;
+    public virtual bool ShowRightFolderCell => IsFolderMissingOnRight;
+    public string LeftFolderPresenceText => IsFolderMissingOnLeft ? "<not present>" : FolderDisplayName;
     public virtual string RightFolderPresenceText => IsFolderMissingOnRight
         ? IsRightToLeft ? "<no reviewed items>" : "<not present>"
         : "";
@@ -69,8 +78,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual bool UseCompactPathRow => false;
     public virtual string ReasonLabel => "";
     public virtual string ReasonHoverInfoText => "";
-    public virtual string StateLabel => "";
-    public virtual string StateHoverInfoText => "";
+    public virtual string StateLabel => Action?.StateLabel ?? "";
+    public virtual string StateHoverInfoText => Action?.StateHoverInfoText ?? "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
     public virtual bool CanEditInclusion => Action?.AllowsSkip != false;
@@ -92,6 +101,40 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     {
         get => false;
         set { }
+    }
+
+    internal void DetachActionNotifications()
+    {
+        if (Action is { } action)
+            action.PropertyChanged -= OnActionPropertyChanged;
+    }
+
+    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlanActionReviewViewModel.ExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionMessage)
+            or nameof(PlanActionReviewViewModel.ExecutionRelativePath)
+            or nameof(PlanActionReviewViewModel.HasExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionStateText)
+            or nameof(PlanActionReviewViewModel.ExecutionStateTone)
+            or nameof(PlanActionReviewViewModel.ExecutionToolTip)
+            or nameof(PlanActionReviewViewModel.ShowStateProgressBar)
+            or nameof(PlanActionReviewViewModel.StateProgressPercent)
+            or nameof(PlanActionReviewViewModel.StateLabel)
+            or nameof(PlanActionReviewViewModel.StateHoverInfoText))
+        {
+            OnPropertyChanged(nameof(HasExecutionState));
+            OnPropertyChanged(nameof(ExecutionState));
+            OnPropertyChanged(nameof(ExecutionStateText));
+            OnPropertyChanged(nameof(ExecutionStateTone));
+            OnPropertyChanged(nameof(ExecutionToolTip));
+            OnPropertyChanged(nameof(ShowStateProgressBar));
+            OnPropertyChanged(nameof(StateProgressPercent));
+            OnPropertyChanged(nameof(StateLabel));
+            OnPropertyChanged(nameof(StateHoverInfoText));
+            OnPropertyChanged(nameof(OperationToolTip));
+            OnPropertyChanged(nameof(HoverInfoText));
+        }
     }
 
     private string BuildMissingRightFolderHoverInfo()
@@ -123,35 +166,42 @@ public sealed class FolderSummary
         IReadOnlyCollection<PlanActionReviewViewModel> allActions,
         int childFolderCount = 0)
     {
-        DirectFiles = directActions.Count;
-        TotalFiles = allActions.Count;
+        DirectFiles = directActions.Count(action => !action.IsDirectoryAction);
+        TotalFiles = allActions.Count(action => !action.IsDirectoryAction);
+        TotalActions = allActions.Count;
         ChildFolders = childFolderCount;
-        IncludedFiles = allActions.Count(a => a.IsIncluded);
-        SkippedFiles = allActions.Count(a => a.IsSkipped);
+        IncludedFiles = allActions.Count(a => a.IsIncluded && !a.IsDirectoryAction);
+        SkippedFiles = allActions.Count(a => a.IsSkipped && !a.IsDirectoryAction);
+        IncludedActions = allActions.Count(a => a.IsIncluded);
+        SkippedActions = allActions.Count(a => a.IsSkipped);
         CopyNew = CountType(allActions, "CopyNew");
         CopyOverwrite = CountType(allActions, "CopyOverwrite");
         Verify = CountType(allActions, "Verify");
-        Report = CountType(allActions, "Report");
         HasUnresolvedChoices = allActions.Any(action => action.NeedsResolution);
         AllowsSkip = allActions.All(action => action.AllowsSkip);
-        UsesLeftSide = allActions.Any(action => action.ReviewedSourceSide == "Left");
-        UsesRightSide = allActions.Any(action => action.ReviewedSourceSide == "Right");
+        UsesLeftSide = allActions.Any(action => HasDirection(action, "Left"));
+        UsesRightSide = allActions.Any(action => HasDirection(action, "Right"));
         IncludedBytes = allActions
             .Where(a => a.IsIncluded)
             .Sum(a => a.ExpectedSizeBytes ?? 0);
         HasRightSideEntries = allActions.Any(a => a.RightFileExists);
+
+        static bool HasDirection(PlanActionReviewViewModel action, string side) =>
+            action.IsIncluded && action.ReviewedSourceSide == side;
     }
 
     public int DirectFiles { get; }
     public bool AllowsSkip { get; }
     public int TotalFiles { get; }
+    public int TotalActions { get; }
+    public int IncludedActions { get; }
+    public int SkippedActions { get; }
     public int ChildFolders { get; }
     public int IncludedFiles { get; }
     public int SkippedFiles { get; }
     public int CopyNew { get; }
     public int CopyOverwrite { get; }
     public int Verify { get; }
-    public int Report { get; }
     public bool HasUnresolvedChoices { get; }
     public bool UsesLeftSide { get; }
     public bool UsesRightSide { get; }
@@ -169,7 +219,7 @@ public sealed class FolderSummary
     public string ToDetailedText() =>
         $"{FormatCount(TotalFiles, "file")} · {DirectFiles:N0} direct · {FormatCount(ChildFolders, "folder")} · " +
         $"{IncludedFiles:N0} included · {SkippedFiles:N0} skipped · Copy new={CopyNew:N0} · " +
-        $"Overwrite={CopyOverwrite:N0} · Verify={Verify:N0} · Report={Report:N0} · {FormatDisplayBytes(IncludedBytes)}";
+        $"Overwrite={CopyOverwrite:N0} · Verify={Verify:N0} · {FormatDisplayBytes(IncludedBytes)}";
 
     private static int CountType(IEnumerable<PlanActionReviewViewModel> actions, string type) =>
         actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
@@ -211,7 +261,9 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         Action<string> toggleFolder,
         bool isRightToLeft = false,
         int planIndex = 0,
-        bool isTwoWay = false)
+        bool isTwoWay = false,
+        bool canExpand = true,
+        PlanActionReviewViewModel? action = null) : base(action)
     {
         FolderKey = folderKey;
         RelativeFolderPath = relativeFolderPath;
@@ -222,12 +274,13 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         FullReviewFolderPathText = fullReviewFolderPathText;
         FullReviewRightFolderPathText = fullReviewRightFolderPathText;
         Depth = depth;
-        IsExpanded = isExpanded;
+        IsExpanded = isExpanded && canExpand;
+        CanExpand = canExpand;
         Summary = summary;
-        IsRightToLeft = isTwoWay ? summary.UsesRightSide && !summary.UsesLeftSide : isRightToLeft;
+        IsRightToLeft = action?.IsRightToLeft ?? (isTwoWay ? summary.UsesRightSide && !summary.UsesLeftSide : isRightToLeft);
         PlanIndex = planIndex;
         IsTwoWay = isTwoWay;
-        ToggleExpandedCommand = new RelayCommand(() => toggleFolder(FolderKey));
+        ToggleExpandedCommand = new RelayCommand(() => toggleFolder(FolderKey), () => CanExpand);
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.FolderTreeHeader;
@@ -238,6 +291,7 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public bool IsTwoWay { get; }
     public override bool CanEditInclusion => Summary.AllowsSkip;
     public override int Depth { get; }
+    public bool CanExpand { get; }
     public bool IsExpanded { get; }
     public FolderSummary Summary { get; }
     public IRelayCommand ToggleExpandedCommand { get; }
@@ -251,30 +305,44 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
-    public override string Type => IsTwoWay
-        ? Summary.HasUnresolvedChoices ? "Unresolved" :
-            Summary.UsesLeftSide && Summary.UsesRightSide ? "MixedDirection" : nameof(SyncActionType.CopyNew)
-        : Summary.TotalFiles > 0 && Summary.Report == Summary.TotalFiles
-            ? nameof(SyncActionType.Report) : nameof(SyncActionType.CopyNew);
+    public override string Type => IsTwoWay && !Summary.HasUnresolvedChoices && Summary.UsesLeftSide && Summary.UsesRightSide
+        ? "MixedDirection"
+        : Action is { } action
+        ? action.NeedsResolution ? "Unresolved" : action.Type
+        : IsTwoWay
+        ? Summary.HasUnresolvedChoices ? "Unresolved" : nameof(SyncActionType.CopyNew)
+        : Summary.TotalActions > 0 && Summary.IncludedActions == 0
+            ? nameof(SyncActionType.Skip) : nameof(SyncActionType.CopyNew);
     public override bool IsRightToLeft { get; }
-    public override string OperationToolTip => IsTwoWay
+    public override string OperationLabel => Action?.OperationLabel ?? "";
+    public override string OperationToolTip => Type == "MixedDirection"
+        ? "This folder contains actions in both directions. Open the action menu for the selected rows."
+        : Action?.OperationToolTip ?? (IsTwoWay
         ? "Open the action menu to choose a direction for this folder's differences."
-        : "Open the action menu for the planned items shown in this folder.";
+        : "Open the action menu for the planned items in this folder.");
     public override bool IsIncluded
     {
-        get => Summary.TotalFiles > 0 && Summary.IncludedFiles == Summary.TotalFiles;
+        get => Action?.IsIncluded ?? (Summary.TotalActions > 0 && Summary.IncludedActions == Summary.TotalActions);
         set { }
     }
     public override bool IsSkipped
     {
-        get => Summary.TotalFiles > 0 && Summary.SkippedFiles == Summary.TotalFiles;
+        get => Action?.IsSkipped ?? (Summary.TotalActions > 0 && Summary.SkippedActions == Summary.TotalActions);
         set { }
     }
-    public override bool IsFolderMissingOnRight => Summary.TotalFiles > 0 && !Summary.HasRightSideEntries;
+    public override bool IsFolderMissingOnLeft => Action is { LeftFileExists: false };
+    public override bool IsFolderMissingOnRight =>
+        Action is { } action ? !action.RightFileExists : Summary.TotalActions > 0 && !Summary.HasRightSideEntries;
+    public override bool ShowRightFolderCell => Action is not null || base.ShowRightFolderCell;
+    public override string RightFolderPresenceText => Action is { RightFileExists: true }
+        ? RelativeFolderPath.Length == 0 ? ReviewRightFolderPathText : FolderDisplayName
+        : Action is not null ? "<not present>" : base.RightFolderPresenceText;
+    public override string RightFolderHoverInfoText => Action is null ? base.RightFolderHoverInfoText : HoverInfoText;
     public override string TreePrefix => BuildTreePrefix(Depth);
     public override string TreeToggleGlyph => IsExpanded ? "v" : ">";
-    public override string HoverInfoText =>
-        $"{FolderDisplayName}{Environment.NewLine}{FolderContextText}{Environment.NewLine}{Summary.ToDetailedText()}";
+    public override string HoverInfoText => Action is { } action
+        ? $"{FolderDisplayName}{Environment.NewLine}{FolderContextText}{Environment.NewLine}{action.OperationLabel}{Environment.NewLine}{Summary.ToDetailedText()}"
+        : $"{FolderDisplayName}{Environment.NewLine}{FolderContextText}{Environment.NewLine}{Summary.ToDetailedText()}";
 
     internal static string BuildTreePrefix(int depth) =>
         depth <= 0 ? "" : string.Concat(Enumerable.Repeat("|  ", depth));
@@ -287,17 +355,15 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         PlanActionReviewViewModel action,
         string containingFolderDisplayName = "",
         int depth = 0,
-        bool useCompactPathRow = false)
+        bool useCompactPathRow = false) : base(action)
     {
-        Action = action;
         ContainingFolderDisplayName = containingFolderDisplayName;
         Depth = depth;
         UseCompactPathRow = useCompactPathRow;
-        Action.PropertyChanged += OnActionPropertyChanged;
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.File;
-    public override PlanActionReviewViewModel Action { get; }
+    public override PlanActionReviewViewModel Action => base.Action!;
     internal override ReviewTarget Target => ReviewTarget.FromAction(Action);
     public override int Depth { get; }
     public override string ContainingFolderDisplayName { get; }
@@ -321,8 +387,6 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override bool UseCompactPathRow { get; }
     public override string ReasonLabel => Action.ReasonLabel;
     public override string ReasonHoverInfoText => Action.ReasonHoverInfoText;
-    public override string StateLabel => Action.StateLabel;
-    public override string StateHoverInfoText => Action.StateHoverInfoText;
     public override string OperationLabel => Action.OperationLabel;
     public override string OperationToolTip => Action.OperationToolTip;
     public override string HoverInfoText => Action.BuildHoverInfoText(ContainingFolderDisplayName);
@@ -354,35 +418,6 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         OnPropertyChanged(nameof(StateLabel));
     }
 
-    internal void DetachActionNotifications() => Action.PropertyChanged -= OnActionPropertyChanged;
-
-    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(PlanActionReviewViewModel.ExecutionState)
-            or nameof(PlanActionReviewViewModel.ExecutionMessage)
-            or nameof(PlanActionReviewViewModel.ExecutionRelativePath)
-            or nameof(PlanActionReviewViewModel.HasExecutionState)
-            or nameof(PlanActionReviewViewModel.ExecutionStateText)
-            or nameof(PlanActionReviewViewModel.ExecutionStateTone)
-            or nameof(PlanActionReviewViewModel.ExecutionToolTip)
-            or nameof(PlanActionReviewViewModel.ShowStateProgressBar)
-            or nameof(PlanActionReviewViewModel.StateProgressPercent)
-            or nameof(PlanActionReviewViewModel.StateLabel)
-            or nameof(PlanActionReviewViewModel.StateHoverInfoText))
-        {
-            OnPropertyChanged(nameof(HasExecutionState));
-            OnPropertyChanged(nameof(ExecutionState));
-            OnPropertyChanged(nameof(ExecutionStateText));
-            OnPropertyChanged(nameof(ExecutionStateTone));
-            OnPropertyChanged(nameof(ExecutionToolTip));
-            OnPropertyChanged(nameof(ShowStateProgressBar));
-            OnPropertyChanged(nameof(StateProgressPercent));
-            OnPropertyChanged(nameof(StateLabel));
-            OnPropertyChanged(nameof(StateHoverInfoText));
-            OnPropertyChanged(nameof(OperationToolTip));
-            OnPropertyChanged(nameof(HoverInfoText));
-        }
-    }
 }
 
 // Identifies the plan and folder-pair context used to build a review projection.
@@ -480,7 +515,7 @@ public sealed record SyncPlanSummaryViewModel(
     int CopyNew,
     int CopyOverwrite,
     int Verify,
-    int Report,
+    int Skipped,
     long TotalCopyBytes)
 {
     public static SyncPlanSummaryViewModel Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
@@ -594,7 +629,7 @@ public partial class SyncPlanReviewViewModel : ObservableObject
             return modes[0] switch
             {
                 "OneWayLeftToRight" or "OneWayRightToLeft" => OneWayRunText(modes[0]),
-                "VerifyOnly" => "This verification run reports differences.",
+                "VerifyOnly" => "Verification run.",
                 "TwoWay" => "This is a two-way synchronisation run. Review every planned action carefully before approving.",
                 _ => $"Sync mode: {modes[0]}."
             };
@@ -603,10 +638,6 @@ public partial class SyncPlanReviewViewModel : ObservableObject
 
     private string OneWayRunText(string mode)
     {
-        if (Actions.Any(action => action.IsIncluded && action.Type == nameof(SyncActionType.Report)) &&
-            !Actions.Any(action => action.IsIncluded && action.Type != nameof(SyncActionType.Report)))
-            return "Run records the included items in the report without changing files.";
-
         var direction = PlanReviewDisplayFormatter.IsRightToLeft(mode) ? "right to left" : "left to right";
         return Actions.Any(action => action.IsIncluded && action.IsMirrorAction)
             ? $"Run applies the included mirror changes from {direction}."
@@ -640,7 +671,7 @@ public partial class SyncPlanReviewViewModel : ObservableObject
             CopyNew: _plans.Sum(p => p.Plan.CopyNew),
             CopyOverwrite: _plans.Sum(p => p.Plan.CopyOverwrite),
             Verify: _plans.Sum(p => p.Plan.Verify),
-            Report: _plans.Sum(p => p.Plan.Report),
+            Skipped: _plans.Sum(p => p.Plan.Skipped),
             TotalCopyBytes: _plans.Sum(p => p.Plan.TotalCopyBytes));
 
         OnPropertyChanged(nameof(Plans));
@@ -763,22 +794,23 @@ public sealed class SyncDecisionDetailsViewModel
         if (row is null)
             return null;
 
-        if (row is FileSyncRowViewModel fileRow)
+        if (row.Action is { } action)
         {
-            var action = fileRow.Action;
+            var isFolder = row.IsFolderTreeHeader;
             return new SyncDecisionDetailsViewModel(
-                action.FileName,
-                action.IsIncluded ? "Included in this run" : "Skipped for this run",
+                isFolder ? row.FolderDisplayName : action.FileName,
+                action.NeedsResolution ? "Direction required" : action.IsIncluded ? "Included in this run" : "Skipped for this run",
                 action.OperationLabel,
                 action.ReasonLabel,
-                string.IsNullOrWhiteSpace(fileRow.ContainingFolderDisplayName)
-                    ? (string.IsNullOrWhiteSpace(action.ParentPath) ? "Root folder" : action.ParentPath)
-                    : fileRow.ContainingFolderDisplayName,
+                isFolder ? row.FolderContextText :
+                    string.IsNullOrWhiteSpace(row.ContainingFolderDisplayName)
+                        ? (string.IsNullOrWhiteSpace(action.ParentPath) ? "Root folder" : action.ParentPath)
+                        : row.ContainingFolderDisplayName,
                 FormatDecisionPath(action.PlannedLeftFullPath, action.LeftFileExists),
                 FormatDecisionPath(action.PlannedRightFullPath, action.RightFileExists),
-                action.LeftMetadataText,
-                action.RightMetadataText,
-                action.DifferenceText);
+                isFolder ? "" : action.LeftMetadataText,
+                isFolder ? "" : action.RightMetadataText,
+                isFolder ? "" : action.DifferenceText);
         }
 
         var title = string.IsNullOrWhiteSpace(row.FolderDisplayName)

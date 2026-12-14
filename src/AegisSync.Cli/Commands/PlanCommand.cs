@@ -20,7 +20,7 @@ public static class PlanCommand
         };
         var modeOption = new Option<string>("--mode", [])
         {
-            Description = "Sync mode: oneway-lr | oneway-rl | verify-only.",
+            Description = "Sync mode: oneway-lr | oneway-rl.",
             Required = true
         };
         var compareOption = new Option<string>("--compare", [])
@@ -52,7 +52,7 @@ public static class PlanCommand
             var syncMode = ParseSyncMode(modeText);
             if (syncMode is null)
             {
-                Console.Error.WriteLine($"Unknown sync mode '{modeText}'. Use 'oneway-lr', 'oneway-rl', or 'verify-only'.");
+                Console.Error.WriteLine($"Unknown sync mode '{modeText}'. Use 'oneway-lr' or 'oneway-rl'. Use 'verify' to check both trees.");
                 return 1;
             }
             var compareMode = ParseCompareMode(compareText);
@@ -98,7 +98,6 @@ public static class PlanCommand
     {
         "oneway-lr" => SyncMode.OneWayLeftToRight,
         "oneway-rl" => SyncMode.OneWayRightToLeft,
-        "verify-only" => SyncMode.VerifyOnly,
         _ => null
     };
 

@@ -101,12 +101,9 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         IReadOnlyList<SyncAction> actions, CancellationToken cancellationToken)
     {
         var retainedParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Earlier beta builds could save a reported destination extra in an approved Mirror plan.
-        // Preserve the item's parent folders when executing or resuming that plan.
+        // A retained destination file also retains its parent folders.
         foreach (var retained in job.Plan.Actions.Where(action =>
-                     action.Approval == PlanActionApproval.Ignore && MirrorActions.IsRemoval(action) ||
-                     job.Plan.SyncMode.IsOneWay() && action.Type == SyncActionType.Report &&
-                     action.Reason == job.Plan.SourceSide.MissingReason()))
+                     action.Approval == PlanActionApproval.Ignore && MirrorActions.IsRemoval(action)))
         {
             var path = retained.RelativePath.Value;
             for (var index = path.LastIndexOf('/'); index >= 0; index = path.LastIndexOf('/'))

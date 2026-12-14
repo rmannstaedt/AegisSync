@@ -64,12 +64,10 @@ public sealed class ReportBuilder
         var summary = new RunReportSummary
         {
             Planned = job.Plan.Actions.Count,
-            Finalized = entries.Count(e => e.FinalState == ActionState.Finalized && e.Type != SyncActionType.Report),
+            Finalized = entries.Count(e => e.FinalState == ActionState.Finalized),
             Skipped = entries.Count(e => e.FinalState == ActionState.Skipped),
             Failed = entries.Count(e => e.FinalState == ActionState.Failed),
-            VerificationFailed = entries.Count(e => e.FinalState == ActionState.DestinationVerificationFailed),
-            Reported = entries.Count(e => e.Type == SyncActionType.Report
-                                          && e.FinalState == ActionState.Finalized)
+            VerificationFailed = entries.Count(e => e.FinalState == ActionState.DestinationVerificationFailed)
         };
 
         return (states, new RunReport

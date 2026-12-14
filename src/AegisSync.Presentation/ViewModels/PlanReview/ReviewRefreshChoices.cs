@@ -36,19 +36,8 @@ internal sealed class ReviewRefreshChoices
         _drafts.Where(entry => entry.Value.PreviousReview is not null)
             .ToDictionary(entry => entry.Key, entry => entry.Value.PreviousReview!, StringComparer.Ordinal);
 
-    public IReadOnlyList<TwoWayChoiceDto>? DirectionsFor(
-        WizardPair pair, IReadOnlyDictionary<string, IReadOnlyList<TwoWayChoiceDto>>? requested) =>
-        BoundDraft(pair) is { } draft
-            ? requested?.GetValueOrDefault(pair.Id) ?? (draft.IsDirectionalReview ? [] : null)
-            : null;
-
-    public IReadOnlyList<TwoWayChoiceDto> BuildDirectionRequest(string pairId, IEnumerable<TwoWayChoiceDto> changes)
-    {
-        var draft = _drafts[pairId];
-        var skipped = draft.Approvals?.Where(item => item.Value == nameof(PlanActionApproval.Ignore))
-            .Select(item => new TwoWayChoiceDto(item.Key.Item1.Value, item.Key.Item2, nameof(TwoWayChoice.Skip))) ?? [];
-        return skipped.Concat(changes).ToArray();
-    }
+    public IReadOnlyList<TwoWayChoiceDto>? DirectionsFor(WizardPair pair) =>
+        BoundDraft(pair)?.IsDirectionalReview == true ? [] : null;
 
     public void RetainBoundPairs(IReadOnlyList<WizardPair> pairs)
     {

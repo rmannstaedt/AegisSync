@@ -30,7 +30,7 @@ public class OneWayPlanGeneratorTests
         // Mirrors the Phase 2 manual-test fixture from the implementation plan:
         //   a.txt — present on both, different → CopyOverwrite (NewerLeft)
         //   b.txt — only on left              → CopyNew (MissingRight)
-        //   c.txt — only on right             → Report  (MissingLeft)   (no delete)
+        //   c.txt — only on right             → Skip    (MissingLeft)   (unbound draft)
         var aLeft  = Entry("a.txt", 10, T2);
         var aRight = Entry("a.txt", 10, T1);
         var bLeft  = Entry("b.txt", 5,  T1);
@@ -56,15 +56,15 @@ public class OneWayPlanGeneratorTests
         Assert.Equal(ActionReason.MissingRight, b.Reason);
 
         var c = plan.Actions.Single(x => x.RelativePath.Value == "c.txt");
-        Assert.Equal(SyncActionType.Report, c.Type);
+        Assert.Equal(SyncActionType.Skip, c.Type);
         Assert.Equal(ActionReason.MissingLeft, c.Reason);
     }
 
     [Fact]
-    public void Generate_OneWayLeftToRight_RightOnlyFile_IsReportNotCopyOrDelete()
+    public void Generate_UnboundLeftToRightPlan_RightOnlyFileIsSkipped()
     {
         // BR-DELETE-001 + BR-ONEWAY-003: a file only on the non-authoritative side must be
-        // surfaced as Report, never copied (would change left) or deleted (BR-DELETE-001).
+        // The unbound draft lacks the saved-pair evidence required for removal.
         var diff = BuildDiff(CompareMode.Fast,
             new DiffEntry(RelativeFilePath.Parse("only-right.txt"), DiffKind.OnlyInRight,
                 null, Entry("only-right.txt", 1, T1)));
@@ -72,7 +72,7 @@ public class OneWayPlanGeneratorTests
         var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
 
         var action = Assert.Single(plan.Actions);
-        Assert.Equal(SyncActionType.Report, action.Type);
+        Assert.Equal(SyncActionType.Skip, action.Type);
         Assert.Equal(ActionReason.MissingLeft, action.Reason);
     }
 
@@ -80,7 +80,7 @@ public class OneWayPlanGeneratorTests
     public void Generate_OneWayLeftToRight_AuthoritativeSideNeverTargeted()
     {
         // BR-ONEWAY-004: left side is never modified. We verify that the planner emits no
-        // action that would write to the left (CopyNew/CopyOverwrite target right; Report writes nothing).
+        // action that would write to the left (CopyNew/CopyOverwrite target right; Skip writes nothing).
         var diff = BuildDiff(CompareMode.Fast,
             new DiffEntry(RelativeFilePath.Parse("a.txt"), DiffKind.Different,
                 Entry("a.txt", 10, T2), Entry("a.txt", 10, T1)),
@@ -91,10 +91,10 @@ public class OneWayPlanGeneratorTests
 
         var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
 
-        // The valid types in OneWayLeftToRight: CopyNew/CopyOverwrite (target right), Report (no write).
+        // A manifest-only draft can copy files or leave them skipped.
         var validTypes = new HashSet<SyncActionType>
         {
-            SyncActionType.CopyNew, SyncActionType.CopyOverwrite, SyncActionType.Report
+            SyncActionType.CopyNew, SyncActionType.CopyOverwrite, SyncActionType.Skip
         };
         Assert.All(plan.Actions, a => Assert.Contains(a.Type, validTypes));
     }
@@ -111,7 +111,7 @@ public class OneWayPlanGeneratorTests
     }
 
     [Fact]
-    public void Generate_OneWayLeftToRight_UnstableFile_BecomesReport()
+    public void Generate_OneWayLeftToRight_UnstableFile_IsSkipped()
     {
         var diff = BuildDiff(CompareMode.Fast,
             new DiffEntry(RelativeFilePath.Parse("u.txt"), DiffKind.Unstable,
@@ -120,12 +120,12 @@ public class OneWayPlanGeneratorTests
 
         var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
         var action = Assert.Single(plan.Actions);
-        Assert.Equal(SyncActionType.Report, action.Type);
+        Assert.Equal(SyncActionType.Skip, action.Type);
         Assert.Equal(ActionReason.Unstable, action.Reason);
     }
 
     [Fact]
-    public void Generate_NameConflict_BecomesIgnoredReportAction()
+    public void Generate_NameConflict_IsSkipped()
     {
         var diff = BuildDiff(CompareMode.Fast,
             new DiffEntry(RelativeFilePath.Parse("Photo.jpg"), DiffKind.NameConflict,
@@ -134,7 +134,7 @@ public class OneWayPlanGeneratorTests
         var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
 
         var action = Assert.Single(plan.Actions);
-        Assert.Equal(SyncActionType.Report, action.Type);
+        Assert.Equal(SyncActionType.Skip, action.Type);
         Assert.Equal(ActionReason.NameConflict, action.Reason);
         Assert.Equal(PlanActionApproval.Ignore, action.Approval);
         Assert.Contains("Name conflict", action.Message);
@@ -233,29 +233,10 @@ public class OneWayPlanGeneratorTests
     }
 
     [Fact]
-    public void Generate_VerifyOnly_OnlyEmitsReportActions()
+    public void Generate_RejectsVerifyOnlyPlanGeneration()
     {
-        var diff = BuildDiff(CompareMode.Fast,
-            new DiffEntry(RelativeFilePath.Parse("a.txt"), DiffKind.Different,
-                Entry("a.txt", 10, T2), Entry("a.txt", 10, T1)),
-            new DiffEntry(RelativeFilePath.Parse("b.txt"), DiffKind.OnlyInLeft,
-                Entry("b.txt", 5, T1), null),
-            new DiffEntry(RelativeFilePath.Parse("c.txt"), DiffKind.OnlyInRight,
-                null, Entry("c.txt", 7, T1)));
-
-        var plan = BuildGenerator().Generate(diff, SyncMode.VerifyOnly, "L", "R");
-        Assert.All(plan.Actions, a => Assert.Equal(SyncActionType.Report, a.Type));
-    }
-
-    [Fact]
-    public void Generate_VerifyOnly_SameFiles_AreOmitted()
-    {
-        var diff = BuildDiff(CompareMode.Fast,
-            new DiffEntry(RelativeFilePath.Parse("equal.txt"), DiffKind.Same,
-                Entry("equal.txt", 10, T1), Entry("equal.txt", 10, T1)));
-
-        var plan = BuildGenerator().Generate(diff, SyncMode.VerifyOnly, "L", "R");
-        Assert.Empty(plan.Actions);
+        var diff = BuildDiff(CompareMode.Fast);
+        Assert.Throws<ArgumentException>(() => BuildGenerator().Generate(diff, SyncMode.VerifyOnly, "L", "R"));
     }
 
     [Fact]
@@ -287,7 +268,7 @@ public class OneWayPlanGeneratorTests
             },
             report =>
             {
-                Assert.Equal(SyncActionType.Report, report.Type);
+                Assert.Equal(SyncActionType.Skip, report.Type);
                 Assert.Equal(ActionReason.MissingRight, report.Reason);
             });
     }
@@ -344,7 +325,7 @@ public class OneWayPlanGeneratorTests
     public void Generate_GeneratesRunIdCandidate_WhenNotProvided()
     {
         var diff = BuildDiff(CompareMode.Fast);
-        var plan = BuildGenerator().Generate(diff, SyncMode.VerifyOnly, "L", "R");
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
         Assert.NotEmpty(plan.RunIdCandidate);
     }
 

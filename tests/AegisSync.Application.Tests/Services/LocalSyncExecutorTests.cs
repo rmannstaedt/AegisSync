@@ -139,7 +139,7 @@ public class LocalSyncExecutorTests
         Assert.False(fs.HasFile(@"C:\Right\a.txt"));
         var ev = Assert.Single(log.Events);
         Assert.Equal(ActionState.Skipped, ev.ToState);
-        Assert.Contains("Skipped by user", ev.Message);
+        Assert.Contains("Skipped", ev.Message);
     }
 
     [Fact]
@@ -399,14 +399,15 @@ public class LocalSyncExecutorTests
     }
 
     [Fact]
-    public async Task Execute_Report_LogsFinalizedWithoutIO()
+    public async Task Execute_SkippedExtra_PerformsNoIO()
     {
         var action = new SyncAction
         {
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("only-right.txt"),
-            Type = SyncActionType.Report,
-            Reason = ActionReason.MissingLeft
+            Type = SyncActionType.Skip,
+            Reason = ActionReason.MissingLeft,
+            Approval = PlanActionApproval.Ignore
         };
 
         var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
@@ -421,17 +422,17 @@ public class LocalSyncExecutorTests
         // Left side untouched.
         Assert.False(fs.HasFile(@"C:\Left\only-right.txt"));
         var last = log.Events[^1];
-        Assert.Equal(ActionState.Finalized, last.ToState);
+        Assert.Equal(ActionState.Skipped, last.ToState);
     }
 
     [Fact]
-    public async Task Execute_IgnoredReport_LogsSkipped()
+    public async Task Execute_IgnoredNameConflict_LogsSkipped()
     {
         var action = new SyncAction
         {
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("conflict.txt"),
-            Type = SyncActionType.Report,
+            Type = SyncActionType.Skip,
             Reason = ActionReason.NameConflict,
             Approval = PlanActionApproval.Ignore
         };
@@ -442,7 +443,7 @@ public class LocalSyncExecutorTests
 
         var ev = Assert.Single(log.Events);
         Assert.Equal(ActionState.Skipped, ev.ToState);
-        Assert.Contains("Skipped by user", ev.Message);
+        Assert.Contains("Skipped", ev.Message);
     }
 
     [Fact]

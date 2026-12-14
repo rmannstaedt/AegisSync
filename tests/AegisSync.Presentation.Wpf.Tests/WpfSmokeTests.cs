@@ -116,7 +116,7 @@ public sealed class WpfSmokeTests
                     SyncMode = SyncMode.OneWayLeftToRight,
                     CompareMode = CompareMode.Checksum,
                     VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
-                    DeletePolicy = DeletePolicy.ReportOnly,
+                    DeletePolicy = DeletePolicy.Ignore,
                     ConflictPolicy = ConflictPolicy.LeaveUnresolved
                 }
             ],

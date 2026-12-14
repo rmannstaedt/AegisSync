@@ -16,6 +16,7 @@ public sealed class RunPreparationDirector
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
     private readonly ILogger<RunPreparationDirector> _logger;
+    private readonly IReviewInventoryStore? _reviewInventories;
 
     public RunPreparationDirector(
         IEndpointRunPreparationWorker endpointWorker,
@@ -25,7 +26,8 @@ public sealed class RunPreparationDirector
         PreflightService preflight,
         IFileSystem fileSystem,
         IClock clock,
-        ILogger<RunPreparationDirector>? logger = null)
+        ILogger<RunPreparationDirector>? logger = null,
+        IReviewInventoryStore? reviewInventories = null)
     {
         _endpointWorker = endpointWorker;
         _manifestImporter = manifestImporter;
@@ -35,6 +37,62 @@ public sealed class RunPreparationDirector
         _fileSystem = fileSystem;
         _clock = clock;
         _logger = logger ?? NullLogger<RunPreparationDirector>.Instance;
+        _reviewInventories = reviewInventories;
+    }
+
+    public async Task<PlanResultDto> SaveDirectionChoicesAsync(PlanApprovalRequestDto request,
+        WizardWorkspaceOptions workspace, CancellationToken ct, string wizardTaskId)
+    {
+        var plan = await _wizardEngine.ReadReviewedPlanAsync(request, ct);
+        if (plan.SyncMode == SyncMode.TwoWay)
+            return await _wizardEngine.ReviseTwoWayReviewAsync(plan, request, workspace, ct);
+
+        if (!plan.SyncMode.IsOneWay() || request.Actions.Count != 0 ||
+            plan.ReviewedDeletePolicy != DeletePolicy.Delete ||
+            _reviewInventories is null ||
+            await _reviewInventories.ReadAsync(request.PlanPath, request.PlanRevision!, ct) is not { } evidence)
+            throw new WizardEngineValidationException("review-inventory-unavailable",
+                "The saved comparison is unavailable. Select Refresh in Review before changing directions.");
+
+        var pair = evidence.Pair;
+        var left = await _manifestReader.ReadAsync(evidence.LeftManifest, ct);
+        var right = await _manifestReader.ReadAsync(evidence.RightManifest, ct);
+        var leftInventory = new TwoWayInventory(left, CompareMode.Fast);
+        var rightInventory = new TwoWayInventory(right, CompareMode.Fast);
+        TwoWayInventory.CheckCompatible(leftInventory, rightInventory);
+        var runId = CreateRunId();
+        var completed = await Task.WhenAll(
+            CompleteProofsAsync(EndpointSide.Left, left, leftInventory, rightInventory),
+            CompleteProofsAsync(EndpointSide.Right, right, rightInventory, leftInventory));
+
+        return await _wizardEngine.PlanTwoWayFromInventoriesAsync(pair, plan.JobDefinitionId, completed[0], completed[1], earlier: null,
+            workspace, ct, new(plan.SyncMode, DeletePolicy.Delete), request.TwoWayChoices);
+
+        async Task<ManifestDocument> CompleteProofsAsync(
+            EndpointSide side, ManifestDocument original, TwoWayInventory current, TwoWayInventory other)
+        {
+            var paths = ReviewInventoryProofs.MissingChecksums(current, other, pair.CompareMode);
+            if (paths.Length == 0)
+                return original;
+            var endpoint = ManagedEndpointRoles.ForSide(side);
+            var work = BuildEndpointRequest(runId, "review-proof", endpoint.Value, side,
+                [new(pair, side, paths, TrackReviewInventory: true, HashSelectedPathsOnly: true)],
+                workspace.ResolveScratchFolder(), hash: false)
+                with { WizardTaskId = wizardTaskId };
+            var result = await _endpointWorker.PrepareAsync(work, cancellationToken: ct);
+            if (result.Status != EndpointOperationStatus.Succeeded)
+                throw new WizardEngineValidationException("review-proof-unavailable",
+                    result.Failure?.Message ?? $"Could not verify the selected files on the {side} endpoint.");
+            if (result.OperationId != work.OperationId || result.EndpointId != endpoint || result.Side != side ||
+                result.Manifests.Count != 1)
+                throw new InvalidDataException("Review proof belonged to a different endpoint operation or folder pair.");
+            var manifest = result.Manifests[0];
+            if (manifest.OperationId != PreparationRootOperation.For(work.OperationId, 0) ||
+                manifest.FolderPairId != pair.Id || manifest.EndpointId != endpoint || manifest.Side != side)
+                throw new InvalidDataException("Review proof belonged to a different endpoint operation or folder pair.");
+            var proved = await _manifestImporter.ReadVerifiedAsync(manifest, ct);
+            return ReviewInventoryProofs.Merge(original, proved, paths);
+        }
     }
 
     // A pair can advance once its own evidence is ready, independently of other endpoint roots.
@@ -49,7 +107,12 @@ public sealed class RunPreparationDirector
         var runId = CreateRunId();
         var preparations = request.FolderPairs
             .Where(pair => pair.IsEnabled)
-            .Select(dto => ToPairPreparation(dto, request.PreviousTwoWayReviews))
+            .Select(dto => ToPairPreparation(dto, request.PreviousTwoWayReviews, request.JobDefinitionId is not null))
+            .Select(preparation => preparation with
+            {
+                RetainReviewInventory = _reviewInventories is not null && !string.IsNullOrWhiteSpace(request.JobDefinitionId) &&
+                    preparation.Pair.SyncMode.IsOneWay() && ManagedEndpointRoles.MatchesConfiguredPair(preparation.Pair)
+            })
             .ToArray();
         var pairs = preparations.Select(preparation => preparation.Pair).ToArray();
         if (pairs.Length == 0)
@@ -96,7 +159,7 @@ public sealed class RunPreparationDirector
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
 
-        var endpointRequests = BuildMetadataEndpointRequests(runId, "metadata", pairs, scratch);
+        var endpointRequests = BuildMetadataEndpointRequests(runId, "metadata", preparations, scratch);
         _logger.LogInformation(
             "Run preparation {RunId} built {RequestCount} metadata endpoint request(s) in {ElapsedMs} ms.",
             runId,
@@ -165,7 +228,8 @@ public sealed class RunPreparationDirector
             try
             {
                 var plan = await BuildPlanAsync(
-                    preparation, pairImports, operationWorkspace, request.JobDefinitionId, operationCancellationToken);
+                    preparation, pairImports, operationWorkspace, request.JobDefinitionId,
+                    operationCancellationToken);
                 _logger.LogInformation(
                     "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
                     operationRunId,
@@ -194,7 +258,8 @@ public sealed class RunPreparationDirector
             if (!state.MetadataReady || state.PlanBuilt || state.HasFailed)
                 return;
 
-            if (state.Pair.CompareMode == CompareMode.Fast && state.Pair.SyncMode != SyncMode.TwoWay)
+            if (state.Pair.CompareMode == CompareMode.Fast && state.Pair.SyncMode != SyncMode.TwoWay &&
+                state.Pair.DeletePolicy != DeletePolicy.Delete)
             {
                 SubmitPlan(state);
                 return;
@@ -212,7 +277,8 @@ public sealed class RunPreparationDirector
                 IReadOnlyList<EndpointRunPreparationRequest> hashRequests;
                 try
                 {
-                    hashRequests = await BuildSelectiveHashRequestsAsync(runId, [state.Pair], scratch, imports, pipelineToken);
+                    hashRequests = await BuildSelectiveHashRequestsAsync(runId, [state.Pair], scratch, imports, pipelineToken,
+                        state.Preparation.RetainReviewInventory);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException && state.Pair.SyncMode == SyncMode.TwoWay)
                 {
@@ -317,7 +383,7 @@ public sealed class RunPreparationDirector
 
                     if (isContentHashRequest)
                     {
-                        if (state.Pair.SyncMode == SyncMode.TwoWay)
+                        if (state.Pair.SyncMode == SyncMode.TwoWay || state.Preparation.RetainReviewInventory)
                         {
                             try
                             {
@@ -563,7 +629,7 @@ public sealed class RunPreparationDirector
             return await _wizardEngine.PlanTwoWayAsync(pair, jobDefinitionId, left.ImportedManifestPath,
                 right.ImportedManifestPath, preparation.PreviousReview, workspace, cancellationToken,
                 preparation.Defaults, preparation.Directions);
-        return await _wizardEngine.PlanAsync(
+        var plan = await _wizardEngine.PlanAsync(
             new PlanRequestDto(
                 left.ImportedManifestPath,
                 right.ImportedManifestPath,
@@ -572,7 +638,12 @@ public sealed class RunPreparationDirector
                 pair.DeletePolicy.ToString()),
             workspace,
             cancellationToken,
-            jobDefinitionId: jobDefinitionId);
+            jobDefinitionId: jobDefinitionId,
+            requireTrackedSource: preparation.RetainReviewInventory);
+        if (preparation.RetainReviewInventory)
+            await _reviewInventories!.SaveAsync(plan.PlanPath, plan.PlanRevision!,
+                new(pair, left.ImportedManifestPath, right.ImportedManifestPath), cancellationToken);
+        return plan;
     }
 
     private static IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> ImportsForPair(
@@ -682,7 +753,8 @@ public sealed class RunPreparationDirector
         IReadOnlyList<FolderPair> pairs,
         string scratch,
         IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool retainReviewInventory)
     {
         var roots = new List<EndpointHashRootSelection>();
         var requests = new List<EndpointRunPreparationRequest>();
@@ -702,20 +774,22 @@ public sealed class RunPreparationDirector
             AddFastProofPaths(pair, EndpointSide.Left, left, right);
             AddFastProofPaths(pair, EndpointSide.Right, right, left);
         }
-        foreach (var pair in pairs.Where(pair => pair.CompareMode == CompareMode.Checksum && pair.SyncMode != SyncMode.TwoWay))
+        foreach (var pair in pairs.Where(pair => pair.SyncMode != SyncMode.TwoWay &&
+                     (pair.CompareMode == CompareMode.Checksum || pair.DeletePolicy == DeletePolicy.Delete)))
         {
             var leftImport = RequireImport(imports, pair.Id, EndpointSide.Left);
             var rightImport = RequireImport(imports, pair.Id, EndpointSide.Right);
             var left = await _manifestReader.ReadAsync(leftImport.ImportedManifestPath, cancellationToken);
             var right = await _manifestReader.ReadAsync(rightImport.ImportedManifestPath, cancellationToken);
             var selection = SelectHashPaths(left.Entries, right.Entries,
+                pair.CompareMode == CompareMode.Checksum,
                 pair.DeletePolicy == DeletePolicy.Delete ? pair.SyncMode.DestinationSide() : null);
             if (selection.Left.Count > 0)
             {
                 roots.Add(new EndpointHashRootSelection(
                     pair,
                     EndpointSide.Left,
-                    selection.Left));
+                    selection.Left, retainReviewInventory));
             }
 
             if (selection.Right.Count > 0)
@@ -723,7 +797,7 @@ public sealed class RunPreparationDirector
                 roots.Add(new EndpointHashRootSelection(
                     pair,
                     EndpointSide.Right,
-                    selection.Right));
+                    selection.Right, retainReviewInventory));
             }
         }
 
@@ -744,6 +818,7 @@ public sealed class RunPreparationDirector
     private static HashPathSelection SelectHashPaths(
         IReadOnlyList<ManifestFileEntry> left,
         IReadOnlyList<ManifestFileEntry> right,
+        bool hashCounterparts,
         EndpointSide? mirrorDestination)
     {
         var leftPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -756,7 +831,7 @@ public sealed class RunPreparationDirector
             if (!rightByPath.TryGetValue(path, out var r))
                 continue;
 
-            if (l.SizeBytes == r.SizeBytes)
+            if (hashCounterparts && l.SizeBytes == r.SizeBytes)
             {
                 leftPaths.Add(path.Value);
                 rightPaths.Add(path.Value);
@@ -806,14 +881,14 @@ public sealed class RunPreparationDirector
     private IReadOnlyList<EndpointRunPreparationRequest> BuildMetadataEndpointRequests(
         string runId,
         string phase,
-        IReadOnlyList<FolderPair> pairs,
+        IReadOnlyList<PairPreparation> preparations,
         string scratch)
     {
-        return pairs
-            .SelectMany(pair => new[]
+        return preparations
+            .SelectMany(preparation => new[]
             {
-                new EndpointHashRootSelection(pair, EndpointSide.Left, null),
-                new EndpointHashRootSelection(pair, EndpointSide.Right, null)
+                new EndpointHashRootSelection(preparation.Pair, EndpointSide.Left, null, preparation.RetainReviewInventory),
+                new EndpointHashRootSelection(preparation.Pair, EndpointSide.Right, null, preparation.RetainReviewInventory)
             })
             .Select(root => BuildEndpointRequest(
                 runId,
@@ -872,10 +947,13 @@ public sealed class RunPreparationDirector
                 root.Pair.Id,
                 side == EndpointSide.Left ? root.Pair.LeftPath : root.Pair.RightPath,
                 BuildEndpointManifestPath(scratch, runId, endpointId, side, root.Pair.Id),
-                AllowMissingAsEmpty: root.Pair.SyncMode == SyncMode.TwoWay || side == root.Pair.SyncMode.DestinationSide(),
+                AllowMissingAsEmpty: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay ||
+                    side == root.Pair.SyncMode.DestinationSide(),
                 HashRelativePaths: root.HashRelativePaths,
-                IncludeDirectories: root.Pair.SyncMode == SyncMode.TwoWay || root.Pair.DeletePolicy == DeletePolicy.Delete,
-                TrackSyncRoot: root.Pair.SyncMode == SyncMode.TwoWay))
+                IncludeDirectories: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay ||
+                    root.Pair.DeletePolicy == DeletePolicy.Delete,
+                TrackSyncRoot: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay,
+                HashSelectedPathsOnly: root.HashSelectedPathsOnly))
             .ToArray();
 
         return new EndpointRunPreparationRequest(
@@ -901,17 +979,19 @@ public sealed class RunPreparationDirector
             $"{side.ToString().ToLowerInvariant()}-{Safe(folderPairId)}-{Guid.NewGuid():N}.endpoint.manifest.jsonl");
 
     private static PairPreparation ToPairPreparation(
-        RunPreparationFolderPairDto dto, IReadOnlyDictionary<string, PlanApprovalRequestDto>? previousReviews)
+        RunPreparationFolderPairDto dto, IReadOnlyDictionary<string, PlanApprovalRequestDto>? previousReviews, bool savedJob)
     {
         if (!StrictEnumParser.TryParse<SyncMode>(dto.SyncMode, out var syncMode))
             throw new WizardEngineValidationException("unknown-sync-mode", $"Unknown sync mode '{dto.SyncMode}'.", dto.SyncMode);
+        if (!syncMode.IsOneWay() && syncMode != SyncMode.TwoWay)
+            throw new WizardEngineValidationException("sync-mode-not-implemented",
+                "Choose a synchronization direction for the saved pair, or use Deep verification to compare its files.");
         if (!StrictEnumParser.TryParse<CompareMode>(dto.CompareMode, out var compareMode))
             throw new WizardEngineValidationException("unknown-compare-mode", $"Unknown compare mode '{dto.CompareMode}'.", dto.CompareMode);
         if (!StrictEnumParser.TryParse<DeletePolicy>(dto.DeletePolicy, out var deletePolicy))
             throw new WizardEngineValidationException("unknown-delete-policy", $"Unknown removal policy '{dto.DeletePolicy}'.", dto.DeletePolicy);
-        // Older definitions could retain the one-way Mirror default when switched to Synchronise.
-        if (syncMode == SyncMode.TwoWay)
-            deletePolicy = DeletePolicy.ReportOnly;
+        if (savedJob || syncMode == SyncMode.TwoWay)
+            deletePolicy = DeletePolicies.ForSavedPair(syncMode);
         if (deletePolicy == DeletePolicy.Delete && !syncMode.IsOneWay())
             throw new WizardEngineValidationException("mirror-requires-one-way", "Mirroring requires one-way sync.");
 
@@ -929,9 +1009,9 @@ public sealed class RunPreparationDirector
             LeftEndpointId = dto.LeftEndpointId,
             RightEndpointId = dto.RightEndpointId,
             SyncMode = useDirectionalReview ? SyncMode.TwoWay : syncMode,
-            CompareMode = deletePolicy == DeletePolicy.Delete ? CompareMode.Checksum : compareMode,
+            CompareMode = compareMode,
             VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
-            DeletePolicy = useDirectionalReview ? DeletePolicy.ReportOnly : deletePolicy,
+            DeletePolicy = useDirectionalReview ? DeletePolicy.Ignore : deletePolicy,
             ConflictPolicy = ConflictPolicy.LeaveUnresolved
         };
         return new(pair, defaults, dto.DirectionChoices, previousReviews?.GetValueOrDefault(pair.Id));
@@ -996,7 +1076,9 @@ public sealed class RunPreparationDirector
     private sealed record EndpointHashRootSelection(
         FolderPair Pair,
         EndpointSide Side,
-        IReadOnlyList<string>? HashRelativePaths);
+        IReadOnlyList<string>? HashRelativePaths,
+        bool TrackReviewInventory = false,
+        bool HashSelectedPathsOnly = false);
 
     // Keeps hash path selection information together while run preparation director processes it.
     private sealed record HashPathSelection(
@@ -1023,7 +1105,7 @@ public sealed class RunPreparationDirector
 
     // Binds effective scan settings to the saved defaults and draft supplied at preparation.
     private sealed record PairPreparation(FolderPair Pair, DirectionalReviewDefaults? Defaults,
-        IReadOnlyList<TwoWayChoiceDto>? Directions, PlanApprovalRequestDto? PreviousReview);
+        IReadOnlyList<TwoWayChoiceDto>? Directions, PlanApprovalRequestDto? PreviousReview, bool RetainReviewInventory = false);
 
     // Tracks pair preparation between workflow transitions.
     private sealed class PairPreparationState(PairPreparation preparation)

@@ -27,6 +27,7 @@ public sealed class JsonProfileRepository : IProfileRepository
             var pairIndex = 0;
             foreach (var p in pairArr.EnumerateArray())
             {
+                var mode = ReadEnum<SyncMode>(p, "syncMode", $"folderPairs[{pairIndex}].syncMode");
                 pairs.Add(new FolderPair
                 {
                     Id = ReadString(p, "id"),
@@ -36,10 +37,10 @@ public sealed class JsonProfileRepository : IProfileRepository
                     RightPath = ReadString(p, "rightPath"),
                     LeftEndpointId = ReadNullableString(p, "leftEndpointId"),
                     RightEndpointId = ReadNullableString(p, "rightEndpointId"),
-                    SyncMode = ReadEnum<SyncMode>(p, "syncMode", $"folderPairs[{pairIndex}].syncMode"),
+                    SyncMode = mode,
                     CompareMode = ReadEnum<CompareMode>(p, "compareMode", $"folderPairs[{pairIndex}].compareMode"),
                     VerificationMode = ReadEnum<VerificationMode>(p, "verificationMode", $"folderPairs[{pairIndex}].verificationMode"),
-                    DeletePolicy = ReadEnum<DeletePolicy>(p, "deletePolicy", $"folderPairs[{pairIndex}].deletePolicy"),
+                    DeletePolicy = DeletePolicies.ForSavedPair(mode),
                     ConflictPolicy = ReadEnum<ConflictPolicy>(p, "conflictPolicy", $"folderPairs[{pairIndex}].conflictPolicy")
                 });
                 pairIndex++;
@@ -88,7 +89,6 @@ public sealed class JsonProfileRepository : IProfileRepository
                 syncMode = p.SyncMode.ToString(),
                 compareMode = p.CompareMode.ToString(),
                 verificationMode = p.VerificationMode.ToString(),
-                deletePolicy = p.DeletePolicy.ToString(),
                 conflictPolicy = p.ConflictPolicy.ToString()
             }).ToArray(),
             endpoints = profile.Endpoints.Select(e => new { id = e.Id, machineName = e.MachineName }).ToArray()

@@ -158,6 +158,8 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 return Invalid($"Action '{action.ActionId}' has an unsupported approval, type, or reason.");
             if (action.Approval == PlanActionApproval.Ignore)
                 continue;
+            if (action.Type is SyncActionType.Conflict or SyncActionType.Skip)
+                return Invalid($"Action '{action.ActionId}' needs an executable direction before it can be included.");
             if (endpointExecution && action.Type == SyncActionType.Verify)
                 return Invalid($"Action '{action.ActionId}' requests standalone verification, which this execution mode does not support.");
             if (!IsApprovedWrite(action))
@@ -169,7 +171,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 return Invalid($"More than one action targets '{action.RelativePath.Value}'.");
             if (MirrorActions.IsMirrorAction(action))
             {
-                if (!endpointExecution || string.IsNullOrWhiteSpace(plan.JobDefinitionId) || plan.CompareMode != CompareMode.Checksum)
+                if (!endpointExecution || string.IsNullOrWhiteSpace(plan.JobDefinitionId))
                     return Invalid("Mirror actions require a reviewed, saved one-way endpoint job.");
                 if (action.Type == SyncActionType.Delete &&
                     (action.Reason != plan.SourceSide.MissingReason() || action.ExpectedDestinationSizeBytes is null or < 0 ||
@@ -287,9 +289,8 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
         foreach (var action in plan.Actions)
         {
             var approvedWrite = IsApprovedWrite(action);
-            var reviewedNoWrite = plan.ReviewedDeletePolicy is not null &&
-                (action.Approval == PlanActionApproval.Ignore ||
-                 action.Approval == PlanActionApproval.Process && action.Type == SyncActionType.Report);
+            var reviewedNoWrite = action.Approval == PlanActionApproval.Ignore &&
+                (action.TwoWayReview?.Choice == TwoWayChoice.Skip || plan.ReviewedDeletePolicy is not null);
             if (action.TwoWayReview?.SourceSide is not (EndpointSide.Left or EndpointSide.Right) ||
                 (!approvedWrite && !reviewedNoWrite) || !Enum.IsDefined(action.Reason) ||
                 !EndpointJobLayout.IsSafeSegment(action.ActionId) || !ids.Add(action.ActionId) ||

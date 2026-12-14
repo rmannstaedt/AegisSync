@@ -689,28 +689,11 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Dest. only" Width="80">
+                            <DataGridTemplateColumn Header="Removals" Width="80">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <Grid>
-                                            <ComboBox x:Name="OneWayDeletePolicy"
-                                                      ItemsSource="{Binding DataContext.InlineDefinitionEditor.DeletePolicyOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                                      AutomationProperties.Name="Destination-only items"
-                                                      ToolTip="{Binding DeletePolicyToolTip}"
-                                                      DisplayMemberPath="Label"
-                                                      SelectedValuePath="Value"
-                                                      SelectedValue="{Binding DeletePolicy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                      DropDownOpened="OnInlineComboBoxDropDownOpened"
-                                                      DropDownClosed="OnInlineComboBoxDropDownClosed" />
-                                            <TextBlock x:Name="ReviewDeletePolicy" Text="In Review" VerticalAlignment="Center"
-                                                       ToolTip="{Binding DeletePolicyToolTip}" Visibility="Collapsed" />
-                                        </Grid>
-                                        <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding SyncMode}" Value="TwoWay">
-                                                <Setter TargetName="OneWayDeletePolicy" Property="Visibility" Value="Collapsed" />
-                                                <Setter TargetName="ReviewDeletePolicy" Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </DataTemplate.Triggers>
+                                        <TextBlock Text="{Binding RemovalScope}" VerticalAlignment="Center"
+                                                   ToolTip="{Binding DeletePolicyToolTip}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

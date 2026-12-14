@@ -135,6 +135,7 @@ public sealed record EndpointWorkRequest
     public bool IncludeDirectories { get; init; }
     public bool TrackSyncRoot { get; init; }
     public bool ObserveRootOnly { get; init; }
+    public bool HashSelectedPathsOnly { get; init; }
     public ObservedSyncRoot? ExpectedSyncRoot { get; init; }
     public IReadOnlyList<string>? HashRelativePaths { get; init; }
     public string? SourcePath { get; init; }
@@ -175,6 +176,12 @@ public sealed record EndpointWorkRequest
             throw new ArgumentException("Verified root tracking requires a two-way inventory on its assigned endpoint.");
         if (ObserveRootOnly && (!TrackSyncRoot || ComputeHash || HashRelativePaths is { Count: > 0 }))
             throw new ArgumentException("A root observation does not include file content.");
+        if (HashSelectedPathsOnly &&
+            (!TrackSyncRoot || ObserveRootOnly || ComputeHash || HashRelativePaths is not { Count: > 0 } ||
+             HashRelativePaths.Any(path => RelativeFilePath.Parse(path).Value != path ||
+                 path.Split('/').Any(segment => segment.EndsWith('.') || segment.EndsWith(' '))) ||
+             HashRelativePaths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != HashRelativePaths.Count))
+            throw new ArgumentException("Selected checksum proofs require unique, safe paths inside a verified root.");
         if (SchemaVersion == TwoWaySchemaVersion && !TrackSyncRoot)
             ValidateTwoWayWrite();
         else if (ExpectedSyncRoot is not null || Items?.Any(item => item.ExpectedDestinationChecksum is not null || item.RelativePath == ".") == true)

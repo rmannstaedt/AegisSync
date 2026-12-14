@@ -38,7 +38,6 @@ public sealed record RunReportSummary
     public required int Skipped { get; init; }
     public required int Failed { get; init; }
     public required int VerificationFailed { get; init; }
-    public required int Reported { get; init; }
 }
 
 // Collects run report performance totals for callers that need an overview.

@@ -34,6 +34,19 @@ public sealed class JsonProfileRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadAsync_OneWayProfileDerivesReviewedRemovalsFromDirection()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var path = Path.Combine(_dir.Root, "saved.profile.json");
+        var original = ProfileJson(compareMode: "Fast");
+        await File.WriteAllTextAsync(path, original, ct);
+
+        var profile = await new JsonProfileRepository().ReadAsync(path, ct);
+        Assert.Equal(DeletePolicy.Delete, Assert.Single(profile.FolderPairs).DeletePolicy);
+        Assert.Equal(original, await File.ReadAllTextAsync(path, ct));
+    }
+
+    [Fact]
     public async Task WriteAsync_CancelledReplacementKeepsTheOriginalAndCleansUpTemporaryFile()
     {
         var path = Path.Combine(_dir.Root, "saved.profile.json");
@@ -69,7 +82,6 @@ public sealed class JsonProfileRepositoryTests : IDisposable
               "syncMode": "OneWayLeftToRight",
               "compareMode": "__COMPARE_MODE__",
               "verificationMode": "ModifiedAndNewFilesOnly",
-              "deletePolicy": "ReportOnly",
               "conflictPolicy": "LeaveUnresolved"
             }
           ],

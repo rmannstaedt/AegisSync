@@ -101,7 +101,7 @@ and [mirror recovery design](AegisSync-ResumeRecoveryDesign.md#mirror-removal-re
 Status: implemented. Live acceptance is pending.
 
 Right-to-left defaults to using the version on AEGIS and applying changes on FIREBIRD.
-It supports Keep, Mirror, destination-local checksum verification, and the same approval and recovery
+It supports reviewed destination-only removals, destination-local checksum verification, and the same approval and recovery
 workflow as left-to-right. Mixed-direction jobs use each pair's own receiver for capacity and staging.
 See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md).
 

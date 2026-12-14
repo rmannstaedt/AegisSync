@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-The current application version is **0.96 beta**. Package and assembly metadata are maintained in
+The current application version is **0.97 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
@@ -97,10 +97,10 @@ direction change, choose that direction again after the folder pair returns to R
 
 ### Mirroring a folder pair
 
-1. In **Jobs**, check **Dest. only** on the folder pair. New pairs start with
-   **Mirror**. For a saved pair, select **Mirror** and save to enable it.
-2. Open **Run** to prepare a new plan. Mirror uses checksums and compares the directory tree, including
-   empty folders. Review the removal rows and skip any items you want to keep.
+1. In **Jobs**, choose the direction for the folder pair. Left-to-right proposes removal of
+   right-only items. Right-to-left proposes removal of left-only items.
+2. Open **Run** to prepare a plan. Review the removal rows. Use **–** to keep an item in place
+   or choose the opposite arrow to copy it back.
 3. Click **Run** in Review to approve the included actions. The receiving endpoint removes the
    approved destination-only files and prunes the approved directories once empty. A skipped
    item keeps the folders that contain it.
@@ -110,8 +110,7 @@ recycling is unavailable, that endpoint permanently deletes the approved files. 
 directly. The run report records the outcome for each item. For a recycled file, Windows restores it to
 the holding path shown in the report. Move the restored file from there to its original destination path.
 
-Choose **Keep** to preserve destination-only items and record them in the report. Mirror compares supported
-file contents and relative paths on stable trees. AegisSync blocks mirror preparation for missing or
+One-way jobs use checksums to prove safe file removal, including in Fast compare. Preparation blocks missing or
 unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
 on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
 

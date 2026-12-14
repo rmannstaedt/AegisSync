@@ -93,7 +93,7 @@ public sealed class WizardStepViewModelsTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 100,
             Actions: [new PlanActionDto("act-0001", "photos/a.jpg", "CopyNew", "MissingRight", 100)]));
 
@@ -1635,7 +1635,7 @@ public sealed class WizardStepViewModelsTests
                     CopyNew: 1,
                     CopyOverwrite: 0,
                     Verify: 0,
-                    Report: 0,
+                    Skipped: 0,
                     TotalCopyBytes: 10,
                     Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]);
                 return new RunPreparationResultDto(
@@ -1884,7 +1884,7 @@ public sealed class WizardStepViewModelsTests
         var vm = new PlanReviewStepViewModel();
         vm.Load(new PlanResultDto(
             "reverse.json", @"D:\Backup", @"H:\Source", "OneWayRightToLeft", "Checksum",
-            TotalActions: 3, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0, TotalCopyBytes: 150,
+            TotalActions: 3, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Skipped: 0, TotalCopyBytes: 150,
             Actions:
             [
                 new("copy", "new.txt", "CopyNew", "MissingLeft", 100),
@@ -1925,7 +1925,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Skipped: 0,
             TotalCopyBytes: 12345,
             Actions:
             [
@@ -1966,7 +1966,7 @@ public sealed class WizardStepViewModelsTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 100,
             Actions: [new PlanActionDto("act-0001", "same-name.bin", "CopyNew", "MissingRight", 100)]);
         var second = new PlanResultDto(
@@ -1979,7 +1979,7 @@ public sealed class WizardStepViewModelsTests
             CopyNew: 0,
             CopyOverwrite: 1,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 200,
             Actions: [new PlanActionDto("act-0001", "same-name.bin", "CopyOverwrite", "NewerLeft", 200)]);
 
@@ -2026,7 +2026,7 @@ public sealed class WizardStepViewModelsTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: 2 * oneGiB,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 2 * oneGiB)]);
         var second = new PlanResultDto(
@@ -2039,7 +2039,7 @@ public sealed class WizardStepViewModelsTests
             CopyNew: 1,
             CopyOverwrite: 0,
             Verify: 0,
-            Report: 0,
+            Skipped: 0,
             TotalCopyBytes: oneGiB,
             Actions: [new PlanActionDto("act-0002", "b.bin", "CopyNew", "MissingRight", oneGiB)]);
 
@@ -2064,7 +2064,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 600,
             Actions:
             [
@@ -2102,7 +2102,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 600,
             Actions:
             [
@@ -2139,7 +2139,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 100,
             Actions: [new PlanActionDto("act-0001", "docs/a.bin", "CopyNew", "MissingRight", 100)]));
 
@@ -2162,7 +2162,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 600,
             Actions:
             [
@@ -2206,7 +2206,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 4, CopyNew: 4, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 4, CopyNew: 4, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 1_000,
             Actions:
             [
@@ -2316,6 +2316,82 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void PlanReviewStep_ShowsOneFolderRowForCreationAndItsFileCopies()
+    {
+        const string folderName = "Corelli - Geminiani - Vivaldi - Concerto Grosso";
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new(@"C:\Jobs\review.json", @"H:\Sync Test\Left-B", @"H:\Sync Test\Right-B",
+            "TwoWay", "Checksum", 3, 2, 0, 0, 0, 30,
+            [
+                new("directory", folderName, "CreateDirectory", "MissingRight", null,
+                    Message: "The receiving side needs this folder.", ReviewedSourceSide: "Left", IsTwoWayDirectory: true),
+                new("first", $"{folderName}/01.flac", "CopyNew", "MissingRight", 10, ReviewedSourceSide: "Left"),
+                new("second", $"{folderName}/02.flac", "CopyNew", "MissingRight", 20, ReviewedSourceSide: "Left")
+            ], AllowsSkip: true));
+
+        var root = Assert.IsType<FolderTreeHeaderRowViewModel>(vm.ReviewRows[0]);
+        var folder = Assert.IsType<FolderTreeHeaderRowViewModel>(
+            Assert.Single(vm.ReviewRows, row => row.RelativePath == folderName));
+        Assert.Equal(root.Depth + 1, folder.Depth);
+        Assert.True(folder.CanExpand);
+        Assert.Equal(2, folder.Summary.TotalFiles);
+        Assert.Equal(2, root.Summary.TotalFiles);
+        Assert.Equal("directory", folder.Action?.ActionId);
+        Assert.Equal("CreateDirectory", folder.Type);
+        Assert.False(folder.IsFolderMissingOnLeft);
+        Assert.Equal("<not present>", folder.RightFolderPresenceText);
+        Assert.Contains("Create folder on the right", folder.OperationToolTip);
+        Assert.Equal("The receiving side needs this folder.", folder.StateLabel);
+        Assert.Equal(2, vm.ReviewRows.OfType<FileSyncRowViewModel>().Count());
+        Assert.All(vm.ReviewRows.OfType<FileSyncRowViewModel>(), file => Assert.Equal(folder.Depth + 1, file.Depth));
+        Assert.Equal(3, Assert.Single(vm.ToPlanResults()).Actions.Count);
+
+        vm.SelectedReviewRow = folder;
+        Assert.Equal("Create folder on the right", vm.SelectedDetails?.PlannedActionText);
+        Assert.True(vm.CollapseSelectedFolder());
+        Assert.Empty(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+        var collapsed = Assert.IsType<FolderTreeHeaderRowViewModel>(vm.SelectedReviewRow);
+        Assert.Equal("directory", collapsed.Action?.ActionId);
+        Assert.True(vm.ApplyExecutionEvent(0, new(1, "directory", DateTimeOffset.UtcNow, ActionState.Approved,
+            ActionState.Finalized, "Folder created.")));
+        Assert.Equal(ActionState.Finalized, collapsed.ExecutionState);
+        Assert.Equal("Done", collapsed.StateLabel);
+
+        vm.TypeFilter = "CopyNew";
+        var context = Assert.IsType<FolderTreeHeaderRowViewModel>(vm.SelectedReviewRow);
+        Assert.Equal(folderName, context.RelativePath);
+        Assert.Null(context.Action);
+        Assert.Equal(3, vm.Actions.Count);
+    }
+
+    [Theory]
+    [InlineData(".", "CreateDirectory", "MissingRight", "Left", false)]
+    [InlineData("empty", "RemoveEmptyDirectory", "MissingLeft", "Left", false)]
+    [InlineData("empty", "Conflict", "MissingLeft", null, true)]
+    public void PlanReviewStep_RendersStandaloneDirectoryActionsAsFolders(
+        string path, string kind, string reason, string? source, bool needsResolution)
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new(@"C:\Jobs\review.json", @"C:\Left", @"D:\Right", "TwoWay", "Checksum",
+            1, 0, 0, 0, 0, 0,
+            [new("folder", path, kind, reason, null, ReviewedSourceSide: source,
+                NeedsResolution: needsResolution, IsTwoWayDirectory: true)]));
+
+        Assert.Empty(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+        var directory = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(), row => row.Action is not null);
+        Assert.Same(Assert.Single(vm.Actions), directory.Action);
+        Assert.False(directory.CanExpand);
+        Assert.Equal(0, directory.Summary.TotalFiles);
+        Assert.Equal(path == "." ? 0 : 1, directory.Depth);
+        Assert.Equal(needsResolution ? "Unresolved" : kind, directory.Type);
+        Assert.Equal(reason == "MissingLeft", directory.IsFolderMissingOnLeft);
+        Assert.Equal(reason == "MissingRight" ? "<not present>" : "empty", directory.RightFolderPresenceText);
+        vm.SelectedReviewRow = directory;
+        Assert.False(vm.CollapseSelectedFolder());
+        Assert.False(vm.ExpandSelectedFolderAndDescendants());
+    }
+
+    [Fact]
     public void PlanReviewStep_SkipAppliesToTheSelectedFolderActionAndItsContents()
     {
         var vm = new PlanReviewStepViewModel();
@@ -2326,6 +2402,7 @@ public sealed class WizardStepViewModelsTests
              new("other", "other.txt", "Delete", "MissingLeft", null)]));
 
         var folder = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(), row => row.RelativePath == "extra");
+        Assert.Equal("folder", folder.Action?.ActionId);
         vm.ApplyApprovalToRows([folder], "Ignore");
 
         var updated = Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(), row => row.RelativePath == "extra");
@@ -2347,7 +2424,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 600,
             Actions:
             [
@@ -2391,7 +2468,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Pictures\!TEST! 2016 Fantastiske Billeder 2016", RightRoot: @"H:\Backup",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 300,
             Actions:
             [
@@ -2423,7 +2500,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 600,
             Actions:
             [
@@ -2485,7 +2562,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 200,
             Actions:
             [
@@ -2514,7 +2591,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 300,
             Actions:
             [
@@ -2551,7 +2628,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 1_048_576,
             Actions: [new PlanActionDto("act-0001", "docs/manual.pdf", "CopyNew", "MissingRight", 1_048_576)]));
 
@@ -2583,7 +2660,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 1_048_576,
             Actions: [new PlanActionDto("act-0001", "docs/manual.pdf", "CopyNew", "MissingRight", 1_048_576)]));
 
@@ -2604,7 +2681,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 1_048_576,
             Actions: [new PlanActionDto("act-0001", "docs/manual.pdf", "CopyNew", "MissingRight", 1_048_576)]));
 
@@ -2635,7 +2712,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Fast",
-            TotalActions: 1, CopyNew: 0, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 0, CopyOverwrite: 1, Verify: 0, Skipped: 0,
             TotalCopyBytes: 1_048_576,
             Actions:
             [
@@ -2670,7 +2747,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 0,
             Actions: []));
 
@@ -2690,7 +2767,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 5000,
             Actions: Enumerable.Range(1, 50)
                 .Select(i => new PlanActionDto(
@@ -2717,7 +2794,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 5000,
             Actions: Enumerable.Range(1, 50)
                 .Select(i => new PlanActionDto(
@@ -2739,7 +2816,7 @@ public sealed class WizardStepViewModelsTests
         var suspicious = new PlanResultDto(
             PlanPath: "p1", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 5000,
             Actions: Enumerable.Range(1, 50)
                 .Select(i => new PlanActionDto(
@@ -2752,7 +2829,7 @@ public sealed class WizardStepViewModelsTests
         var quiet = new PlanResultDto(
             PlanPath: "p2", LeftRoot: @"D:\Docs", RightRoot: @"H:\Docs",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 100,
             Actions: [new PlanActionDto("act-quiet", "docs/readme.txt", "CopyNew", "MissingRight", 100)]);
 
@@ -2817,10 +2894,10 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public void PlanActionReview_RightOnlyReport_ShowsMissingLeftSide()
+    public void PlanActionReview_SkippedDiagnosticExtra_ShowsMissingLeftSide()
     {
         var row = new PlanActionReviewViewModel(
-            new PlanActionDto("act-0001", "orphan.txt", "Report", "MissingLeft", 100));
+            new PlanActionDto("act-0001", "orphan.txt", "Skip", "MissingLeft", 100, "Ignore"));
 
         Assert.False(row.LeftFileExists);
         Assert.True(row.RightFileExists);
@@ -2831,10 +2908,10 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("<not present>", row.LeftSubtext);
         Assert.Equal("<1 KB", row.RightSubtext);
         Assert.Equal("TXT", row.FileKindLabel);
-        Assert.Equal("!", row.OperationGlyph);
-        Assert.Equal("Report", row.OperationLabel);
+        Assert.Equal("—", row.OperationGlyph);
+        Assert.Equal("Skip", row.OperationLabel);
         Assert.Equal("Missing: left", row.ReasonLabel);
-        Assert.Contains("keeps the existing file in place", row.ReasonHoverInfoText);
+        Assert.Contains("This item is skipped", row.ReasonHoverInfoText);
     }
 
     [Fact]
@@ -2844,7 +2921,7 @@ public sealed class WizardStepViewModelsTests
             new PlanActionDto(
                 "act-0001",
                 "photos/Photo.jpg",
-                "Report",
+                "Skip",
                 "NameConflict",
                 100,
                 "Ignore",
@@ -2883,13 +2960,13 @@ public sealed class WizardStepViewModelsTests
     {
         var vm = new PlanReviewStepViewModel();
         Assert.Equal(
-            ["All", "Copy new", "Overwrite", "Verify", "Report"],
+            ["All", "Copy new", "Overwrite", "Verify", "Conflict"],
             vm.TypeFilters.Select(f => f.Label).ToArray());
 
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Skipped: 0,
             TotalCopyBytes: 12345,
             Actions:
             [
@@ -2929,13 +3006,13 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 4, CopyNew: 2, CopyOverwrite: 1, Verify: 0, Report: 1,
+            TotalActions: 4, CopyNew: 2, CopyOverwrite: 1, Verify: 0, Skipped: 1,
             TotalCopyBytes: 300,
             Actions:
             [
                 new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "MissingRight", 100),
                 new PlanActionDto("act-0002", "docs/b.bin", "CopyOverwrite", "NewerLeft", 100),
-                new PlanActionDto("act-0003", "orphan.txt", "Report", "MissingLeft", 0),
+                new PlanActionDto("act-0003", "orphan.txt", "Skip", "MissingLeft", 0, "Ignore"),
                 new PlanActionDto("act-0004", "photos/c.bin", "CopyNew", "missingright", 100)
             ]));
 
@@ -2955,7 +3032,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Skipped: 0,
             TotalCopyBytes: 200,
             Actions:
             [
@@ -2982,7 +3059,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Skipped: 0,
             TotalCopyBytes: 200,
             Actions:
             [
@@ -3014,7 +3091,7 @@ public sealed class WizardStepViewModelsTests
         vm.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Skipped: 0,
             TotalCopyBytes: 12345,
             Actions:
             [
@@ -3079,7 +3156,7 @@ public sealed class WizardStepViewModelsTests
             @"D:\Photos", @"H:\Backup\Photos",
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-            "ReportOnly", "LeaveUnresolved");
+            "Ignore", "LeaveUnresolved");
         vm.ApplyProfilePair(summary, pair);
 
         Assert.Equal(@"D:\Photos", vm.LeftPath);
@@ -3087,7 +3164,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(SyncMode.OneWayLeftToRight, vm.SyncMode);
         Assert.Equal(CompareMode.Checksum, vm.CompareMode);
         Assert.NotNull(vm.SelectedProfile);
-        Assert.Equal(DeletePolicy.ReportOnly, Assert.IsType<WizardPair>(vm.ToPair()).DeletePolicy);
+        Assert.Equal(DeletePolicy.Delete, Assert.IsType<WizardPair>(vm.ToPair()).DeletePolicy);
     }
 
     [Fact]
@@ -3100,7 +3177,7 @@ public sealed class WizardStepViewModelsTests
             "  D:\\Photos\t", "\tH:\\Backup\\Photos  ",
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-            "ReportOnly", "LeaveUnresolved");
+            "Ignore", "LeaveUnresolved");
 
         vm.ApplyProfilePair(summary, pair);
 

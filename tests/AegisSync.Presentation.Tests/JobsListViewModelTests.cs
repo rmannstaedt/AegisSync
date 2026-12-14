@@ -1398,7 +1398,7 @@ public sealed class JobsListViewModelTests
             left, right,
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-            "ReportOnly", "LeaveUnresolved");
+            "Ignore", "LeaveUnresolved");
 
     // Supplies delayed folder picker state for jobs list view model.
     private sealed class DelayedFolderPicker(string pickedPath) : IFolderPicker

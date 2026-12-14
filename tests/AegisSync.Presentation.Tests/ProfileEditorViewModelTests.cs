@@ -17,14 +17,11 @@ public sealed class ProfileEditorViewModelTests
             vm.CompareModeOptions,
             option => AssertOption(option, "Fast", "Fast"),
             option => AssertOption(option, "Checksum", "Checksum"));
-        Assert.Collection(
-            vm.DeletePolicyOptions,
-            option => AssertOption(option, "ReportOnly", "Keep"),
-            option => AssertOption(option, "Delete", "Mirror"));
-
-        var pair = new EditableFolderPair { DeletePolicy = "Delete" };
+        var pair = new EditableFolderPair();
+        Assert.Equal("Right-only", pair.RemovalScope);
         Assert.Contains("right-only", pair.DeletePolicyToolTip);
         pair.SyncMode = "OneWayRightToLeft";
+        Assert.Equal("Left-only", pair.RemovalScope);
         Assert.Contains("left-only", pair.DeletePolicyToolTip);
         Assert.Equal("Delete", pair.ToDto().DeletePolicy);
     }
@@ -95,7 +92,7 @@ public sealed class ProfileEditorViewModelTests
                 @"D:\Photos", @"H:\Photos",
                 null, null,
                 "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                "ReportOnly", "LeaveUnresolved")],
+                "Ignore", "LeaveUnresolved")],
             []);
         var vm = new ProfileEditorViewModel(client);
 
@@ -104,7 +101,7 @@ public sealed class ProfileEditorViewModelTests
 
         var saved = Assert.Single(client.SaveProfileCalls);
         Assert.True(Assert.Single(saved.Profile.FolderPairs).IsEnabled);
-        Assert.Equal("ReportOnly", Assert.Single(saved.Profile.FolderPairs).DeletePolicy);
+        Assert.Equal("Delete", Assert.Single(saved.Profile.FolderPairs).DeletePolicy);
     }
 
     [Fact]
@@ -120,7 +117,7 @@ public sealed class ProfileEditorViewModelTests
                 @"D:\Photos", @"H:\Photos",
                 null, null,
                 "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                "ReportOnly", "LeaveUnresolved")],
+                "Ignore", "LeaveUnresolved")],
             [],
             Revision: "loaded-revision");
         var vm = new ProfileEditorViewModel(client);
@@ -161,7 +158,7 @@ public sealed class ProfileEditorViewModelTests
                 @"D:\Photos", @"H:\Photos",
                 null, null,
                 "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                "ReportOnly", "LeaveUnresolved")],
+                "Ignore", "LeaveUnresolved")],
             []);
         var vm = new ProfileEditorViewModel(client);
 
@@ -197,7 +194,7 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
-    public async Task NewProfile_SynchroniseSavesReviewPolicyAndPreservesTheOtherPairsMirrorChoice()
+    public async Task NewProfile_SynchroniseSavesReviewPolicyAndTheOtherPairUsesOneWayRemoval()
     {
         var client = new FakeOrchestratorControlClient();
         var vm = new ProfileEditorViewModel(client);
@@ -208,7 +205,6 @@ public sealed class ProfileEditorViewModelTests
         synchronise.RightPath = @"H:\Photos";
         synchronise.SyncMode = "TwoWay";
         var mirror = Pair("backup", @"D:\Backup", @"H:\Backup");
-        mirror.DeletePolicy = "Delete";
         vm.FolderPairs.Add(mirror);
 
         Assert.Contains("Review", synchronise.DeletePolicyToolTip);
@@ -218,7 +214,7 @@ public sealed class ProfileEditorViewModelTests
             pair =>
             {
                 Assert.Equal("TwoWay", pair.SyncMode);
-                Assert.Equal("ReportOnly", pair.DeletePolicy);
+                Assert.Equal("Ignore", pair.DeletePolicy);
             },
             pair => Assert.Equal("Delete", pair.DeletePolicy));
     }

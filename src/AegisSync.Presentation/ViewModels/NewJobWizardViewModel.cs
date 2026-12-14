@@ -742,9 +742,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             _reviewedPlans.Add(source);
     }
 
-    private void LoadCombinedPlanReviewFromReviewedPlans()
+    private void LoadCombinedPlanReviewFromReviewedPlans(bool retainView = false)
     {
-        PlanReviewStep.LoadCombined(_reviewedPlans);
+        PlanReviewStep.LoadCombined(_reviewedPlans, retainView);
         PlanReviewStep.PreparationWarningText = _preparationWarningText;
     }
 
@@ -1487,60 +1487,63 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (!rows.All(currentRows.Contains))
             return;
 
-        var byPair = rows.Select(row => row.Target).Distinct().GroupBy(target => target.PlanIndex).ToArray();
+        var byPair = rows.ToLookup(row => row.Target.PlanIndex);
         var plans = PlanReviewStep.Review.Plans.ToDictionary(plan => plan.PlanIndex, plan => plan.Plan);
-        if (choice != ReviewActionChoice.Skip && byPair.Any(pair => plans[pair.Key].SyncMode != nameof(SyncMode.TwoWay)))
+        var revisePairs = byPair.Where(pair => NeedsDirectionRevision(plans[pair.Key], pair)).ToArray();
+        var reviseIndexes = revisePairs.Select(pair => pair.Key).ToHashSet();
+        var localRows = rows.Where(row => !reviseIndexes.Contains(row.Target.PlanIndex)).ToArray();
+        var approval = choice == ReviewActionChoice.Skip ? nameof(PlanActionApproval.Ignore) : nameof(PlanActionApproval.Process);
+        if (revisePairs.Length == 0)
         {
-            _refreshChoices ??= new ReviewRefreshChoices();
-            _refreshChoices.Capture(PlanReviewStep, _jobPairs);
-            // Only a produced Review can carry a new folder decision into a later Refresh.
-            var requested = byPair.ToDictionary(
-                group => _jobPairs[group.Key].Id,
-                group => _refreshChoices.BuildDirectionRequest(_jobPairs[group.Key].Id, ToDirectionChoices(group)),
-                StringComparer.Ordinal);
-            await RunPrepareForAllPairsAsync(ct, _refreshChoices, requested);
-            return;
-        }
-
-        var ordinaryRows = rows.Where(row => plans[row.Target.PlanIndex].SyncMode != nameof(SyncMode.TwoWay)).ToArray();
-        if (ordinaryRows.Length == rows.Count)
-        {
-            PlanReviewStep.ApplyApprovalToRows(ordinaryRows, nameof(PlanActionApproval.Ignore));
+            PlanReviewStep.ApplyApprovalToRows(localRows, approval);
             return;
         }
         var selection = PlanReviewStep.SelectedReviewRow?.Target;
         var revision = _draftRevision;
+        var edit = BeginActivePreparation(ct);
         _savingTwoWayChoice = true;
+        SetSubmitMessage("Updating Review…");
         NotifyAllCanExecute();
         try
         {
             var revisions = new List<(string OriginalPath, PlanResultDto Updated)>();
-            foreach (var pair in byPair.Where(pair => plans[pair.Key].SyncMode == nameof(SyncMode.TwoWay)))
+            foreach (var pair in revisePairs)
             {
                 var plan = plans[pair.Key];
-                var decisions = ToDirectionChoices(pair).ToArray();
-                var updated = await _client.SavePlanApprovalsAsync(new(plan.PlanPath, [], plan.PlanRevision, decisions), ct);
-                ct.ThrowIfCancellationRequested();
+                var existingSkips = plan.SyncMode == nameof(SyncMode.TwoWay) ? [] :
+                    PlanReviewStep.Actions.Where(action => action.PlanIndex == pair.Key && action.IsSkipped &&
+                            action.Reason != nameof(ActionReason.NameConflict))
+                        .Select(action => ToChoice(ReviewTarget.FromAction(action), ReviewActionChoice.Skip)).ToArray();
+                var decisions = existingSkips.Concat(pair.Select(row => row.Target).Distinct()
+                    .OrderByDescending(target => target.IsFolder).ThenBy(target => target.Path.Length)
+                    .Select(target => ToChoice(target, choice))).ToArray();
+                var updated = await _client.ChangeReviewDirectionsAsync(
+                    new(plan.PlanPath, [], plan.PlanRevision, decisions), edit.Cts.Token);
+                edit.Cts.Token.ThrowIfCancellationRequested();
                 if (revision != _draftRevision)
                     return;
                 revisions.Add((plan.PlanPath, updated));
             }
 
             // Retain unrelated one-way inclusion choices while replacing the changed two-way plan.
-            if (ordinaryRows.Length != 0)
-                PlanReviewStep.ApplyApprovalToRows(ordinaryRows, nameof(PlanActionApproval.Ignore));
+            if (localRows.Length != 0)
+                PlanReviewStep.ApplyApprovalToRows(localRows, approval);
             foreach (var other in PlanReviewStep.ToPlanResults().Where(plan => plan.SyncMode != nameof(SyncMode.TwoWay)))
                 RememberReviewedPlan(other, other.PlanPath);
             foreach (var (originalPath, updated) in revisions)
                 RememberReviewedPlan(updated, originalPath);
-            LoadCombinedPlanReviewFromReviewedPlans();
+            LoadCombinedPlanReviewFromReviewedPlans(retainView: true);
             PlanPath = PlanReviewStep.PlanPath;
             if (selection is not null)
                 PlanReviewStep.SelectedReviewRow = PlanReviewStep.ReviewRows.FirstOrDefault(row => row.Target == selection);
             SetSubmitMessage(null);
-            await RefreshDestinationSpaceBlockAsync(ct);
+            await RefreshDestinationSpaceBlockAsync(edit.Cts.Token);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (edit.Cts.IsCancellationRequested)
+        {
+            if (revision == _draftRevision)
+                SetSubmitMessage(null);
+        }
         catch (Exception ex)
         {
             if (revision == _draftRevision)
@@ -1548,19 +1551,34 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         finally
         {
+            EndActivePreparation(edit.Cts);
             if (revision == _draftRevision)
             {
                 _savingTwoWayChoice = false;
                 NotifyAllCanExecute();
             }
         }
-        IEnumerable<TwoWayChoiceDto> ToDirectionChoices(IEnumerable<ReviewTarget> targets) =>
-            targets.OrderByDescending(target => target.IsFolder).ThenBy(target => target.Path.Length)
-                .Select(target => new TwoWayChoiceDto(target.Path, target.IsFolder, choice.ToString()));
+
+        bool NeedsDirectionRevision(PlanResultDto plan, IEnumerable<SyncPlanRowViewModel> selected)
+        {
+            if (plan.SyncMode == nameof(SyncMode.TwoWay))
+                return true;
+            if (choice == ReviewActionChoice.Skip)
+                return false;
+            var defaultDirection = plan.SyncMode == nameof(SyncMode.OneWayRightToLeft)
+                ? ReviewActionChoice.RightToLeft : ReviewActionChoice.LeftToRight;
+            // Restore an existing effect locally. Choosing a direction on a non-copy row can create a new effect.
+            return choice != defaultDirection || selected.Any(row => row.Target.IsFolder && !row.IsSkipped) ||
+                selected.SelectMany(PlanReviewStep.GetActionsForReviewRow)
+                .Any(action => action.Type is not (nameof(SyncActionType.CopyNew) or nameof(SyncActionType.CopyOverwrite) or
+                    nameof(SyncActionType.Delete) or nameof(SyncActionType.CreateDirectory) or nameof(SyncActionType.RemoveEmptyDirectory)));
+        }
+
+        static TwoWayChoiceDto ToChoice(ReviewTarget target, ReviewActionChoice requested) =>
+            new(target.Path, target.IsFolder, requested.ToString());
     }
 
-    private async Task RunPrepareForAllPairsAsync(CancellationToken ct, ReviewRefreshChoices? refreshChoices = null,
-        IReadOnlyDictionary<string, IReadOnlyList<TwoWayChoiceDto>>? requestedDirections = null)
+    private async Task RunPrepareForAllPairsAsync(CancellationToken ct, ReviewRefreshChoices? refreshChoices = null)
     {
         var activePreparation = BeginActivePreparation(ct);
         _destinationSpaceCheckCts?.Cancel();
@@ -1605,7 +1623,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
             var preparedPairs = _jobPairs.Select(pair => ToRunPreparationPair(pair) with
             {
-                DirectionChoices = refreshChoices?.DirectionsFor(pair, requestedDirections)
+                DirectionChoices = refreshChoices?.DirectionsFor(pair)
             }).ToArray();
             var result = await CompareStep.RunPreparationAsync(
                 new RunPreparationRequestDto(
@@ -1859,8 +1877,11 @@ public partial class NewJobWizardViewModel : ObservableObject
             pair.CompareMode.ToString(),
             pair.DeletePolicy.ToString());
 
-    private static WizardPair ToWizardPair(FolderPairDto pair) =>
-        new()
+    private static WizardPair ToWizardPair(FolderPairDto pair)
+    {
+        var mode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var syncMode)
+            ? syncMode : SyncMode.OneWayLeftToRight;
+        return new()
         {
             Id = pair.Id,
             DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
@@ -1868,17 +1889,14 @@ public partial class NewJobWizardViewModel : ObservableObject
             RightPath = pair.RightPath,
             LeftEndpointId = pair.LeftEndpointId,
             RightEndpointId = pair.RightEndpointId,
-            SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var syncMode)
-                ? syncMode
-                : SyncMode.OneWayLeftToRight,
+            SyncMode = mode,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var compareMode)
                 ? compareMode
                 : CompareMode.Checksum,
-            DeletePolicy = Enum.TryParse<DeletePolicy>(pair.DeletePolicy, ignoreCase: true, out var policy)
-                ? policy
-                : DeletePolicy.ReportOnly,
+            DeletePolicy = DeletePolicies.ForSavedPair(mode),
             ProfilePath = null
         };
+    }
 
     private static WizardPair WithChecksumCompare(WizardPair pair) =>
         new()

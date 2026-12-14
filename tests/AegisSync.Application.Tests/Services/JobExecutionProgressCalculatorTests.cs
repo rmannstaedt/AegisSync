@@ -13,8 +13,9 @@ public sealed class JobExecutionProgressCalculatorTests
         {
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("note.txt"),
-            Type = SyncActionType.Report,
-            Reason = ActionReason.Same
+            Type = SyncActionType.Skip,
+            Reason = ActionReason.Same,
+            Approval = PlanActionApproval.Ignore
         });
 
         var progress = await JobExecutionProgressCalculator.CalculateAsync(job, Now);

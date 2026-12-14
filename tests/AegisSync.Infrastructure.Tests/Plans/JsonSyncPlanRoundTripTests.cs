@@ -84,7 +84,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                 {
                     ActionId = "act-0002",
                     RelativePath = RelativeFilePath.Parse("sub/c.txt"),
-                    Type = SyncActionType.Report,
+                    Type = SyncActionType.Skip,
                     Reason = ActionReason.MissingLeft
                 }
             ]
@@ -112,7 +112,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal("Review message.", a.Message);
 
         var c = read.Actions.Single(x => x.RelativePath.Value == "sub/c.txt");
-        Assert.Equal(SyncActionType.Report, c.Type);
+        Assert.Equal(SyncActionType.Skip, c.Type);
         Assert.Equal(ActionReason.MissingLeft, c.Reason);
         Assert.Null(c.ExpectedSizeBytes);
         Assert.Null(c.ExpectedLastModifiedUtc);
@@ -253,9 +253,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                 {
                   "actionId": "act-0002",
                   "relativePath": "b.txt",
-                  "type": "Report",
+                  "type": "Skip",
                   "reason": "OnlyInRight",
-                  "approval": "Process"
+                  "approval": "Ignore"
                 },
                 {
                   "actionId": "act-0003",

@@ -16,7 +16,7 @@ public sealed class ProfilesViewModelTests
                 @"D:\Photos", @"H:\Photos",
                 null, null,
                 "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
-                "ReportOnly", "LeaveUnresolved")],
+                "Ignore", "LeaveUnresolved")],
             []);
         client.Profiles.Add(new ProfileSummaryDto("nightly", @"C:\profiles\nightly.profile.json", "profile-1", "Nightly", 1));
         client.ProfilesByName["nightly"] = original;

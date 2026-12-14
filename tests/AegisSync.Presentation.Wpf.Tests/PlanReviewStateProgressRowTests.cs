@@ -20,7 +20,7 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class PlanReviewStateProgressRowTests
 {
     [Fact]
-    public void TwoWayRowActionMenuIsKeyboardTargetableAndOffersDirectionChoices()
+    public void TwoWayRowActionMenuShowsOnlyTheThreeKeyboardTargetableArrowIcons()
     {
         RunOnStaThread(() =>
         {
@@ -28,7 +28,7 @@ public sealed class PlanReviewStateProgressRowTests
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
                 "TwoWay", "Checksum", 1, 0, 0, 0, 1, 0,
-                [new("act", "file.txt", "Report", "SyncConflict", 10, NeedsResolution: true)]));
+                [new("act", "file.txt", "Conflict", "SyncConflict", 10, NeedsResolution: true)]));
             wizard.PlanReviewStep.SelectedReviewRow = null;
             var view = new NewJobView { DataContext = wizard };
             var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
@@ -54,6 +54,7 @@ public sealed class PlanReviewStateProgressRowTests
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 var popup = Assert.IsType<ContextMenu>(button.ContextMenu);
                 Assert.True(popup.IsOpen);
+                PumpDispatcher();
                 var items = popup.Items.Cast<MenuItem>().ToArray();
                 Assert.Equal(["Left to right", "Right to left", "Two-way sync"],
                     items.Select(item => Assert.IsType<string>(item.ToolTip)).ToArray());
@@ -63,7 +64,88 @@ public sealed class PlanReviewStateProgressRowTests
                     Assert.Equal(item.ToolTip, AutomationProperties.GetName(item));
                     Assert.True(item.IsEnabled);
                 });
+                Assert.Equal(items.Select(item => item.Header), VisualDescendants(popup).OfType<System.Windows.Shapes.Shape>());
+                Assert.Equal(KeyboardNavigationMode.Cycle, KeyboardNavigation.GetDirectionalNavigation(popup));
                 popup.IsOpen = false;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void MixedFolderDirectionsRenderTheFullColourArrow()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "TwoWay", "Checksum", 2, 0, 2, 0, 0, 20,
+                [
+                    new("left", "album/first.txt", "CopyOverwrite", "HashDiffers", 10, ReviewedSourceSide: "Left"),
+                    new("right", "album/second.txt", "CopyOverwrite", "HashDiffers", 10, ReviewedSourceSide: "Right")
+                ]));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+                var folder = Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
+                    row => row.RelativePath == "album");
+                var row = GetGeneratedRow(grid, folder);
+                var arrow = FindElement<System.Windows.Shapes.Path>(row, "MixedDirectionArrow");
+                Assert.True(arrow.IsVisible);
+                Assert.Equal(24, arrow.ActualWidth);
+                Assert.Equal(12, arrow.ActualHeight);
+                Assert.Equal("#FF00A83B", arrow.Fill.ToString());
+                Assert.Same(view.FindResource("ReviewTwoWayArrow"), arrow.Data);
+                Assert.False(FindElement<TextBlock>(row, "OperationSymbol").IsVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void DirectoryCreationRendersOnTheFolderRowWithATwistyAndADirectionalArrow()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            const string folderName = "Corelli - Geminiani - Vivaldi - Concerto Grosso";
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left-B", @"D:\Right-B",
+                "TwoWay", "Checksum", 2, 1, 0, 0, 0, 10,
+                [
+                    new("create", folderName, "CreateDirectory", "MissingRight", null,
+                        ReviewedSourceSide: "Left", IsTwoWayDirectory: true),
+                    new("copy", $"{folderName}/01.flac", "CopyNew", "MissingRight", 10, ReviewedSourceSide: "Left")
+                ], AllowsSkip: true));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+                var folder = Assert.IsType<FolderTreeHeaderRowViewModel>(
+                    Assert.Single(wizard.PlanReviewStep.ReviewRows, row => row.RelativePath == folderName));
+                var row = GetGeneratedRow(grid, folder);
+                Assert.True(FindElement<Grid>(row, "TreeHeaderPanel").IsVisible);
+                Assert.False(FindElement<Grid>(row, "FilePanel").IsVisible);
+                Assert.True(FindElement<Grid>(row, "LeftFolderIcon").IsVisible);
+                Assert.True(FindElement<Button>(row, "FolderExpander").IsVisible);
+                Assert.Equal("<not present>", FindElement<TextBlock>(row, "RightFolderNameText").Text);
+                Assert.True(FindElement<System.Windows.Shapes.Path>(row, "DirectionArrow").IsVisible);
+                Assert.False(FindElement<TextBlock>(row, "OperationSymbol").IsVisible);
+                Assert.Contains("Create folder on the right", Assert.IsType<string>(FindActionMenuButton(row).ToolTip));
             }
             finally
             {
@@ -90,7 +172,7 @@ public sealed class PlanReviewStateProgressRowTests
                 CopyNew: 1,
                 CopyOverwrite: 0,
                 Verify: 0,
-                Report: 0,
+                Skipped: 0,
                 TotalCopyBytes: 200,
                 Actions: [new PlanActionDto("act-0001", "example.bin", "CopyNew", "MissingRight", 200)]));
             var view = new NewJobView { DataContext = wizard };
@@ -222,6 +304,20 @@ public sealed class PlanReviewStateProgressRowTests
     private static Button FindActionMenuButton(DependencyObject root) =>
         Find(root) ?? throw new InvalidOperationException("The Review action menu button was not generated.");
 
+    private static T FindElement<T>(DependencyObject root, string name) where T : FrameworkElement =>
+        Assert.Single(VisualDescendants(root).OfType<T>(), element => element.Name == name);
+
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject element)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+        {
+            var child = VisualTreeHelper.GetChild(element, index);
+            yield return child;
+            foreach (var descendant in VisualDescendants(child))
+                yield return descendant;
+        }
+    }
+
     private static Button? Find(DependencyObject element)
     {
         if (element is Button { Name: "ReviewActionMenuButton" } button)
@@ -253,7 +349,7 @@ public sealed class PlanReviewStateProgressRowTests
         thread.Join();
 
         if (exception is not null)
-            throw exception;
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();
     }
 
     private static void PumpDispatcher()

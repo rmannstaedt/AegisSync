@@ -210,6 +210,56 @@ public sealed class ScanService
         return new ScanSummary(fileCount, errorCount, totalBytes);
     }
 
+    internal async Task<ScanSummary> ScanSelectedProofsAsync(
+        ScanRequest request, CancellationToken ct, IProgress<ScanProgress>? progress)
+    {
+        await using var session = _writer.Open(request.OutputPath);
+        await session.WriteHeaderAsync(new ManifestHeader
+        {
+            RunId = request.RunId!,
+            FolderPairId = request.FolderPairId,
+            RootPath = request.RootPath,
+            ObservedRoot = request.ObservedRoot,
+            ScannedAt = _clock.UtcNow
+        }, ct);
+
+        var files = 0;
+        var bytes = 0L;
+        var state = new ScanProgressState(progress);
+        foreach (var value in request.HashRelativePaths!)
+        {
+            ct.ThrowIfCancellationRequested();
+            var path = RelativeFilePath.Parse(value);
+            if (path.Value.Split('/').Any(segment => !EndpointJobLayout.IsSafeSegment(segment)))
+                throw new InvalidDataException($"Invalid Review proof path '{path}'.");
+            var hash = await _hashCalculator.ComputeVerifiedPathAsync(Path.Combine(request.RootPath, path.Value), ct);
+            if (hash.Status != FileStatus.Ok || hash.ObservedMetadata is not { } metadata ||
+                !MirrorActions.IsSha256(hash.Hash, hash.AlgorithmName))
+                throw new InvalidDataException($"The endpoint could not prove a stable file at '{path}'.");
+
+            await session.WriteFileEntryAsync(new ManifestFileEntry
+            {
+                RelativePath = path,
+                SizeBytes = metadata.SizeBytes,
+                LastModifiedUtc = metadata.LastModifiedUtc,
+                Checksum = hash.Hash,
+                ChecksumAlgorithm = hash.AlgorithmName,
+                Status = FileStatus.Ok
+            }, ct);
+            files++;
+            bytes += metadata.SizeBytes;
+            state.ReportActual(files, 0, bytes, path.Value);
+        }
+
+        await session.WriteFooterAsync(new ManifestFooter
+        {
+            TotalFiles = files,
+            TotalErrors = 0,
+            CompletedAt = _clock.UtcNow
+        }, ct);
+        return new ScanSummary(files, 0, bytes);
+    }
+
     public async Task<ScanSummary> WriteEmptyManifestAsync(
         ScanRequest request,
         CancellationToken cancellationToken = default)

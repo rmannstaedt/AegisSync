@@ -103,6 +103,7 @@ public static class EndpointWorkTrustCanonicalizer
             Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "") +
             (request.TrackSyncRoot ? Frame(["track-sync-root"]) : "") +
             (request.ObserveRootOnly ? Frame(["observe-root-only"]) : "") +
+            (request.HashSelectedPathsOnly ? Frame(["hash-selected-paths-only"]) : "") +
             (request.ExpectedSyncRoot is { } root
                 ? Frame(["sync-root", root.PhysicalPath, root.VolumeIdentity, root.Present.ToString(), Text(root.DirectoryIdentity)]) : "");
     }

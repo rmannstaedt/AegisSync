@@ -9,7 +9,8 @@ public sealed record EndpointPreparationRoot(
     IReadOnlyList<string>? HashRelativePaths = null,
     bool IncludeDirectories = false,
     bool TrackSyncRoot = false,
-    bool ObserveRootOnly = false)
+    bool ObserveRootOnly = false,
+    bool HashSelectedPathsOnly = false)
 {
     public EndpointPreparationRoot Validate()
     {
@@ -130,7 +131,7 @@ public sealed record RunPreparationFolderPairDto(
     string? RightEndpointId,
     string SyncMode,
     string CompareMode,
-    string DeletePolicy = "ReportOnly",
+    string DeletePolicy = "Ignore",
     IReadOnlyList<TwoWayChoiceDto>? DirectionChoices = null);
 
 // Returns the reviewable plans and individual preparation outcomes.

@@ -83,7 +83,6 @@ public sealed class ReportsListViewModelTests
             Skipped = skipped,
             Failed = failed,
             VerificationFailed = 0,
-            Reported = 0
         }
     };
 }

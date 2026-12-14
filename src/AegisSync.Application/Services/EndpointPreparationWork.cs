@@ -42,7 +42,9 @@ internal sealed class EndpointPreparationWork(
         else
         {
             var progress = new ScanToEndpointWorkProgressAdapter(jobsRoot, request, artifacts, clock, time, ct);
-            summary = await scanService.ScanAsync(scan, ct, progress);
+            summary = request.HashSelectedPathsOnly
+                ? await scanService.ScanSelectedProofsAsync(scan, ct, progress)
+                : await scanService.ScanAsync(scan, ct, progress);
             progress.Complete();
         }
         if (mirror is not null && mirror.ObserveSyncRoot(request.RootPath!) != observedRoot)

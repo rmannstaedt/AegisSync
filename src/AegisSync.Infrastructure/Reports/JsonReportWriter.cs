@@ -39,7 +39,6 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             {
                 planned = report.Summary.Planned,
                 finalized = report.Summary.Finalized,
-                reported = report.Summary.Reported,
                 skipped = report.Summary.Skipped,
                 failed = report.Summary.Failed,
                 verificationFailed = report.Summary.VerificationFailed

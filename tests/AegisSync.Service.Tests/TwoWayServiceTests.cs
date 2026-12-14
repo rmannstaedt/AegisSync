@@ -391,7 +391,7 @@ public sealed class TwoWayServiceTests
     }
 
     private static FolderPair NewPair(string root, string id, CompareMode compareMode = CompareMode.Checksum,
-        DeletePolicy deletePolicy = DeletePolicy.ReportOnly) => new()
+        DeletePolicy deletePolicy = DeletePolicy.Ignore) => new()
     {
         Id = id, DisplayName = id, LeftPath = Path.Combine(root, id, "left"), RightPath = Path.Combine(root, id, "right"),
         SyncMode = SyncMode.TwoWay, CompareMode = compareMode, DeletePolicy = deletePolicy

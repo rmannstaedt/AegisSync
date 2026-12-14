@@ -110,14 +110,14 @@ manifest or recorded scan error produces exit code `2` and no new diff.
 Generate a sync plan from two manifests.
 
 ```powershell
-aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|oneway-rl|verify-only> --compare <fast|checksum> --out <plan.json>
+aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|oneway-rl> --compare <fast|checksum> --out <plan.json>
 ```
 
 | Option | Required | Description |
 | --- | --- | --- |
 | `--left` | yes | Left manifest file. |
 | `--right` | yes | Right manifest file. |
-| `--mode` | yes | `oneway-lr`, `oneway-rl`, or `verify-only`. |
+| `--mode` | yes | `oneway-lr` or `oneway-rl`. |
 | `--compare` | yes | `fast` or `checksum`. |
 | `--out` | yes | Output plan file. |
 
@@ -125,6 +125,8 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|onewa
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
 Files with matching sizes and comparable hashes require no action.
+Use `verify` to check both trees. Manifest-only drafts have no saved folder-pair binding.
+Prepare a saved one-way job through Review to approve destination-only removals.
 
 `--mode oneway-lr` copies from left to right and reports right-only files.
 `--mode oneway-rl` copies from right to left and reports left-only files. Local `execute`
@@ -233,9 +235,7 @@ and can run independent work concurrently across storage volumes.
 
 `submit` saves an approved snapshot and writes a version 2 queue record containing the plan revision.
 Edits to the input file after submission leave the queued snapshot intact. Use a matching CLI and
-Orchestrator build. Publication shares the queue's maintenance lock with Clear setup. An endpoint
-verify-only plan may report differences. Use the local engine or the separate deep-verification
-workflow for standalone hash verification.
+Orchestrator build. Publication shares the queue's maintenance lock with Clear setup.
 
 Pipe submission generates a request ID when none is supplied. If the result is uncertain, the
 command prints the request ID for retry. The Orchestrator returns the original run ID when the

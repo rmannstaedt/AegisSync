@@ -59,6 +59,8 @@ public sealed class TwoWayReviewService(
     {
         var selected = plan.TwoWayReview!.Resolutions.ToDictionary(
             item => (item.Path.ToUpperInvariant(), item.IsFolder));
+        var actions = plan.Actions.ToDictionary(action =>
+            (action.RelativePath, action.TwoWayReview?.IsDirectory == true));
         foreach (var change in changes)
         {
             if (!StrictEnumParser.TryParse<TwoWayChoice>(change.Choice, out var decision))
@@ -72,6 +74,19 @@ public sealed class TwoWayReviewService(
             {
                 throw new WizardEngineValidationException("invalid-two-way-choice", "Select an existing path in Review.");
             }
+            if (decision == TwoWayChoice.Skip)
+            {
+                if (change.IsFolder)
+                {
+                    var prefix = path == RelativeFilePath.ConfiguredRoot ? "" : path.Value + "/";
+                    foreach (var action in plan.Actions.Where(action => action.RelativePath == path ||
+                                 action.RelativePath.Value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                        Skip(action);
+                }
+                else if (actions.GetValueOrDefault((path, false)) is { } action)
+                    Skip(action);
+                continue;
+            }
             if (change.IsFolder)
             {
                 var prefix = path == RelativeFilePath.ConfiguredRoot ? "" : path.Value + "/";
@@ -84,6 +99,15 @@ public sealed class TwoWayReviewService(
 
         return selected.Values.OrderBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
             .ThenBy(item => item.IsFolder).ToArray();
+
+        void Skip(SyncAction action)
+        {
+            if (action.TwoWayReview is not { NeedsResolution: false } review)
+                return;
+            var key = (action.RelativePath.Value.ToUpperInvariant(), review.IsDirectory);
+            var retained = review.Choice == TwoWayChoice.Skip ? selected.GetValueOrDefault(key)?.RetainedChoice : review.Choice;
+            selected[key] = new(action.RelativePath.Value, review.IsDirectory, TwoWayChoice.Skip, retained);
+        }
     }
 
     public async Task<TwoWaySnapshot> ValidateAsync(SyncPlan plan, CancellationToken ct)
