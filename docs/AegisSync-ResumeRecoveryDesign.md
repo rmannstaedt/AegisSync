@@ -106,6 +106,24 @@ Pause and cancellation let the item being settled finish or leave inspectable re
 The receiving endpoint acknowledges controls before starting any further filesystem work. The Orchestrator reconciles
 the completed mirror result into the run log after an interruption.
 
+### Two-way settlement and recovery
+
+The job keeps durable operation routes for both endpoints. Recovery matches each copy result,
+source proof, and directory or removal outcome to its recorded action and endpoint. Pause,
+resume, and cancel address the saved operation routes even when the Orchestrator has restarted.
+Completed rows retain their outcomes and a resumed request uses the original signed batch.
+
+After all actions succeed, both endpoints verify the resulting inventories. The Orchestrator
+retains the previous generation when the inventories differ from the approved result. When they
+match, it stages the verified snapshot and writes completion intent with the generation ID. It
+then publishes the snapshot against the expected previous generation before reporting terminal
+success. Recovery repeats publication from the same staged snapshot and completion revision
+after an interruption. If the generation already belongs to that run, publication is idempotent.
+Failed or cancelled runs retain the previous generation.
+
+Deploy matching Orchestrator and endpoint builds for schema 3 work. When rolling back, settle
+or recover any active schema 3 runs with the producing version and keep their job and baseline artifacts.
+
 ## 5. Orchestrator recovery
 
 On startup, the orchestrator:

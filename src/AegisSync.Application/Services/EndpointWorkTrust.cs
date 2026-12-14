@@ -61,7 +61,8 @@ public static class EndpointWorkTrustCanonicalizer
             item.FinalizationMode?.ToString() ?? "",
             Number(item.ExpectedDestinationSizeBytes),
             Instant(item.ExpectedDestinationLastModifiedUtc)]) +
-            (item.MirrorAction is { } mirrorAction ? Frame([mirrorAction.ToString()]) : "");
+            (item.MirrorAction is { } mirrorAction ? Frame([mirrorAction.ToString()]) : "") +
+            (item.ExpectedDestinationChecksum is { } digest ? Frame(["destination-sha256", digest]) : "");
         static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
             values is null ? "" : Frame(values.Select(Item));
 
@@ -99,6 +100,10 @@ public static class EndpointWorkTrustCanonicalizer
             Text(orchestratorId),
             Text(endpointId),
             Text(keyId),
-            Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "");
+            Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "") +
+            (request.TrackSyncRoot ? Frame(["track-sync-root"]) : "") +
+            (request.ObserveRootOnly ? Frame(["observe-root-only"]) : "") +
+            (request.ExpectedSyncRoot is { } root
+                ? Frame(["sync-root", root.PhysicalPath, root.VolumeIdentity, root.Present.ToString(), Text(root.DirectoryIdentity)]) : "");
     }
 }

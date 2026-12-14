@@ -6,6 +6,39 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorDeferredCompletionTests
 {
     [Fact]
+    public async Task UncommittedChildrenCannotStarveALaterApprovedSubmission()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock());
+        var (path, destination) = await WritePlanAsync(host.JobsRoot, "ready", ct);
+        var plan = await new JsonSyncPlanReader().ReadAsync(path, ct);
+        var queue = new FileSubmitQueue(host.SubmitFolder);
+        var held = Enumerable.Range(1, 4).Select(index => $"aaa-{index}").ToArray();
+        await using (await new FileSetupWorkGate(host.SubmitFolder).EnterAsync(ct))
+        {
+            foreach (var runId in held.Append("zzz-ready"))
+            {
+                var request = new SubmitRequest
+                {
+                    RunId = runId, PlanPath = path, SubmittedAt = DateTimeOffset.UtcNow,
+                    GroupId = runId == "zzz-ready" ? null : "group-" + Guid.NewGuid().ToString("N")
+                };
+                var approved = await SubmitProtocol.SealPlanAsync(request, plan, host.SubmitFolder, ct);
+                await SubmitProtocol.WriteAsync(approved, host.SubmitFolder, ct);
+            }
+        }
+
+        await WaitForAsync(async () => (await host.JobStore.ListJobsAsync(ct))
+            .Any(job => job.RunId == "zzz-ready" && job.Status == JobStatus.Completed), ct);
+        await AssertReportAsync(host, "zzz-ready", finalized: 1, failed: 0, ct);
+        Assert.Equal("Payload for ready", await File.ReadAllTextAsync(destination, ct));
+        Assert.Equal(held.Select(id => queue.SubmitPath(id, groupChild: true)), queue.ListPendingSubmitFiles());
+        Assert.Single(await host.JobStore.ListJobsAsync(ct));
+    }
+
+    [Fact]
     public async Task OrdinaryWorkProducesCompatibleHistoryForBothPhases()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));

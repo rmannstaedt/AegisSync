@@ -209,6 +209,9 @@ public sealed class FileSystemJobStore : IJobStore
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(EnumerateSummaries(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status)));
 
+    public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken));
+
     public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -408,21 +411,38 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
-    private IReadOnlyList<JobSummary> EnumerateSummaries(Func<JobSummary, bool>? filter)
+    private IReadOnlyList<JobSummary> EnumerateSummaries(
+        Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default)
     {
         var summaries = new List<JobSummary>();
-        if (!Directory.Exists(_root)) return summaries;
+        if (!(maintenance ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
+            return summaries;
 
         foreach (var jobFolder in Directory.EnumerateDirectories(_root))
         {
             var jobJsonPath = Path.Combine(jobFolder, "job.json");
-            if (!File.Exists(jobJsonPath)) continue;
+            ct.ThrowIfCancellationRequested();
+            if (maintenance)
+            {
+                if (!MaintenanceRecords.Exists(jobFolder, directory: true))
+                    throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
+                if (!MaintenanceRecords.Exists(jobJsonPath))
+                {
+                    if (MaintenanceRecords.Exists(Path.Combine(jobFolder, "action-events.jsonl")))
+                        throw new InvalidDataException("Job journal has no metadata.");
+                    continue;
+                }
+            }
+            else if (!File.Exists(jobJsonPath)) continue;
             try
             {
-                using var doc = ReadJobJsonDocument(jobJsonPath);
+                using var doc = ReadJobJsonDocument(jobJsonPath, maintenance);
                 var root = doc.RootElement;
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
+                if (maintenance && (ReadOwner(root) != _owner ||
+                    !string.Equals(runId, Path.GetFileName(jobFolder), StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Job identity or owner does not match the maintenance root.");
                 var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
                 var status = ReadRequiredJobStatus(root);
                 var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
@@ -451,7 +471,12 @@ public sealed class FileSystemJobStore : IJobStore
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
             }
-            catch
+            catch (Exception ex) when (maintenance && ex is JsonException or FormatException or InvalidOperationException
+                or KeyNotFoundException or ArgumentException)
+            {
+                throw new InvalidDataException("Unreadable job metadata during maintenance inspection.", ex);
+            }
+            catch when (!maintenance)
             {
                 // Skip unreadable job folders.
             }
@@ -492,6 +517,7 @@ public sealed class FileSystemJobStore : IJobStore
                     safetyAssessmentRevision = metadata.ExecutionDispatchProof.SafetyAssessmentRevision,
                     sourceSide = metadata.ExecutionDispatchProof.SourceSide.ToString(),
                     endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds,
+                    endpointRoutes = metadata.ExecutionDispatchProof.EndpointRoutes,
                     pathReservation = metadata.ExecutionDispatchProof.PathReservation,
                     volumeReservations = metadata.ExecutionDispatchProof.VolumeReservations
                 }
@@ -535,14 +561,14 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
-    private static JsonDocument ReadJobJsonDocument(string path)
+    private static JsonDocument ReadJobJsonDocument(string path, bool maintenance)
     {
         using var stream = new FileStream(
             path,
             FileMode.Open,
             FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete);
-        return JsonDocument.Parse(stream);
+        return JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = !maintenance });
     }
 
     private static async Task<JsonDocument> ReadJobJsonDocumentAsync(string path, CancellationToken ct)
@@ -664,6 +690,8 @@ public sealed class FileSystemJobStore : IJobStore
                 ? StrictEnumParser.Parse<EndpointSide>(sourceSide.GetString(), "sourceSide")
                 : EndpointSide.Left,
             EndpointOperationIds = ReadEndpointOperationIds(proofElement),
+            EndpointRoutes = proofElement.TryGetProperty("endpointRoutes", out var routes)
+                ? routes.Deserialize<JobEndpointOperation[]>(Options) ?? [] : [],
             PathReservation = proofElement.TryGetProperty("pathReservation", out var paths)
                 ? paths.Deserialize<JobPathReservation>(Options)
                 : null,

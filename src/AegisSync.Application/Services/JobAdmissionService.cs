@@ -24,7 +24,8 @@ public sealed class JobAdmissionService(
     ISetupWorkGate gate,
     EndpointPathNamespaces? endpointPaths = null,
     IFileSystem? fileSystem = null,
-    EndpointCoordinatedStagedExecutorOptions? endpointOptions = null)
+    EndpointCoordinatedStagedExecutorOptions? endpointOptions = null,
+    TwoWayReviewService? twoWayReview = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
@@ -73,12 +74,14 @@ public sealed class JobAdmissionService(
                 plan.JobDefinitionId));
         }
         CheckStorage(plans);
+        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
 
         await using var lease = await gate.EnterAsync(ct);
         await RequireSetupRevisionAsync(setupRevision, ct);
         previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
+        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
         if (previous is not null && !previous.Group.Children.SequenceEqual(children))
             throw new InvalidDataException("Staged group admission does not match the reviewed child plans.");
 
@@ -167,5 +170,37 @@ public sealed class JobAdmissionService(
             throw new JobAdmissionException(writeConflict.Code, writeConflict.Message);
         if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans, endpointBatches: true) is { } rejection)
             throw new JobAdmissionException(rejection.Code, rejection.Message, findings: rejection.Findings);
+    }
+
+    private async Task RequireCompleteTwoWayReviewAsync(
+        IReadOnlyList<SyncPlan> plans, IReadOnlyList<SubmitGroupPlanDto> items, CancellationToken ct)
+    {
+        var reviews = plans.Select((plan, index) => (plan, item: items[index]))
+            .Where(item => item.plan.SyncMode == SyncMode.TwoWay).ToArray();
+        if (reviews.Length == 0)
+            return;
+        var service = twoWayReview ?? throw new JobAdmissionException("two-way-unavailable", "Two-way execution is unavailable.");
+        try
+        {
+            foreach (var (plan, item) in reviews)
+                await service.ValidateForAdmissionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+            foreach (var definition in reviews.GroupBy(entry => entry.item.JobDefinitionName, StringComparer.OrdinalIgnoreCase))
+            {
+                var profile = await service.ReadDefinitionAsync(definition.Key, ct);
+                var required = profile.FolderPairs.Where(pair => pair.IsEnabled && pair.SyncMode == SyncMode.TwoWay)
+                    .Select(pair => pair.Id).ToHashSet(StringComparer.Ordinal);
+                if (!required.SetEquals(definition.Select(entry => entry.item.FolderPairId!)))
+                    throw new JobAdmissionException("two-way-combined-review-required",
+                        "Submit the reviewed plans for every enabled two-way pair in the saved job.");
+            }
+        }
+        catch (WizardEngineValidationException ex)
+        {
+            throw new JobAdmissionException(ex.ErrorCode, ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new JobAdmissionException("two-way-evidence-unavailable", ex.Message);
+        }
     }
 }

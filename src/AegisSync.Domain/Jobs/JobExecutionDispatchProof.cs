@@ -6,6 +6,9 @@ public sealed record JobVolumeReservation(string VolumeKey, long Bytes);
 // Physical root addresses observed before dispatch and used by later admissions.
 public sealed record JobPathReservation(string SourceRoot, string DestinationRoot);
 
+// Binds a signed operation to the endpoint that owns it, including for control delivery after restart.
+public sealed record JobEndpointOperation(string OperationId, string EndpointId);
+
 // Persists the approval and storage reservations that precede signed dispatch.
 public sealed record JobExecutionDispatchProof
 {
@@ -21,6 +24,7 @@ public sealed record JobExecutionDispatchProof
     // Control and progress observers route the approved buckets without loading the plan.
     public EndpointSide SourceSide { get; init; } = EndpointSide.Left;
     public IReadOnlyList<string> EndpointOperationIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<JobEndpointOperation> EndpointRoutes { get; init; } = [];
     public IReadOnlyList<JobVolumeReservation> VolumeReservations { get; init; } = [];
     public JobPathReservation? PathReservation { get; init; }
 
@@ -40,6 +44,11 @@ public sealed record JobExecutionDispatchProof
             ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
             EndpointOperationId.Parse(operationId);
         }
+        if (EndpointRoutes.Count > 0 &&
+            (!EndpointRoutes.Select(route => route.OperationId).SequenceEqual(EndpointOperationIds, StringComparer.Ordinal) ||
+             EndpointOperationIds.Distinct(StringComparer.Ordinal).Count() != EndpointOperationIds.Count ||
+             EndpointRoutes.Any(route => route.EndpointId is not (ManagedEndpointRoles.LeftId or ManagedEndpointRoles.RightId))))
+            throw new InvalidDataException("The dispatch proof has invalid endpoint routes.");
         foreach (var volume in VolumeReservations)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(volume.VolumeKey);

@@ -3,7 +3,7 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-Current application version: **0.94 beta**. Package and assembly metadata are maintained in
+The current application version is **0.95 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
@@ -85,7 +85,8 @@ terminal completed or failed result artifact.
 - Interrupted individual file transfers may be redone from the beginning.
 - Jobs have explicit terminal outcomes, including `Failed` for automatic safety failures or action
   failures.
-- Two-way sync requires stored baseline state and is not an initial feature.
+- Two-way sync uses verified baseline generations. Review requires a decision for every unresolved
+  conflict before the combined run can start.
 
 ## Current solution structure
 
@@ -170,7 +171,9 @@ must not own sync policy.
 ### `AegisSync.Service`
 
 Windows service host for orchestrator and endpoint roles. During development it is also runnable as
-a console process.
+a console process. See the [Windows acceptance installation guide](docs/AegisSync-AcceptanceInstallation.md)
+for the installer build and the two-machine service setup. The [operator guide](docs/AegisSync-Operations.md)
+explains how to check activity, verify a restart and preview cleanup from the control machine.
 
 ### `AegisSync.Service.Endpoint` and `AegisSync.Service.Endpoint.Aegis`
 
@@ -303,8 +306,9 @@ Implemented for the current product surface:
 - folder-pair/root-granular preparation pipelining;
 - split metadata-scan and content-hash preparation progress.
 
-Two-way synchronization, delete/quarantine/rename action phases, and further scheduler hardening
-are future product slices.
+The **Synchronise** mode compares both sides against their last verified baseline. Review can show
+copies in both directions, conflicting edits, and proposed deletions or folder changes in the same
+run. Use matching Orchestrator and endpoint builds. [Two-way workflow](docs/PROJECT-GUIDE.md#synchronising-a-folder-pair)
 
 Active implementation plans, when present, live under `.agents/implementation-plans/active/`.
 See `.agents/context/progress.md` for the up-to-date breakdown and current limitations.
@@ -337,5 +341,5 @@ JSON/JSONL/Markdown/HTML artifacts, conservative safety defaults, explicit state
 durable logs and reports, and simple service boundaries.
 
 Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned
-backend work, silent destructive operations, premature two-way sync, and abstractions that add
+backend work, silent destructive operations, and abstractions that add
 ceremony without clarifying ownership.

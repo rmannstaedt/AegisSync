@@ -8,4 +8,6 @@ public sealed record ManifestHeader
     public DateTimeOffset ScannedAt { get; init; }
     public string FolderPairId { get; init; } = string.Empty;
     public string RootPath { get; init; } = string.Empty;
+    public ObservedSyncRoot? ObservedRoot { get; init; }
+    public bool RootObservationOnly { get; init; }
 }

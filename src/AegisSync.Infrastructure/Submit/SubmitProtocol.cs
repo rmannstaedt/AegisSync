@@ -232,9 +232,14 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         await SubmitProtocol.WriteAsync(submit, _submitFolder, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default) =>
+        (await InspectSubmissionsAsync(cancellationToken)).AcceptedRunIds;
+
+    public async Task<SubmissionActivity> InspectSubmissionsAsync(CancellationToken cancellationToken)
     {
         var runs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var committed = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var awaitingReceipt = 0;
         foreach (var processing in ListOrphanedProcessingFiles())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -243,12 +248,23 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         foreach (var path in EnumeratePendingFiles())
         {
             var request = await SubmitProtocol.TryReadAsync(path, cancellationToken);
-            if (request?.GroupId is { } groupId && await ReadCommittedGroupAsync(groupId, cancellationToken) is null)
-                continue;
+            if (request?.GroupId is { } groupId)
+            {
+                if (!committed.TryGetValue(groupId, out var ready))
+                {
+                    ready = await ReadCommittedGroupAsync(groupId, cancellationToken) is not null;
+                    committed[groupId] = ready;
+                }
+                if (!ready)
+                {
+                    awaitingReceipt++;
+                    continue;
+                }
+            }
             runs.Add(request?.RunId ?? Path.GetFileName(path));
         }
 
-        return runs.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        return new SubmissionActivity(runs.Order(StringComparer.OrdinalIgnoreCase).ToArray(), awaitingReceipt);
     }
 
     public IReadOnlySet<string> ListReferencedPlanPaths()

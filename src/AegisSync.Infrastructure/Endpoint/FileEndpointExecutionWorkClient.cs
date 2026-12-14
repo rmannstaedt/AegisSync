@@ -33,6 +33,10 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         var source = request.Side == request.SourceSide;
         var work = new EndpointWorkRequest
         {
+            SchemaVersion = SchemaFor(request.ExpectedSyncRoot),
+            ExpectedSyncRoot = request.ExpectedSyncRoot,
+            SourceSide = request.ExpectedSyncRoot is null ? null : request.SourceSide,
+            DestinationSide = request.ExpectedSyncRoot is null ? null : request.SourceSide.Opposite(),
             OperationId = request.OperationId, RunId = request.RunId, RootPath = request.RootPath,
             OrchestratorId = _orchestratorId, RequestedAt = _clock.UtcNow,
             SourceEndpointId = ManagedEndpointRoles.ForSide(request.SourceSide),
@@ -123,6 +127,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         request = request.Validate();
         return new EndpointWorkRequest
         {
+            SchemaVersion = SchemaFor(request.ExpectedSyncRoot),
+            ExpectedSyncRoot = request.ExpectedSyncRoot,
+            RootPath = request.SourceRoot,
+            SourceSide = request.ExpectedSyncRoot is null ? null : request.Items[0].SourceSide,
+            DestinationSide = request.ExpectedSyncRoot is null ? null : request.Items[0].DestinationSide,
             OperationId = request.OperationId,
             OrchestratorId = _orchestratorId,
             EndpointId = request.SourceEndpointId,
@@ -237,6 +246,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         request = request.Validate();
         return new EndpointWorkRequest
         {
+            SchemaVersion = SchemaFor(request.ExpectedSyncRoot),
+            ExpectedSyncRoot = request.ExpectedSyncRoot,
+            RootPath = request.DestinationRoot,
+            SourceSide = request.ExpectedSyncRoot is null ? null : request.Items[0].SourceSide,
+            DestinationSide = request.ExpectedSyncRoot is null ? null : request.Items[0].DestinationSide,
             OperationId = request.OperationId,
             OrchestratorId = _orchestratorId,
             EndpointId = request.DestinationEndpointId,
@@ -261,11 +275,15 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 ExpectedChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
                 FinalizationMode = item.FinalizationMode,
                 ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
-                ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
+                ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
+                ExpectedDestinationChecksum = item.ExpectedDestinationChecksum
             }).ToArray()
         };
 
     }
+
+    private static string SchemaFor(ObservedSyncRoot? root) => root is null
+        ? EndpointWorkRequest.CurrentSchemaVersion : EndpointWorkRequest.TwoWaySchemaVersion;
 
     private EndpointOperationSubmission RegisterBatch(
         EndpointWorkRequest work, IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? destinationItems = null)
@@ -284,7 +302,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             ExpectedChecksumAlgorithm: "SHA-256",
             ExpectedSizeBytes: work.Items!.Sum(item => item.ExpectedSizeBytes ?? 0),
             work.RequestedAt,
-            DestinationItems: destinationItems);
+            DestinationItems: destinationItems,
+            ConfiguredRootActionId: work.ExpectedSyncRoot is null ? null :
+                work.Items!.FirstOrDefault(item => item.RelativePath == ".")?.ActionId);
 
         return new EndpointOperationSubmission(
             work.OperationId,
@@ -759,7 +779,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             CurrentActionId: progress.CurrentActionId,
             CurrentRelativePath: string.IsNullOrWhiteSpace(progress.CurrentPath)
                 ? null
-                : RelativeFilePath.Parse(progress.CurrentPath),
+                : ReadObservedPath(operation, progress.CurrentPath, progress.CurrentActionId),
             Items: items);
     }
 
@@ -906,7 +926,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
         return new EndpointExecutionItemStatus(
             item.ActionId,
-            RelativeFilePath.Parse(item.RelativePath),
+            ReadObservedPath(operation, item.RelativePath, item.ActionId),
             status,
             updatedAt,
             failure,
@@ -918,6 +938,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             item.FinalSizeBytes,
             item.Message);
     }
+
+    private static RelativeFilePath ReadObservedPath(OperationRecord operation, string path, string? actionId) =>
+        path == "." && actionId is not null && actionId == operation.ConfiguredRootActionId
+            ? RelativeFilePath.ConfiguredRoot
+            : RelativeFilePath.Parse(path);
 
     private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResult result) =>
         operation.OperationKind == EndpointOperationKind.DestinationVerifyFinalize &&
@@ -946,5 +971,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         string? ExpectedChecksumAlgorithm,
         long? ExpectedSizeBytes,
         DateTimeOffset CreatedAt,
-        IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? DestinationItems = null);
+        IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? DestinationItems = null,
+        string? ConfiguredRootActionId = null);
 }

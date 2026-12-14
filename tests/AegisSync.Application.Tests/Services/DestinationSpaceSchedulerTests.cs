@@ -62,6 +62,29 @@ public sealed class DestinationSpaceSchedulerTests
     }
 
     [Fact]
+    public void TwoWayBatchesReserveEachActionsReceivingVolume()
+    {
+        var fs = FileSystemWithSpace(@"C:\Left", 3 * MiB + Buffer);
+        fs.AddDirectory(@"D:\Right");
+        fs.AvailableFreeSpaceByRoot[@"D:\"] = 8 * MiB + Buffer;
+        var plan = Plan(@"D:\Right", "left.bin", 7 * MiB) with
+        {
+            LeftRoot = @"C:\Left",
+            SyncMode = SyncMode.TwoWay
+        };
+        var left = plan.Actions[0] with { TwoWayReview = new(EndpointSide.Left, false, false, null, "left") };
+        var right = left with
+        {
+            ActionId = "act-right", RelativePath = RelativeFilePath.Parse("right.bin"), ExpectedSizeBytes = 4 * MiB,
+            TwoWayReview = new(EndpointSide.Right, false, false, null, "right")
+        };
+        var schedule = new DestinationSpaceScheduler(fs).ScheduleEndpointBatches([plan with { Actions = [left, right] }]);
+        Assert.False(schedule.IsSafe);
+        Assert.Equal(2, schedule.Volumes.Count);
+        Assert.Equal(1 * MiB, Assert.Single(schedule.Findings).MissingBytes);
+    }
+
+    [Fact]
     public void Schedule_ShrinkingOverwriteCanMakeLaterCopySafe()
     {
         var fs = FileSystemWithSpace(@"C:\Dest", 5 * MiB);

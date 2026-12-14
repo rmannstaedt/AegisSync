@@ -107,25 +107,42 @@ See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026
 
 ### Phase 12 - Baseline state for two-way sync
 
-Status: scope proposal awaiting decisions.
+**Status** Implemented. Live two-host acceptance is pending.
 
-Goal: persist verified baseline state required for conflict-aware two-way sync. See the
-[Phase 12 and 13 scope proposal](../.agents/implementation-plans/active/2026-12-14-two-way-sync.md#decisions-to-approve)
-for initialization and settlement decisions.
+The first comparison captures both sides of a two-way pair using the pair's Fast or Checksum setting.
+Review shows differences, supports choices at folder and file level, and offers **Rescan**. All conflicts
+must be resolved before the run can start. Switching a Fast pair to Checksum without a valid checksum
+baseline starts a fresh baseline comparison. See the
+[Phase 12 and 13 decisions](../.agents/implementation-plans/completed/2026-12-14-two-way-sync.md#recorded-decisions).
 
 ### Phase 13 - Two-way plan generation and execution
 
-Status: scope proposal awaiting decisions.
+**Status** Implemented. Live two-host acceptance is pending.
 
-Goal: generate conflict-aware two-way plans and execute only reviewed actions. The same scope proposal
-covers conflicts, deletion policy, and the first release surface.
+AegisSync compares both sides against their recorded baseline and executes reviewed actions, with
+directional resolution or **Keep last modified** for conflicts. Review flags tied modification times
+and requires resolution. A confirmed deletion propagates when the surviving item is unchanged.
+An explicit direction from a missing side likewise plans a deletion. Use the Recycle Bin with permanent
+fallback. A missing drive requires operator intervention. A folder confirmed missing on a reachable
+drive enters deletion comparison, including the counterpart configured root when its tree qualifies
+for removal. Review lists file deletions individually and lets the operator change a deletion to a copy
+back to the missing side. Preserve folders with surviving files. Retain the saved pair when the approved
+run leaves both folders absent. If either folder reappears, plan creation of its missing counterpart for
+approval. Renames appear as deletion and addition in the first release. Successful copies, removals,
+and directory changes settle into one new verified baseline for the pair.
+See the [live acceptance instructions](../.agents/implementation-plans/completed/2026-12-14-two-way-sync.md#final-user-test-instructions).
 
 ### Phase 14 - Operational hardening
 
-Status: future work.
+**Status** Implementation and local checks complete. Windows installation, service lifecycle
+and separate-host acceptance remain pending on FIREBIRD and AEGIS.
 
-Goal: productionize Windows service installation, operator docs, scheduler behavior, observability,
-and maintenance workflows.
+- [14A](../.agents/implementation-plans/active/2026-12-14-acceptance-installer.md) provides one
+  Windows x64 installation set for the desktop, CLI, Orchestrator and endpoint roles.
+- [14B–D](../.agents/implementation-plans/completed/2026-12-14-operational-hardening.md)
+  adds fair turns for queue and observation work, cached health observations, CLI maintenance
+  checks, read-only cleanup previews and the [operator guide](AegisSync-Operations.md).
+  Calendar-based job submission remains in the backlog.
 
 ### Phase 15 - Diagnostics and finished-solution documentation
 
@@ -156,6 +173,14 @@ Work:
   orchestrator/endpoint topology, pairing/trust, configuration, job/profile/report/performance-history
   artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;
 - add acceptance tests for command parsing, output shape, and non-destructive benchmark behavior.
+
+## Backlog
+
+- Revisit whether independent, approved changes can run while other conflicts remain unresolved.
+- Add positive and negative file lists with wildcard patterns. With a positive list configured, sync
+  only matching files. Always exclude files that match the negative list.
+- Detect and propagate true file and folder renames as rename actions.
+- Add scheduled jobs.
 
 ## Risk register
 

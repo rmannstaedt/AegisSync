@@ -11,6 +11,7 @@ public sealed class WizardEngineService
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
     private readonly EndpointPathNamespaces _endpointPaths;
+    private readonly TwoWayReviewService? _twoWayReview;
 
     public WizardEngineService(
         IManifestReader manifestReader,
@@ -20,7 +21,8 @@ public sealed class WizardEngineService
         PreflightService preflight,
         IFileSystem fileSystem,
         IClock clock,
-        EndpointPathNamespaces? endpointPaths = null)
+        EndpointPathNamespaces? endpointPaths = null,
+        TwoWayReviewService? twoWayReview = null)
     {
         _manifestReader = manifestReader;
         _planWriter = planWriter;
@@ -30,6 +32,7 @@ public sealed class WizardEngineService
         _fileSystem = fileSystem;
         _clock = clock;
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
+        _twoWayReview = twoWayReview;
     }
 
     public async Task<PlanResultDto> PlanAsync(
@@ -76,13 +79,26 @@ public sealed class WizardEngineService
             JobDefinitionId = jobDefinitionId
         };
 
-        var scratch = workspace.ResolveScratchFolder();
-        _fileSystem.EnsureDirectory(scratch);
-        var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-        var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}-{NewScratchArtifactId()}.plan.json");
-        await _planWriter.WriteAsync(plan, planPath, cancellationToken);
+        return await WriteReviewAsync(plan, workspace, cancellationToken);
+    }
 
-        return SyncPlanDtoMapper.ToDto(plan, planPath);
+    public async Task<PlanResultDto> PlanTwoWayAsync(FolderPair pair, string? definitionId,
+        string leftManifest, string rightManifest, PlanApprovalRequestDto? previous,
+        WizardWorkspaceOptions workspace, CancellationToken ct)
+    {
+        var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
+        var left = await _manifestReader.ReadAsync(leftManifest, ct);
+        var right = await _manifestReader.ReadAsync(rightManifest, ct);
+        SyncPlan? earlier = null;
+        if (previous is not null)
+        {
+            try { earlier = await _planReader.ReadAsync(previous.PlanPath, ct); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
+            if (earlier is not null && PlanExecutionAdmission.CheckRevision(earlier, previous.PlanRevision) is not null)
+                earlier = null;
+        }
+        var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct);
+        return await WriteReviewAsync(plan, workspace, ct);
     }
 
     public async Task<PlanResultDto> SavePlanApprovalsAsync(
@@ -94,15 +110,24 @@ public sealed class WizardEngineService
         if (PlanExecutionAdmission.CheckRevision(plan, request.PlanRevision) is { } rejection)
             throw new WizardEngineValidationException(rejection.Code, rejection.Message);
 
+        if (plan.SyncMode == SyncMode.TwoWay)
+        {
+            if (request.Actions.Count != 0)
+                throw new WizardEngineValidationException("two-way-choices-required", "Change a two-way action through its Review direction choice.");
+            var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
+            var revised = await service.ReviseAsync(plan, request.TwoWayChoices ?? [], cancellationToken);
+            return PlanRevision.Compute(revised) == request.PlanRevision
+                ? SyncPlanDtoMapper.ToDto(plan, request.PlanPath)
+                : await WriteReviewAsync(revised, workspace, cancellationToken);
+        }
+        if (request.TwoWayChoices is { Count: > 0 })
+            throw new WizardEngineValidationException("invalid-two-way-choice", "Direction choices apply to two-way folder pairs.");
+
         var updated = ApplyApprovals(plan, request);
         if (updated.Actions.SequenceEqual(plan.Actions))
             return SyncPlanDtoMapper.ToDto(plan, request.PlanPath);
 
-        var scratch = workspace.ResolveScratchFolder();
-        _fileSystem.EnsureDirectory(scratch);
-        var revisionPath = Path.Combine(scratch, $"{Guid.NewGuid():N}.plan.json");
-        await _planWriter.WriteAsync(updated, revisionPath, cancellationToken);
-        return SyncPlanDtoMapper.ToDto(updated, revisionPath);
+        return await WriteReviewAsync(updated, workspace, cancellationToken);
     }
 
     public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
@@ -116,6 +141,8 @@ public sealed class WizardEngineService
         foreach (var planRequest in request.Plans)
         {
             var plan = await _planReader.ReadAsync(planRequest.PlanPath, cancellationToken);
+            if (plan.SyncMode == SyncMode.TwoWay && plan.Actions.Any(action => action.TwoWayReview?.NeedsResolution == true))
+                return new PreflightResultDto([new("Error", "PREFLIGHT_TWO_WAY_CONFLICT", "Resolve every two-way conflict before running.", null)]);
             plans.Add(ApplyApprovals(plan, planRequest));
         }
 
@@ -191,6 +218,16 @@ public sealed class WizardEngineService
     }
 
     private static string NewScratchArtifactId() => Guid.NewGuid().ToString("N")[..12];
+
+    private async Task<PlanResultDto> WriteReviewAsync(SyncPlan plan, WizardWorkspaceOptions workspace, CancellationToken ct)
+    {
+        var scratch = workspace.ResolveScratchFolder();
+        _fileSystem.EnsureDirectory(scratch);
+        var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
+        var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}-{NewScratchArtifactId()}.plan.json");
+        await _planWriter.WriteAsync(plan, planPath, ct);
+        return SyncPlanDtoMapper.ToDto(plan, planPath);
+    }
 
     private static SyncPlan ApplyApprovals(SyncPlan plan, PlanApprovalRequestDto request)
     {

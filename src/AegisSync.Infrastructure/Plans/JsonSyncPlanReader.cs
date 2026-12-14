@@ -19,26 +19,33 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         var root = doc.RootElement;
 
         var schemaVersion = root.GetProperty("schemaVersion").GetString()!;
-        if (schemaVersion != SyncPlan.CurrentSchemaVersion)
+        if (schemaVersion is not (SyncPlan.CurrentSchemaVersion or SyncPlan.TwoWaySchemaVersion))
         {
             throw new NotSupportedException(
                 $"Plan schemaVersion '{schemaVersion}' is not supported. Prepare and review the plan again.");
         }
-
         var leftEndpointId = ReadNullableString(root, "leftEndpointId");
         var rightEndpointId = ReadNullableString(root, "rightEndpointId");
         if (string.IsNullOrWhiteSpace(leftEndpointId) || string.IsNullOrWhiteSpace(rightEndpointId))
             throw new InvalidDataException("The plan has no endpoint binding. Prepare and review it again.");
+
+        var twoWay = schemaVersion == SyncPlan.TwoWaySchemaVersion;
+        var mode = StrictEnumParser.Parse<SyncMode>(root.GetProperty("syncMode").GetString(), "syncMode");
+        if (twoWay != (mode == SyncMode.TwoWay))
+            throw new InvalidDataException($"Sync mode '{mode}' cannot be executed from plan schema '{schemaVersion}'. Prepare the pair again.");
 
         var actions = new List<SyncAction>();
         foreach (var actionEl in root.GetProperty("actions").EnumerateArray())
         {
             var actionId = actionEl.GetProperty("actionId").GetString()!;
             EndpointJobLayout.EnsureSafeSegment(actionId);
+            var relativePath = actionEl.GetProperty("relativePath").GetString()!;
+            var review = ReadReview<TwoWayActionReview>(actionEl, twoWay);
             actions.Add(new SyncAction
             {
                 ActionId = actionId,
-                RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
+                RelativePath = relativePath == "." && review?.IsDirectory == true
+                    ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(relativePath),
                 Type = ReadRequiredEnum<SyncActionType>(actionEl, "type"),
                 Reason = ReadActionReason(actionEl),
                 Approval = ReadRequiredEnum<PlanActionApproval>(actionEl, "approval"),
@@ -50,7 +57,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
                 ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc"),
                 ExpectedDestinationChecksum = ReadNullableString(actionEl, "expectedDestinationChecksum"),
                 ExpectedDestinationChecksumAlgorithm = ReadNullableString(actionEl, "expectedDestinationChecksumAlgorithm"),
-                Message = ReadNullableString(actionEl, "message")
+                Message = ReadNullableString(actionEl, "message"),
+                TwoWayReview = review
             });
         }
 
@@ -67,11 +75,27 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             RightEndpointId = rightEndpointId,
             EndpointPathRevision = ReadNullableString(root, "endpointPathRevision"),
             JobDefinitionId = ReadNullableString(root, "jobDefinitionId"),
-            SyncMode = StrictEnumParser.Parse<SyncMode>(root.GetProperty("syncMode").GetString(), "syncMode"),
+            SyncMode = mode,
             CompareMode = StrictEnumParser.Parse<CompareMode>(root.GetProperty("compareMode").GetString(), "compareMode"),
             GeneratedAt = root.GetProperty("generatedAt").GetDateTimeOffset(),
-            Actions = actions
+            Actions = actions,
+            TwoWayReview = ReadReview<TwoWayReview>(root, twoWay)
         };
+    }
+
+    private static readonly JsonSerializerOptions ReviewOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
+
+    private static T? ReadReview<T>(JsonElement element, bool required) where T : class
+    {
+        if (!element.TryGetProperty("twoWayReview", out var review) || review.ValueKind == JsonValueKind.Null)
+            return required ? throw new InvalidDataException("The two-way Review evidence is missing.") : null;
+        if (!required)
+            throw new InvalidDataException("Two-way Review evidence cannot be used with a one-way plan.");
+        return review.Deserialize<T>(ReviewOptions) ?? throw new InvalidDataException("Invalid two-way Review evidence.");
     }
 
     private static long? ReadNullableLong(JsonElement parent, string name) =>

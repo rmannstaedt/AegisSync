@@ -23,8 +23,8 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 ```
 
 The orchestrator is not a special endpoint. FIREBIRD and AEGIS both have endpoint services for
-local filesystem work. FIREBIRD owns the left and AEGIS owns the right. A pair's direction assigns
-the source and destination roles for the run. The orchestrator owns policy, upfront dispatch,
+local filesystem work. FIREBIRD owns the left and AEGIS owns the right. One-way direction applies
+to the pair. Two-way direction applies to each approved action. The orchestrator owns policy, dispatch,
 observation, reconciliation, and reports.
 
 ## User workflow
@@ -48,6 +48,10 @@ Approved work is submitted in endpoint-owned batches, typically scoped to a fold
 the orchestrator writes the signed source and destination buckets up front. After dispatch, endpoints can continue without the
 orchestrator staying live. Endpoints decide the local order and resource scheduling inside an
 approved batch; the orchestrator does not drip-feed copy actions one file at a time.
+
+The Orchestrator schedules submission and deferred observation independently. Waiting work gets
+a turn before a previous candidate can continually reclaim its slot. Operators can inspect
+both loops and preview setup maintenance through the local control pipe.
 
 Endpoint services:
 
@@ -88,8 +92,8 @@ results but does not perform preparation I/O.
 Fast compare means metadata comparison: relative path, file size, and modified timestamp. It does
 not hash file contents during preparation.
 
-Checksum compare and `Run with deep verify` use endpoint-local content hashes only where the hash
-can change the generated plan: same-size counterpart files are hashed, including files where only
+One-way Checksum uses endpoint-local content hashes where the hash can change the generated plan.
+Same-size counterpart files are hashed, including files where only
 modified timestamp differs. Missing counterparts and size-different counterparts are known
 mismatches, so preparation skips their content hashes and leaves proof hashing to execution if the
 operator approves a copy action.
@@ -111,6 +115,13 @@ metadata. The Orchestrator requires an error-free pair and checks collisions acr
 directories. Mirror selects checksum comparison and also requests hashes for destination-only files.
 The existing one-way plan supplies copies and overwrites. Mirror adds explicit actions for the
 reviewed differences in the destination tree. [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
+
+For two-way preparation both endpoints prove root presence and storage identity and enumerate the
+complete file and directory tree. Fast classifies from metadata and obtains hashes for differing
+files that could be written or removed. Checksum records the full file inventory with digests.
+The Orchestrator compares with the verified generation for the saved pair, recalculates effects
+after each Review choice, and rejects unresolved or stale plans. The post-run inventories must
+match the approved effects before settlement publishes a generation.
 
 ## Safety model
 
@@ -155,5 +166,4 @@ planned action.
 
 - bounded concurrent endpoint-coordinated execution;
 - delete/quarantine/rename action phases;
-- two-way sync with baseline and conflict handling;
 - performance history beyond the current live progress model.

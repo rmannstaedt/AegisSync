@@ -572,10 +572,15 @@ public partial class EditableFolderPair : ObservableObject
     [ObservableProperty] private string _deletePolicy = "ReportOnly";
     [ObservableProperty] private string _conflictPolicy = "LeaveUnresolved";
 
+    private bool IsTwoWay => string.Equals(SyncMode, nameof(Domain.SyncMode.TwoWay), StringComparison.OrdinalIgnoreCase);
+
     public string DeletePolicyToolTip
     {
         get
         {
+            if (IsTwoWay)
+                return "Review lists and approves removals on either side.";
+
             var side = SyncMode == nameof(Domain.SyncMode.OneWayRightToLeft) ? "left" : "right";
             return $"Keep preserves and reports {side}-only items. Mirror uses checksums and lists {side}-only removals in Review.";
         }
@@ -602,5 +607,5 @@ public partial class EditableFolderPair : ObservableObject
         LeftPath, RightPath,
         LeftEndpointId, RightEndpointId,
         SyncMode, CompareMode, VerificationMode,
-        DeletePolicy, ConflictPolicy);
+        IsTwoWay ? nameof(Domain.DeletePolicy.ReportOnly) : DeletePolicy, ConflictPolicy);
 }

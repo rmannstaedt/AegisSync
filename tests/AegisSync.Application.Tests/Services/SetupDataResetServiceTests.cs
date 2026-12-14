@@ -330,7 +330,7 @@ public sealed class SetupDataResetServiceTests
     {
         private readonly List<WizardTaskDto> _tasks = [];
 
-        public IReadOnlyList<string> ListActiveTaskIds() =>
+        public IReadOnlyList<string> ListActiveTaskIds(CancellationToken ct = default) =>
             _tasks.Select(t => t.TaskId).ToArray();
 
         public void Save(WizardTaskDto task) => _tasks.Add(task);

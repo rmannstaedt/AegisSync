@@ -9,6 +9,8 @@ public sealed record RunReport
     public required DateTimeOffset GeneratedAt { get; init; }
     public Guid? CompletionRevision { get; init; }
     public JobStatus? TerminalStatus { get; init; }
+    public string? BaselineGeneration { get; init; }
+    public string? BaselineFailure { get; init; }
     public required SyncMode SyncMode { get; init; }
     public required CompareMode CompareMode { get; init; }
     public required string LeftRoot { get; init; }
@@ -75,6 +77,7 @@ public sealed record ActionReportEntry
     public required ActionReason Reason { get; init; }
     public PlanActionApproval Approval { get; init; } = PlanActionApproval.Process;
     public required ActionState FinalState { get; init; }
+    public EndpointSide? SourceSide { get; init; }
     public string? Message { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }

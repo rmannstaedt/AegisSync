@@ -1,0 +1,10 @@
+{
+  "Role": "endpoint",
+  "EndpointId": "aegis",
+  "OrchestratorId": "acceptance",
+  "KeyId": "acceptance",
+  "PairingKey": "",
+  "Jobs": "",
+  "Allowlist": [],
+  "DestinationStagingRoots": { "firebird": "", "aegis": "" }
+}

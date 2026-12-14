@@ -133,31 +133,49 @@ public sealed class SetupDataResetService(
             journal.SaveAsync(operation with { State = outcome, Results = results.ToArray() }, CancellationToken.None);
     }
 
+    public async Task<MaintenanceActivity?> CheckActivityAsync(CancellationToken cancellationToken)
+    {
+        await using var lease = await gate.EnterAsync(cancellationToken);
+        var work = await ReadWorkAsync(cancellationToken);
+        return work is null ? null : new MaintenanceActivity(
+            ActivitySummary.From(work.Jobs), ActivitySummary.From(work.Tasks),
+            ActivitySummary.From(work.Submissions.AcceptedRunIds), work.Submissions.AwaitingReceipt);
+    }
+
     private async Task<SetupDataResetBlocker?> FindBlockerAsync(CancellationToken cancellationToken)
     {
-        var activeJobs = await jobs.ListNonTerminalJobsAsync(cancellationToken);
-        if (activeJobs.Count > 0)
-        {
-            return new SetupDataResetBlocker(
-                "active-jobs-present",
-                activeJobs.Select(j => j.RunId).ToArray(),
-                []);
-        }
+        var work = await ReadWorkAsync(cancellationToken);
+        if (work is null)
+            return new SetupDataResetBlocker("work-state-unavailable", [], []);
+        if (work.Jobs.Count > 0)
+            return new SetupDataResetBlocker("active-jobs-present", work.Jobs, []);
+        if (work.Tasks.Count > 0)
+            return new SetupDataResetBlocker("active-wizard-tasks-present", [], work.Tasks);
 
-        var activeTasks = wizardTasks.ListActiveTaskIds();
-        if (activeTasks.Count > 0)
-        {
-            return new SetupDataResetBlocker(
-                "active-wizard-tasks-present",
-                [],
-                activeTasks);
-        }
-
-        var accepted = await queue.ListAcceptedRunIdsAsync(cancellationToken);
+        var accepted = work.Submissions.AcceptedRunIds;
         return accepted.Count > 0
             ? new SetupDataResetBlocker("accepted-work-present", accepted, [])
             : null;
     }
+
+    // Called only under the work gate. A read failure cannot be interpreted as an empty queue.
+    private async Task<WorkRecords?> ReadWorkAsync(CancellationToken ct)
+    {
+        try
+        {
+            var active = await jobs.InspectActiveJobsAsync(ct);
+            return new WorkRecords(active.Select(job => job.RunId).ToArray(),
+                wizardTasks.ListActiveTaskIds(ct), await queue.InspectSubmissionsAsync(ct));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    // Retains full blocker lists for cleanup while the operator snapshot limits its examples.
+    private sealed record WorkRecords(
+        IReadOnlyList<string> Jobs, IReadOnlyList<string> Tasks, SubmissionActivity Submissions);
 
     private async Task<PreparedResetTarget[]> PrepareAsync(
         SetupDataResetRequest request,

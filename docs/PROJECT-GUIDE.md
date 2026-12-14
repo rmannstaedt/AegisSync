@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-Current application version: **0.94 beta**. Package and assembly metadata are maintained in
+The current application version is **0.95 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
@@ -101,6 +101,37 @@ file contents and relative paths on stable trees. AegisSync blocks mirror prepar
 unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
 on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
 
+### Synchronising a folder pair
+
+1. In **Jobs**, set **Sync** to **Synchronise** and save the named job. Use ordinary directories
+   within a reachable drive or share on each endpoint. Install matching Orchestrator and endpoint builds.
+   The **Dest. only** column shows **In Review** because removals can occur on either side.
+2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
+   on each differing file. Later comparisons propose the changes from either side since the last
+   verified run. Fast compares sizes and modification times. Checksum compares contents and can
+   acquire a fresh baseline when switching from Fast, including through **Run with deep verify**.
+3. Select a file or folder in Review and choose **Left-to-right sync**, **Right-to-left sync**, or
+   **Keep last modified**. Folder choices apply to differing descendants. Individual file choices
+   take precedence. Choose a direction from a missing side to approve removal of the counterpart.
+   **Keep last modified** restores an edited file after deletion on the other side. Equal modification
+   times on different files require a directional choice or manual correction.
+4. Inspect the exact effects and press **Run**. Review lists deletions individually. To keep a file
+   proposed for deletion, choose the direction from the surviving file to the missing side. The
+   plan keeps its parent folders and adds any needed folder creation. If both sides already match,
+   **Run** verifies and records the baseline without changing either tree.
+
+**Rescan** compares the current trees against the last successful baseline after manual changes.
+An unavailable drive or incomplete scan blocks the combined run. Restore access or save corrected
+paths in **Jobs**, then select **Rescan**. A missing folder on a verified reachable
+drive counts as a deletion. When the complete counterpart tree qualifies, Review can include removal
+of the configured root itself. The saved pair remains available. When either root reappears, the next
+Review can create its counterpart, including an empty directory.
+
+Eligible files go to the receiving endpoint account's Recycle Bin. When recycling is unavailable,
+the receiving endpoint permanently deletes the approved files and records the outcome. A rename
+appears as removal of the old path and addition of the new path. Directory removal requires an empty
+directory. A failed or cancelled run keeps the prior verified baseline.
+
 ## Safety model
 
 - Plans before actions.
@@ -108,8 +139,9 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
-- Checksum compare and `Run with deep verify` hash same-size counterparts. Mirror also hashes
-  destination-only files so the receiving endpoint can verify the exact reviewed content before removal.
+- One-way Checksum hashes same-size counterparts. Mirror also hashes destination-only files. Two-way
+  Checksum captures hashes for the complete file inventory. Two-way Fast hashes differing files
+  for potential overwrites or removals after comparing their metadata.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
 - Destination buckets wait for source proof/payload and must not finalize from source proof alone.
@@ -121,7 +153,7 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 - Real row processing failures retry twice, for three total attempts, before the row is marked
   failed.
 - Failed endpoint work writes durable evidence.
-- Two-way sync requires stored baseline state and is future work.
+- Two-way submission reserves both physical roots and the capacity required by copies on each receiving volume.
 
 ## Solution layout
 
@@ -208,6 +240,10 @@ root records a cancelled outcome for unfinished diagnostic runs whose writer has
 `status --job <runId>` and `report --job <runId>` to inspect the result.
 
 ## Local service workflow
+
+For an installed stack on FIREBIRD and AEGIS, use the
+[Windows acceptance installation guide](AegisSync-AcceptanceInstallation.md). The console workflow
+below still supports isolated development and testing.
 
 Managed work binds FIREBIRD to the left side and AEGIS to the right. Either endpoint can receive
 work. Run all three service processes using matching builds.
@@ -386,26 +422,37 @@ Worker timing summaries use a versioned history format. Compatible runs seed sep
 verification costs for tiny, small, and large files. A clean first run learns from the work it
 already performs.
 
+## Operator checks
+
+The [operator guide](AegisSync-Operations.md) covers startup, service activity, maintenance,
+restart checks and evidence collection. Use `aegissync maintenance check` on the Orchestrator
+machine. It reports the current workload, the two bounded scheduler loops and spool reachability.
+The CLI and desktop use the same local operator entitlement. Calendar jobs remain in the backlog.
+
 ## Setup cleanup
 
 The UI can preview and clear owned setup data:
 
 - submit queue;
-- orchestrator jobs;
+- orchestrator jobs, including verified two-way baseline generations and Review inventories;
 - reports;
 - profiles;
 - scratch/wizard artifacts;
 - endpoint-work roots.
 
-Review the owned setup artifacts in the preview and confirm the selected scope. Cleanup is available
+Inspect any scope with `aegissync maintenance preview`, optionally with `--target WizardScratch`
+or another [area](AegisSync-CliReference.md#maintenance-preview). In the desktop app,
+review the owned setup artifacts in the preview and confirm the selected scope. Cleanup is available
 once accepted jobs and active wizard tasks have settled. If a scope or listed directory changes,
 generate and confirm a fresh preview. Cleanup records are stored in the submit folder under
 `.aegissync-maintenance/cleanup`. Source and destination data are outside the cleanup scope.
+Clearing Jobs removes its baseline store. The next preparation starts a fresh two-way comparison
+for each saved pair.
 
 ## Current limitations
 
-- Two-way sync is not implemented.
-- Delete/quarantine/rename action phases are future work.
+- Two-way sync supports manual reviewed runs over file contents and folder structure. Scheduled runs
+  and rename detection remain in the backlog.
 - Disjoint approved work can proceed concurrently within bounded scheduling lanes. Admission
   reserves overlapping paths and destination capacity while a run is active. The capacity
   allowance is conservative while verification catches up with staging.
@@ -414,4 +461,4 @@ generate and confirm a fresh preview. Cleanup records are stored in the submit f
   uses a distinct priority lane and does not wait behind same-volume content hashing.
 - The endpoint-preparation implementation plan has been archived under
   `.agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
-- Windows service installation/operator packaging is future work.
+- The Windows acceptance installer is a candidate for live installation and restart verification.

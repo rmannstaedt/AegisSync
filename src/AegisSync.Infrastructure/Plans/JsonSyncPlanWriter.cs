@@ -33,6 +33,7 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
             rightEndpointId = plan.RightEndpointId,
             endpointPathRevision = plan.EndpointPathRevision,
             jobDefinitionId = plan.JobDefinitionId,
+            twoWayReview = plan.TwoWayReview,
             syncMode = plan.SyncMode.ToString(),
             compareMode = plan.CompareMode.ToString(),
             generatedAt = plan.GeneratedAt,
@@ -51,7 +52,8 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
                 expectedDestinationLastModifiedUtc = a.ExpectedDestinationLastModifiedUtc,
                 expectedDestinationChecksum = a.ExpectedDestinationChecksum,
                 expectedDestinationChecksumAlgorithm = a.ExpectedDestinationChecksumAlgorithm,
-                message = a.Message
+                message = a.Message,
+                twoWayReview = a.TwoWayReview
             }).ToArray()
         };
 

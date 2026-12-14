@@ -130,7 +130,8 @@ The operator can skip individual entries before approving the included actions w
 
 ### BR-TWOWAY-001 - Two-way requires baseline state
 
-Two-way sync requires stored baseline state.
+Two-way sync uses a versioned per-side baseline bound to a named job, folder pair, and endpoint
+storage. The first comparison captures both sides and requires a decision on differing files.
 
 ### BR-TWOWAY-002 - No naive two-way sync
 
@@ -138,11 +139,15 @@ Two-way sync must not be implemented as two one-way runs.
 
 ### BR-TWOWAY-003 - Conflicts are explicit
 
-Conflicts must be explicit and reviewable.
+Conflicts are explicit in the combined Review. Every conflict requires a valid direction or a
+manual correction followed by Rescan before execution. A direction from a missing side approves
+an explicit removal of the counterpart. A proposed deletion can be changed to a copy back.
 
 ### BR-TWOWAY-004 - Baseline updates only after verified success
 
-Baseline state updates only after verified successful completion.
+The Orchestrator publishes a new generation only when the approved pair settles with verified
+endpoint evidence. Failed or cancelled runs retain the previous generation. A missing reachable
+configured directory can be removed or recreated through reviewed actions while the pair remains saved.
 
 ## Job and service rules
 

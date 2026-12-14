@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Describes the reviewed mirror rows for one endpoint in that endpoint's local namespace.
 public sealed record EndpointMirrorBatchRequest(
     EndpointOperationId OperationId, string RunId, EndpointSide Side, EndpointSide SourceSide, string RootPath,
-    IReadOnlyList<EndpointWorkItem> Items);
+    IReadOnlyList<EndpointWorkItem> Items, ObservedSyncRoot? ExpectedSyncRoot = null);
 
 // Carries the admission proof required before publishing endpoint work.
 public sealed record EndpointExecutionDispatchPreconditions(
@@ -127,6 +127,8 @@ public sealed record EndpointSourceTransferBatchRequest(
     EndpointExecutionDispatchPreconditions DispatchPreconditions)
 {
     public EndpointOperationKind OperationKind => EndpointOperationKind.SourceTransferBatch;
+    public string? SourceRoot { get; init; }
+    public ObservedSyncRoot? ExpectedSyncRoot { get; init; }
 
     public EndpointSourceTransferBatchRequest Validate()
     {
@@ -211,7 +213,8 @@ public sealed record EndpointDestinationVerifyFinalizeItem(
     DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
     DateTimeOffset? ExpectedLastModifiedUtc = null,
     string? SourceProofPath = null,
-    EndpointTransferPathView? SourcePathView = null)
+    EndpointTransferPathView? SourcePathView = null,
+    string? ExpectedDestinationChecksum = null)
 {
     public EndpointDestinationVerifyFinalizeItem Validate()
     {
@@ -251,6 +254,8 @@ public sealed record EndpointDestinationVerifyFinalizeBatchRequest(
     IReadOnlyList<EndpointDestinationVerifyFinalizeItem> Items)
 {
     public EndpointOperationKind OperationKind => EndpointOperationKind.DestinationVerifyFinalizeBatch;
+    public string? DestinationRoot { get; init; }
+    public ObservedSyncRoot? ExpectedSyncRoot { get; init; }
 
     public EndpointDestinationVerifyFinalizeBatchRequest Validate()
     {

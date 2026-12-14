@@ -7,17 +7,25 @@ public sealed partial class EndpointWorkService
     {
         var sourceCheck = request.OperationKind == EndpointOperationKind.MirrorSourceCheck;
         EndpointJobLayout.EnsureSafeSegment(request.RunId!);
-        var operation = sourceCheck ? EndpointMirrorOperations.SourceFor(request.RunId!) : EndpointMirrorOperations.DestinationFor(request.RunId!);
+        var creates = request.Items!.All(item => item.MirrorAction == SyncActionType.CreateDirectory);
+        if (request.ExpectedSyncRoot is not null && !creates &&
+            request.Items!.Any(item => item.MirrorAction == SyncActionType.CreateDirectory))
+            throw new InvalidDataException("A two-way directory creation must precede removals in a separate batch.");
+        var operation = request.ExpectedSyncRoot is not null
+            ? TwoWayOperations.DirectoryOrRemoval(request.RunId!, request.SourceSide!.Value, creates, sourceCheck)
+            : sourceCheck ? EndpointMirrorOperations.SourceFor(request.RunId!) : EndpointMirrorOperations.DestinationFor(request.RunId!);
         if (operation != request.OperationId)
             throw new InvalidDataException("Mirror operation identity does not match the authorized run.");
         if (!sourceCheck &&
             (PathAllowlist.Contains(request.RootPath!, jobsRoot) || PathAllowlist.Contains(jobsRoot, request.RootPath!)))
-            throw new UnauthorizedAccessException("A mirror destination cannot overlap the AEGIS work spool.");
+            throw new UnauthorizedAccessException("A reviewed destination cannot overlap the endpoint work spool.");
         using var sourceRoot = sourceCheck ? _mirror.PinSourceRoot(request, policy) : null;
         var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
         // Empty directories are pruned from the leaves upwards after file removals.
-        var items = request.Items.OrderBy(item => item.MirrorAction == SyncActionType.RemoveEmptyDirectory)
-            .ThenByDescending(item => item.RelativePath.Count(character => character is '/' or '\\'));
+        var items = creates && request.ExpectedSyncRoot is not null
+            ? request.Items.OrderBy(item => item.RelativePath == "." ? -1 : Depth(item))
+            : request.Items.OrderBy(item => item.MirrorAction == SyncActionType.RemoveEmptyDirectory)
+                .ThenByDescending(item => item.RelativePath == "." ? -1 : Depth(item));
         foreach (var item in items)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -44,6 +52,8 @@ public sealed partial class EndpointWorkService
 
         return await CompleteBatchAsync(jobsRoot, request, workingPath, rows,
             sourceCheck ? "Verified the reviewed source paths." : "Completed the reviewed mirror actions.", cancellationToken);
+
+        static int Depth(EndpointWorkItem item) => item.RelativePath.Count(character => character is '/' or '\\');
     }
 
     private async Task<EndpointWorkResultItem> RunMirrorRowAsync(string jobsRoot, EndpointWorkRequest request,
@@ -61,7 +71,7 @@ public sealed partial class EndpointWorkService
             };
         }
         catch (Exception ex) when (ex is not EndpointMirrorWork.JournalUnavailableException &&
-                                   ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+                                   ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
         {
             return RejectedItem(item, ex.Message, ex is UnauthorizedAccessException
                 ? EndpointFailureKind.PathPolicyRejected

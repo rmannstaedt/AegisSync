@@ -53,6 +53,7 @@ public sealed class ReportBuilder
                 Reason = action.Reason,
                 Approval = action.Approval,
                 FinalState = current.State,
+                SourceSide = action.TwoWayReview?.SourceSide,
                 Message = latestEvent?.Message ?? current.LastMessage,
                 ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum : action.ExpectedChecksum,
                 ActualChecksum = actualHash,

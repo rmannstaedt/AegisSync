@@ -352,7 +352,8 @@ public static class OrchestratorHttpEndpoints
         ExecutionMode: "EndpointWork",
         RecoveryStatus: recovery.Status,
         RecoveryMessage: recovery.Message,
-        EndpointReachability: options.EndpointAvailability?.Snapshot(options.EndpointJobRoots)));
+        EndpointReachability: options.EndpointAvailability?.Snapshot(options.EndpointJobRoots),
+        Scheduler: options.Scheduler.Snapshot));
     }
 
     private static async Task<IResult> MapControlAsync(

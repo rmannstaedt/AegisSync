@@ -4,6 +4,50 @@ namespace AegisSync.Infrastructure;
 
 public sealed partial class SystemFileSystem
 {
+    public ObservedSyncRoot ObserveSyncRoot(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("A two-way folder pair requires a directory inside the drive or share.");
+
+        using var pins = PinPayloadWritePath(full);
+        var kind = InspectMirrorPath(full);
+        if (kind == MirrorPathKind.File)
+            throw new IOException($"The configured sync root '{full}' is a file.");
+
+        var directory = kind == MirrorPathKind.Directory ? full : Path.GetDirectoryName(full)!;
+        while (InspectMirrorPath(directory) == MirrorPathKind.Missing)
+            directory = Path.GetDirectoryName(directory)
+                ?? throw new IOException($"Storage for '{full}' is unavailable.");
+
+        var identity = ReadMirrorDirectoryIdentity(directory);
+        var location = ResolveStorageLocation(full);
+        if (!location.VolumeKey.StartsWith("volume:", StringComparison.OrdinalIgnoreCase) &&
+            !location.VolumeKey.StartsWith("unc:", StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"A stable volume or share identity could not be established for '{full}'.");
+
+        return new ObservedSyncRoot(
+            Path.TrimEndingDirectorySeparator(location.CanonicalPath), $"{location.VolumeKey}/{identity.Volume:X16}",
+            kind == MirrorPathKind.Directory,
+            kind == MirrorPathKind.Directory ? $"{identity.IdLow:X16}{identity.IdHigh:X16}" : null);
+    }
+
+    public IDisposable PinSyncFile(string path) =>
+        (PayloadWritePolicy(path) ?? throw new PlatformNotSupportedException("Verified file pinning requires Windows."))
+        .Pin(path, holdLeaf: true);
+
+    public void CreateNewSyncDirectory(string path)
+    {
+        var policy = PayloadWritePolicy(path) ?? throw new PlatformNotSupportedException("Verified directory creation requires Windows.");
+        using var pins = policy.Pin(path, holdLeaf: false, createParents: true);
+        if (!CreateDirectoryNative(WindowsNativePath.ForFileIo(path), IntPtr.Zero))
+            throw WindowsIoError($"Creating reviewed directory '{path}' failed", Marshal.GetLastWin32Error());
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateDirectoryW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateDirectoryNative(string path, IntPtr securityAttributes);
+
     public MirrorPathKind InspectMirrorPath(string path)
     {
         using var pins = PinPayloadWritePath(path);
@@ -92,7 +136,14 @@ public sealed partial class SystemFileSystem
         RenameOpenFile(source, holdingPath, overwrite: false);
     }
 
-    public MirrorFileDisposition DisposeHeldMirrorFile(string path, VerifiedFile expected)
+    public MirrorFileDisposition DisposeHeldMirrorFile(string path, VerifiedFile expected) =>
+        DisposeHeldMirrorFile(path, expected, TryRecycleHeldFile);
+
+    private static MirrorFileDisposition? TryRecycleHeldFile(string path) =>
+        OperatingSystem.IsWindows() ? WindowsRecycleBin.TryRemove(path) : null;
+
+    internal MirrorFileDisposition DisposeHeldMirrorFile(string path, VerifiedFile expected,
+        Func<string, MirrorFileDisposition?> recycle)
     {
         using var parents = PinPayloadWritePath(path);
         using (var readLease = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
@@ -102,7 +153,7 @@ public sealed partial class SystemFileSystem
                 File.GetLastWriteTimeUtc(readLease) != expected.Metadata.LastModifiedUtc.UtcDateTime)
                 throw new IOException($"Held mirror file '{path}' changed before removal.");
             // The shell needs delete sharing. The read lease still prevents changes to this file's content.
-            if (OperatingSystem.IsWindows() && WindowsRecycleBin.TryRemove(path) is { } disposition)
+            if (recycle(path) is { } disposition)
                 return disposition;
         }
 

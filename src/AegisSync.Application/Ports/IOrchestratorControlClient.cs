@@ -15,6 +15,7 @@ public interface IOrchestratorControlClient
 
     // Job lifecycle.
     Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default);
+    Task<MaintenanceCheck> CheckMaintenanceAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
@@ -97,7 +98,8 @@ public sealed record OrchestratorHealth(
     string? ExecutionMode = null,
     string? RecoveryStatus = null,
     string? RecoveryMessage = null,
-    IReadOnlyDictionary<string, string>? EndpointReachability = null);
+    IReadOnlyDictionary<string, string>? EndpointReachability = null,
+    SchedulerSnapshot? Scheduler = null);
 
 // Carries versioned user and workflow settings through the control surface.
 public sealed record RuntimeConfigurationDto
@@ -385,7 +387,8 @@ public sealed record PlanResultDto(
     int Report,
     long TotalCopyBytes,
     IReadOnlyList<PlanActionDto> Actions,
-    string? PlanRevision = null);
+    string? PlanRevision = null,
+    bool IsInitialTwoWayComparison = false);
 
 // Projects an action's path, approval state and source and destination evidence for review.
 public sealed record PlanActionDto(
@@ -402,13 +405,21 @@ public sealed record PlanActionDto(
     string? ExpectedChecksumAlgorithm = null,
     DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
     string? ExpectedDestinationChecksum = null,
-    string? ExpectedDestinationChecksumAlgorithm = null);
+    string? ExpectedDestinationChecksumAlgorithm = null,
+    string? ReviewedSourceSide = null,
+    bool NeedsResolution = false,
+    bool IsTwoWayDirectory = false,
+    string? TwoWayChoice = null);
 
 // Binds explicit action choices to the exact plan revision the operator reviewed.
 public sealed record PlanApprovalRequestDto(
     string PlanPath,
     IReadOnlyList<PlanActionApprovalDto> Actions,
-    string? PlanRevision = null);
+    string? PlanRevision = null,
+    IReadOnlyList<TwoWayChoiceDto>? TwoWayChoices = null);
+
+// Carries a direction choice for a file or a folder in Review.
+public sealed record TwoWayChoiceDto(string Path, bool IsFolder, string Choice);
 
 // Associates the operator's decision with a stable action ID.
 public sealed record PlanActionApprovalDto(

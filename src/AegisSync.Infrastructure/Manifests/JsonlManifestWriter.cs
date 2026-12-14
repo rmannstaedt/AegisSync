@@ -43,6 +43,8 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             runId = header.RunId,
             folderPairId = header.FolderPairId,
             rootPath = header.RootPath,
+            observedRoot = header.ObservedRoot,
+            rootObservationOnly = header.RootObservationOnly,
             scannedAt = header.ScannedAt
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);

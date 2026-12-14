@@ -73,10 +73,14 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     {
         var groupFolder = GroupFolder(groupId);
         var path = Path.Combine(groupFolder, "group.json");
-        if (!File.Exists(path))
+        // A missing receipt is an uncommitted group. Access errors must reach the maintenance gate.
+        if (Directory.Exists(path))
             throw new DirectoryNotFoundException($"Job group not found: {groupFolder}");
-
-        return await ReadAsync(groupFolder, path, cancellationToken);
+        try { return await ReadAsync(groupFolder, path, cancellationToken); }
+        catch (FileNotFoundException ex)
+        {
+            throw new DirectoryNotFoundException($"Job group not found: {groupFolder}", ex);
+        }
     }
 
     public async Task<IReadOnlyList<JobGroupRecord>> ListAsync(CancellationToken cancellationToken = default)

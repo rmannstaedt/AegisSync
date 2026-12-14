@@ -22,7 +22,12 @@ public sealed record EndpointWorkItem
     public FinalizationMode? FinalizationMode { get; init; }
     public long? ExpectedDestinationSizeBytes { get; init; }
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+    public string? ExpectedDestinationChecksum { get; init; }
     public SyncActionType? MirrorAction { get; init; }
+
+    public RelativeFilePath ParseMirrorPath() => RelativePath == "." &&
+        MirrorAction is SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory
+        ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(RelativePath);
 
     public EndpointWorkItem Validate(EndpointOperationKind operationKind)
     {
@@ -65,7 +70,7 @@ public sealed record EndpointWorkItem
             case EndpointOperationKind.MirrorDestinationApply:
                 ValidateDirection();
                 _ = TopologyIdentifier.Normalize(ActionId, nameof(ActionId));
-                _ = RelativeFilePath.Parse(RelativePath);
+                _ = ParseMirrorPath();
                 if (MirrorAction is not (SyncActionType.Delete or SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory))
                     throw new ArgumentException("Mirror items require a valid directory or removal action.");
                 if (MirrorAction == SyncActionType.Delete &&
@@ -108,6 +113,7 @@ public sealed record EndpointWorkItem
 public sealed record EndpointWorkRequest
 {
     public const string CurrentSchemaVersion = "2";
+    public const string TwoWaySchemaVersion = "3";
 
     public string SchemaVersion { get; init; } = CurrentSchemaVersion;
     public required EndpointOperationId OperationId { get; init; }
@@ -127,6 +133,9 @@ public sealed record EndpointWorkRequest
     public bool AllowMissingAsEmpty { get; init; }
     public bool ComputeHash { get; init; } = true;
     public bool IncludeDirectories { get; init; }
+    public bool TrackSyncRoot { get; init; }
+    public bool ObserveRootOnly { get; init; }
+    public ObservedSyncRoot? ExpectedSyncRoot { get; init; }
     public IReadOnlyList<string>? HashRelativePaths { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
@@ -138,6 +147,7 @@ public sealed record EndpointWorkRequest
     public FinalizationMode? FinalizationMode { get; init; }
     public long? ExpectedDestinationSizeBytes { get; init; }
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+    public string? ExpectedDestinationChecksum { get; init; }
     public IReadOnlyList<EndpointWorkItem>? Items { get; init; }
     public required DateTimeOffset RequestedAt { get; init; }
     public EndpointWorkAuthorization? Authorization { get; init; }
@@ -157,6 +167,18 @@ public sealed record EndpointWorkRequest
             ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
         }
         ValidateEnum(OperationKind, nameof(OperationKind));
+        if (ExpectedDestinationChecksum is not null)
+            throw new ArgumentException("A previous destination checksum belongs to a signed batch item.");
+        if (TrackSyncRoot && (SchemaVersion != TwoWaySchemaVersion ||
+                             OperationKind != EndpointOperationKind.EnumerateAndHash || !IncludeDirectories ||
+                             !AllowMissingAsEmpty || Side is null || EndpointId != ManagedEndpointRoles.ForSide(Side.Value)))
+            throw new ArgumentException("Verified root tracking requires a two-way inventory on its assigned endpoint.");
+        if (ObserveRootOnly && (!TrackSyncRoot || ComputeHash || HashRelativePaths is { Count: > 0 }))
+            throw new ArgumentException("A root observation does not include file content.");
+        if (SchemaVersion == TwoWaySchemaVersion && !TrackSyncRoot)
+            ValidateTwoWayWrite();
+        else if (ExpectedSyncRoot is not null || Items?.Any(item => item.ExpectedDestinationChecksum is not null || item.RelativePath == ".") == true)
+            throw new ArgumentException("Two-way write evidence requires the two-way endpoint schema.");
 
         switch (OperationKind)
         {
@@ -221,7 +243,7 @@ public sealed record EndpointWorkRequest
                 ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
                 if (Items is not { Count: > 0 } ||
                     Items.Select(item => item.ActionId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Items.Count ||
-                    Items.Select(item => RelativeFilePath.Parse(item.RelativePath)).Distinct().Count() != Items.Count)
+                    Items.Select(item => item.ParseMirrorPath()).Distinct().Count() != Items.Count)
                     throw new ArgumentException("Mirror work requires distinct action IDs and relative paths.");
                 foreach (var item in Items)
                 {
@@ -238,6 +260,29 @@ public sealed record EndpointWorkRequest
         }
 
         return this;
+    }
+
+    private void ValidateTwoWayWrite()
+    {
+        ValidateDirection();
+        ValidateTransferEndpointIds();
+        ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
+        var source = OperationKind is EndpointOperationKind.SourceTransferBatch or EndpointOperationKind.MirrorSourceCheck;
+        if (OperationKind is not (EndpointOperationKind.SourceTransferBatch or EndpointOperationKind.DestinationVerifyFinalizeBatch or
+                EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply) ||
+            ExpectedSyncRoot is not { } root ||
+            string.IsNullOrWhiteSpace(root.PhysicalPath) || string.IsNullOrWhiteSpace(root.VolumeIdentity) ||
+            root.Present != !string.IsNullOrWhiteSpace(root.DirectoryIdentity) ||
+            SourceEndpointId != ManagedEndpointRoles.ForSide(SourceSide!.Value) ||
+            DestinationEndpointId != ManagedEndpointRoles.ForSide(DestinationSide!.Value) ||
+            EndpointId != (source ? SourceEndpointId : DestinationEndpointId) ||
+            Items is not { Count: > 0 } || Items.Any(item => item.SourceSide != SourceSide || item.DestinationSide != DestinationSide))
+            throw new ArgumentException("Two-way work requires an authorized root and matching per-item endpoint roles.");
+        if (OperationKind == EndpointOperationKind.DestinationVerifyFinalizeBatch &&
+            Items.Any(item => item.FinalizationMode == Domain.FinalizationMode.Overwrite &&
+                (item.ExpectedDestinationChecksum is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))))
+            throw new ArgumentException("Two-way replacement requires the reviewed destination SHA-256.");
     }
 
     private void ValidateTransferEndpointIds()
@@ -268,7 +313,7 @@ public sealed record EndpointWorkRequest
 
     internal static void ValidateSchema(string schemaVersion, string parameterName)
     {
-        if (!string.Equals(schemaVersion, CurrentSchemaVersion, StringComparison.Ordinal))
+        if (schemaVersion is not (CurrentSchemaVersion or TwoWaySchemaVersion))
             throw new NotSupportedException($"Endpoint work schemaVersion '{schemaVersion}' not supported.");
     }
 

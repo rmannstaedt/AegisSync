@@ -8,7 +8,9 @@ internal sealed class JobCompletionService(
     IMarkdownReportWriter markdownWriter,
     IJsonReportWriter jsonWriter,
     IPerformanceHistoryStore? _performanceHistoryStore,
-    PerformanceObservationBuilder _performanceObservationBuilder)
+    PerformanceObservationBuilder _performanceObservationBuilder,
+    TwoWayRunVerification? twoWay = null,
+    IJobPauseController? control = null)
 {
     // Write completion intent before the reports so recovery can finish a partially published outcome.
     public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct)
@@ -22,16 +24,45 @@ internal sealed class JobCompletionService(
         var report = await reportBuilder.BuildAsync(job, ct);
         if (intent is null)
         {
-            intent = new JobCompletion(Guid.NewGuid(), requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report), _clock.UtcNow);
+            var status = requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
+            string? generation = null;
+            string? baselineFailure = null;
+            if (job.Plan.SyncMode == SyncMode.TwoWay && status == JobStatus.Completed)
+            {
+                var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
+                if (control?.CurrentIntent(job.RunId) is { } start && (start.Mode != JobControlMode.Resume || !start.Acknowledged))
+                    return null;
+                try
+                {
+                    if (states.Any(state => state.State != ActionState.Finalized))
+                        throw new InvalidDataException("A two-way action lacks verified finalization evidence.");
+                    generation = await verification.StageVerifiedSettlementAsync(job, ct);
+                }
+                catch (InvalidDataException ex)
+                {
+                    status = JobStatus.Failed;
+                    baselineFailure = ex.Message;
+                }
+                if (control?.CurrentIntent(job.RunId) is { } finish && (finish.Mode != JobControlMode.Resume || !finish.Acknowledged))
+                    return null;
+            }
+            intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, generation, baselineFailure);
             await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
         }
 
+        if (intent.BaselineGeneration is { } settled)
+        {
+            var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
+            await verification.PublishSettlementAsync(job, settled, ct);
+        }
         report = await AttachPerformanceSummaryAsync(job, report, intent.Status, ct);
         report = report with
         {
             CompletionRevision = intent.Revision,
             TerminalStatus = intent.Status,
-            GeneratedAt = intent.RecordedAt
+            GeneratedAt = intent.RecordedAt,
+            BaselineGeneration = intent.BaselineGeneration,
+            BaselineFailure = intent.BaselineFailure
         };
         await WriteArtifactsAsync(job, states, report, ct);
         await jobStore.WriteCompletionAsync(job, intent, JobActionFailureSummary.From(report.Summary), ct);

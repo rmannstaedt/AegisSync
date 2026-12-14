@@ -12,7 +12,7 @@ public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore gr
     public async Task<JobControlResult> RequestAsync(string runId, JobControlMode mode, CancellationToken ct)
     {
         var metadata = await jobs.ReadMetadataAsync(runId, ct);
-        if (JobStatuses.IsTerminal(metadata.Status))
+        if (JobStatuses.IsTerminal(metadata.Status) || metadata.PendingCompletion is not null)
             throw new JobControlTerminalException(metadata.Status);
 
         return Apply(runId, [runId], mode, group: false);
@@ -27,7 +27,7 @@ public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore gr
             try
             {
                 var metadata = await jobs.ReadMetadataAsync(child.RunId, ct);
-                if (JobStatuses.IsTerminal(metadata.Status))
+                if (JobStatuses.IsTerminal(metadata.Status) || metadata.PendingCompletion is not null)
                     continue;
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)

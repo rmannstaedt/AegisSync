@@ -28,4 +28,5 @@ public sealed record SyncAction
     // Optional review-facing explanation for safety classifications that need more
     // context than the compact Reason enum can carry.
     public string? Message { get; init; }
+    public TwoWayActionReview? TwoWayReview { get; init; }
 }

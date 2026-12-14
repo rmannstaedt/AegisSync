@@ -9,12 +9,23 @@ public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? res
 
     public string AlgorithmName => "SHA-256";
 
-    public async Task<HashOutcome> ComputeAsync(
+    public Task<HashOutcome> ComputeAsync(
         string absolutePath,
         CancellationToken cancellationToken = default,
-        IProgress<HashProgress>? progress = null)
+        IProgress<HashProgress>? progress = null) =>
+        ComputeCoreAsync(absolutePath, restrictedPaths, cancellationToken, progress);
+
+    public Task<HashOutcome> ComputeVerifiedPathAsync(
+        string absolutePath, CancellationToken cancellationToken, IProgress<HashProgress>? progress = null) =>
+        ComputeCoreAsync(absolutePath,
+            restrictedPaths ?? (OperatingSystem.IsWindows() ? new WindowsEndpointPathPolicy([Path.GetPathRoot(absolutePath)!]) : null),
+            cancellationToken, progress);
+
+    private async Task<HashOutcome> ComputeCoreAsync(
+        string absolutePath, WindowsEndpointPathPolicy? pathPolicy, CancellationToken cancellationToken,
+        IProgress<HashProgress>? progress)
     {
-        using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: true);
+        using var pins = pathPolicy?.Pin(absolutePath, holdLeaf: true);
         var beforeInfo = new FileInfo(absolutePath);
         var beforeSize = beforeInfo.Length;
         var beforeMtime = beforeInfo.LastWriteTimeUtc;
@@ -22,7 +33,7 @@ public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? res
 
         using var incremental = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        await using (var stream = restrictedPaths?.OpenPayload(absolutePath, write: false, BufferSize) ?? new FileStream(
+        await using (var stream = pathPolicy?.OpenPayload(absolutePath, write: false, BufferSize) ?? new FileStream(
             absolutePath,
             FileMode.Open,
             FileAccess.Read,
@@ -41,12 +52,12 @@ public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? res
         }
 
         var afterInfo = new FileInfo(absolutePath);
-        if (afterInfo.Length != beforeSize || afterInfo.LastWriteTimeUtc != beforeMtime)
+        if (totalRead != beforeSize || afterInfo.Length != beforeSize || afterInfo.LastWriteTimeUtc != beforeMtime)
         {
             return new HashOutcome(AlgorithmName, Hash: null, FileStatus.Unstable);
         }
 
         var digest = Convert.ToHexString(incremental.GetHashAndReset()).ToLowerInvariant();
-        return new HashOutcome(AlgorithmName, digest, FileStatus.Ok);
+        return new HashOutcome(AlgorithmName, digest, FileStatus.Ok, new(beforeSize, beforeMtime));
     }
 }

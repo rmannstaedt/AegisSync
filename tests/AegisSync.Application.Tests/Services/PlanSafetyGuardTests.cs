@@ -25,6 +25,27 @@ public sealed class PlanSafetyGuardTests
     }
 
     [Fact]
+    public void Assess_TwoWayCopyVolumeCannotHideAnOverwriteWaveOnOneEndpoint()
+    {
+        var seed = Plan(20, SyncActionType.CopyOverwrite);
+        var overwrites = seed.Actions.Select(action => action with
+        {
+            TwoWayReview = new(EndpointSide.Right, false, false, null, "overwrite")
+        });
+        var additions = Enumerable.Range(21, 20).Select(index => Action(index, SyncActionType.CopyNew) with
+        {
+            TwoWayReview = new(EndpointSide.Left, false, false, null, "new")
+        });
+        var result = new SuspiciousBatchPlanSafetyGuard().Assess(seed with
+        {
+            SyncMode = SyncMode.TwoWay,
+            Actions = overwrites.Concat(additions).ToArray()
+        });
+        Assert.True(result.IsBlocked);
+        Assert.Equal("SUSPICIOUS_OVERWRITE_WAVE_FIREBIRD", Assert.Single(result.Findings).Code);
+    }
+
+    [Fact]
     public void Assess_OverwriteByteThreshold_IsBlocked()
     {
         var plan = new SyncPlan

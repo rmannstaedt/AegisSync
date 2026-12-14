@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
 
@@ -88,8 +89,10 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
                 try
                 {
-                    var metadata = await File.ReadAllTextAsync(jobJson, cancellationToken);
-                    return metadata.Contains($"\"status\": \"{status}\"", StringComparison.OrdinalIgnoreCase);
+                    var json = await File.ReadAllTextAsync(jobJson, cancellationToken);
+                    using var metadata = JsonDocument.Parse(json);
+                    return string.Equals(metadata.RootElement.GetProperty("status").GetString(),
+                        status.ToString(), StringComparison.OrdinalIgnoreCase);
                 }
                 catch (IOException)
                 {

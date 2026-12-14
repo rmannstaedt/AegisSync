@@ -5,6 +5,22 @@ public static class OrchestratorSetupEndpoints
 {
     public static void MapAll(WebApplication app)
     {
+        app.MapGet("/maintenance/check", async (
+            OrchestratorServiceOptions options, OrchestratorRecoveryStatus recovery,
+            SetupDataResetService resetService, CancellationToken ct) =>
+        {
+            var activity = await resetService.CheckActivityAsync(ct);
+            return Results.Ok(new MaintenanceCheck
+            {
+                Activity = activity,
+                RecoveryStatus = recovery.Snapshot.Status,
+                EndpointReachability = options.EndpointAvailability?.Snapshot(options.EndpointJobRoots)
+                    ?? new Dictionary<string, string>(),
+                Scheduler = options.Scheduler.Snapshot,
+                ObservedAtUtc = DateTimeOffset.UtcNow
+            });
+        });
+
         app.MapGet("/setup/data/preview", async (
             HttpRequest request,
             OrchestratorServiceOptions options,
@@ -155,6 +171,7 @@ public static class OrchestratorSetupEndpoints
     private static string? ClearErrorDetail(string? error, Guid? operationId) => error switch
     {
         "accepted-work-present" => "Wait for the accepted jobs to finish before clearing setup.",
+        "work-state-unavailable" => "Work records could not be verified. Check job, task and submit records before clearing setup.",
         "clear-preview-required" or "stale-clear-preview" => "Refresh and confirm the current clear preview.",
         "clear-journal-unavailable" => "The cleanup record could not be saved.",
         "clear-interrupted" => $"Cleanup stopped before completion. Review cleanup record {operationId:N} and refresh the preview.",

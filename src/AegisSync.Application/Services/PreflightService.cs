@@ -33,6 +33,10 @@ public sealed class PreflightService
 
         foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
         {
+            // Only the assigned endpoint can distinguish a missing two-way root from unavailable storage.
+            if (pair.SyncMode == SyncMode.TwoWay)
+                continue;
+
             var source = pair.SourcePath;
             var destination = pair.DestinationPath;
             var sourceIsLeft = pair.SyncMode.SourceSide() == EndpointSide.Left;

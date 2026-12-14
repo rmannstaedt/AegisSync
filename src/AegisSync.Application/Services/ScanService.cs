@@ -57,6 +57,8 @@ public sealed class ScanService
             RunId = runId,
             FolderPairId = request.FolderPairId,
             RootPath = request.RootPath,
+            ObservedRoot = request.ObservedRoot,
+            RootObservationOnly = request.RootObservationOnly,
             ScannedAt = _clock.UtcNow
         };
 
@@ -137,13 +139,18 @@ public sealed class ScanService
                                 p.TotalBytes ?? entry.SizeBytes);
                         });
 
-                    var outcome = await _hashCalculator.ComputeAsync(
-                        entry.AbsolutePath,
-                        cancellationToken,
-                        hashProgress);
+                    var outcome = request.ObservedRoot is null
+                        ? await _hashCalculator.ComputeAsync(entry.AbsolutePath, cancellationToken, hashProgress)
+                        : await _hashCalculator.ComputeVerifiedPathAsync(entry.AbsolutePath, cancellationToken, hashProgress);
                     hash = outcome.Hash;
                     algorithm = outcome.AlgorithmName;
                     status = outcome.Status;
+                    if (request.ObservedRoot is not null &&
+                        outcome.ObservedMetadata != new FileMetadataSnapshot(entry.SizeBytes, entry.LastModifiedUtc))
+                    {
+                        hash = null;
+                        status = FileStatus.Unstable;
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -217,6 +224,8 @@ public sealed class ScanService
             RunId = runId,
             FolderPairId = request.FolderPairId,
             RootPath = request.RootPath,
+            ObservedRoot = request.ObservedRoot,
+            RootObservationOnly = request.RootObservationOnly,
             ScannedAt = _clock.UtcNow
         }, cancellationToken);
         await session.WriteFooterAsync(new ManifestFooter

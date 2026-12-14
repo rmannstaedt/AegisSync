@@ -4,6 +4,7 @@ namespace AegisSync.Domain;
 public sealed record SyncPlan
 {
     public const string CurrentSchemaVersion = "2";
+    public const string TwoWaySchemaVersion = "3";
 
     public string SchemaVersion { get; init; } = CurrentSchemaVersion;
     public string RunIdCandidate { get; init; } = string.Empty;
@@ -17,6 +18,7 @@ public sealed record SyncPlan
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public DateTimeOffset GeneratedAt { get; init; }
     public IReadOnlyList<SyncAction> Actions { get; init; } = [];
+    public TwoWayReview? TwoWayReview { get; init; }
 
     public EndpointSide SourceSide => SyncMode.SourceSide();
     public EndpointSide DestinationSide => SourceSide.Opposite();

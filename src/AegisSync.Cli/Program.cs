@@ -49,6 +49,7 @@ rootCommand.Add(diagnosticExecute);
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter, clock, diagnosticStore));
 rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));
 rootCommand.Add(StatusCommand.Build(clock));
+rootCommand.Add(MaintenanceCommand.Build());
 rootCommand.Add(PairingCommand.Build());
 
 var parsed = rootCommand.Parse(args);

@@ -8,4 +8,6 @@ public sealed record ScanRequest(
     string RunId = "",
     bool ComputeHash = false,
     IReadOnlyList<string>? HashRelativePaths = null,
-    bool IncludeDirectories = false);
+    bool IncludeDirectories = false,
+    ObservedSyncRoot? ObservedRoot = null,
+    bool RootObservationOnly = false);
