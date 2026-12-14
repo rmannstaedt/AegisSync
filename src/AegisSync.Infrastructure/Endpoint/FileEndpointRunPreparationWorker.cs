@@ -53,7 +53,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         {
             cancellationToken.ThrowIfCancellationRequested();
             var preparationRoot = request.Roots[index];
-            var operationId = RootOperationId(request.OperationId, index);
+            var operationId = PreparationRootOperation.For(request.OperationId, index);
             var startedAt = _clock.UtcNow;
             progressAggregator.Update(new EndpointPreparationProgress(
                 operationId,
@@ -69,11 +69,13 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
 
             var work = new EndpointWorkRequest
             {
+                SchemaVersion = preparationRoot.TrackSyncRoot
+                    ? EndpointWorkRequest.TwoWaySchemaVersion : EndpointWorkRequest.CurrentSchemaVersion,
                 OperationId = operationId,
                 OrchestratorId = _orchestratorId,
                 EndpointId = request.EndpointId,
                 OperationKind = EndpointOperationKind.EnumerateAndHash,
-                RunId = request.WizardTaskId,
+                RunId = request.ExecutionRunId ?? request.WizardTaskId,
                 Side = request.Side,
                 FolderPairId = preparationRoot.FolderPairId,
                 RootPath = _endpointPaths.Resolve(request.EndpointId, preparationRoot.RootPath),
@@ -81,6 +83,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 ComputeHash = request.Hash,
                 HashRelativePaths = preparationRoot.HashRelativePaths,
                 IncludeDirectories = preparationRoot.IncludeDirectories,
+                TrackSyncRoot = preparationRoot.TrackSyncRoot,
+                ObserveRootOnly = preparationRoot.ObserveRootOnly,
                 RequestedAt = startedAt
             };
 
@@ -449,9 +453,6 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         message = "";
         return true;
     }
-
-    private static EndpointOperationId RootOperationId(EndpointOperationId baseOperationId, int index) =>
-        EndpointOperationId.Parse($"{baseOperationId.Value}-{index + 1:D4}");
 
     private static bool EndpointWorkArtifactExists(string root, EndpointOperationId operationId)
     {

@@ -64,6 +64,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     private readonly List<PlanResultDto> _reviewedPlans = [];
     private readonly List<int> _reviewedPlanPairIndexes = [];
     private string? _preparationWarningText;
+    private bool _hasFailedTwoWayPair;
+    private bool _savingTwoWayChoice;
+    private bool _forceChecksumCompare;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
     private string? _currentJobDefinitionId;
@@ -206,7 +209,14 @@ public partial class NewJobWizardViewModel : ObservableObject
     public bool UseFocusedRunShell => CurrentStep is WizardStep.Preflight or WizardStep.Compare or WizardStep.PlanReview or WizardStep.Submit;
     public bool ShowNextButton => CurrentStep == WizardStep.Pairs;
     public string NextButtonText => IsPrepareStep ? "Review plan" : "Next";
-    public bool ShowRunButton => IsFinalPlanReview && !IsPreparingPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
+    public bool ShowRunButton => IsFinalPlanReview && !IsPreparingPlanReview &&
+        (PlanReviewStep.HasActions || HasReviewedPlansToSubmit) && !_definitionSubmitted;
+    public bool ShowTwoWayReviewTools => IsFinalPlanReview && !_definitionSubmitted && !IsPreparingPlanReview &&
+        (_jobPairs.Any(pair => pair.SyncMode == SyncMode.TwoWay) ||
+         PlanReviewStep.Review.Plans.Any(plan => plan.Plan.SyncMode == nameof(SyncMode.TwoWay)));
+
+    private bool HasTwoWayConflicts => PlanReviewStep.Actions.Any(action => action.NeedsResolution);
+    private bool HasUnsettledTwoWayReview => _hasFailedTwoWayPair || _savingTwoWayChoice || HasTwoWayConflicts;
     public bool ShowPreparationReviewSurface => IsPreparingPlanReview || IsFinalPlanReview;
     public bool ShowPreparationProgressArea => IsPreparingPlanReview;
     public bool ShowPlanReviewRows => IsFinalPlanReview && !IsPreparingPlanReview && PlanReviewStep.HasActions;
@@ -266,12 +276,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     public string PreparationSummaryTitle =>
         !ShowPreparationSummaryBand
             ? ""
-            : IsPreparingPlanReview
+            : IsPreparingPlanReview || IsPreparationBlocked
                 ? PreparationInProgressTitle
                 : "Preparation complete.";
+    private bool IsPreparationBlocked => CompareStep.HasErrorMessage || (PreflightStep.HasRun && !PreflightStep.CanAdvance);
     private string PreparationInProgressTitle =>
-        CompareStep.HasErrorMessage ||
-        (PreflightStep.HasRun && !PreflightStep.CanAdvance)
+        IsPreparationBlocked
             ? "Preparation stopped."
             : !CompareStep.IsRunning && PreflightStep.HasRun
                 ? "Preparation complete."
@@ -339,6 +349,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                     issue.Severity,
                     issue.Message))
                 .ToList();
+            if (!IsPreparingPlanReview && CompareStep.ErrorMessage is { Length: > 0 } error)
+                issues.Add(new("Error", error));
 
             foreach (var warning in PreparationSafetyWarnings())
             {
@@ -432,6 +444,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
+        if (HasUnsettledTwoWayReview)
+            return;
         NormalizeSubmitPathInputs();
         JobName = CleanJobName(JobName);
 
@@ -522,7 +536,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         var reviewedPlans = _reviewedPlans
             .Select((plan, index) => (Plan: plan, PairIndex: ReviewedPlanPairIndex(index)))
-            .Where(item => item.Plan.TotalActions > 0)
+            .Where(item => IsSubmittable(item.Plan))
             .ToArray();
         if (_reviewedPlans.Count > 0 && reviewedPlans.Length == 0)
         {
@@ -695,6 +709,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
 
         _preparationWarningText = BuildPreparationWarningText(pairResults);
+        _hasFailedTwoWayPair = pairResults.Any(result => result.Plan is null &&
+            _jobPairs.Any(pair => pair.Id == result.FolderPairId && pair.SyncMode == SyncMode.TwoWay));
+        if (_hasFailedTwoWayPair)
+            _preparationWarningText += " Restore access or correct the folder pair, then Rescan. The combined run is blocked.";
     }
 
     private void RememberReviewedPlan(PlanResultDto plan, string previousPlanPath)
@@ -797,6 +815,15 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private async Task RefreshDestinationSpaceBlockAsync(CancellationToken ct)
     {
+        if (_hasFailedTwoWayPair || HasTwoWayConflicts)
+        {
+            PlanReviewStep.ExecutionBlockText = _hasFailedTwoWayPair
+                ? "Rescan after resolving the two-way preparation problem."
+                : "Resolve every two-way conflict before running.";
+            PlanReviewStep.IsCheckingExecutionSafety = false;
+            NotifyAllCanExecute();
+            return;
+        }
         var requests = PlanReviewStep.ToApprovalRequests();
         if (requests.Count == 0)
         {
@@ -860,12 +887,14 @@ public partial class NewJobWizardViewModel : ObservableObject
         && !IsPreparingPlanReview
         && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
         && HasActionsReadyToSubmit
+        && !HasUnsettledTwoWayReview
         && !PlanReviewStep.HasExecutionBlock
         && !PlanReviewStep.IsCheckingExecutionSafety
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
 
-    private bool HasReviewedPlansToSubmit => _reviewedPlans.Any(p => p.TotalActions > 0);
+    private bool HasReviewedPlansToSubmit => _reviewedPlans.Any(IsSubmittable);
+    private static bool IsSubmittable(PlanResultDto plan) => plan.TotalActions > 0 || plan.SyncMode == nameof(SyncMode.TwoWay);
     private bool HasActionsReadyToSubmit =>
         _reviewedPlans.Count == 0
             ? CurrentStep == WizardStep.PlanReview
@@ -959,6 +988,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         NextCommand.NotifyCanExecuteChanged();
         CloseFocusedSurfaceCommand.NotifyCanExecuteChanged();
         SubmitCommand.NotifyCanExecuteChanged();
+        RescanTwoWayCommand.NotifyCanExecuteChanged();
+        ChooseTwoWayDirectionCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(CanCloseFocusedSurface));
         OnPropertyChanged(nameof(CanSubmit));
@@ -975,6 +1006,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowNextButton));
         OnPropertyChanged(nameof(NextButtonText));
         OnPropertyChanged(nameof(ShowRunButton));
+        OnPropertyChanged(nameof(ShowTwoWayReviewTools));
         OnPropertyChanged(nameof(ShowPreparationReviewSurface));
         OnPropertyChanged(nameof(ShowPreparationProgressArea));
         OnPropertyChanged(nameof(ShowPlanReviewRows));
@@ -1046,6 +1078,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         BeginFreshDefinition();
         var revision = _draftRevision;
+        _forceChecksumCompare = forceChecksumCompare;
         _backFromFirstPrepareReturnsToJobs = true;
         JobName = displayName;
         CurrentStep = WizardStep.PlanReview;
@@ -1096,6 +1129,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _applyingProfile = false;
         IsSubmitting = false;
         _definitionSubmitted = false;
+        _forceChecksumCompare = false;
         IsPreparingPlanReview = false;
         _currentJobDefinitionName = null;
         _currentJobDefinitionId = null;
@@ -1412,12 +1446,82 @@ public partial class NewJobWizardViewModel : ObservableObject
         await RunPrepareForAllPairsAsync(ct);
     }
 
-    private async Task RunPrepareForAllPairsAsync(CancellationToken ct)
+    [RelayCommand(CanExecute = nameof(CanRescanTwoWay))]
+    private Task RescanTwoWayAsync(CancellationToken ct)
+    {
+        // The Orchestrator reapplies only choices whose observed row is unchanged.
+        var previous = _reviewedPlans.Select((plan, index) => (plan, pair: _jobPairs.ElementAtOrDefault(ReviewedPlanPairIndex(index))))
+            .Where(item => item.pair is not null && item.plan.SyncMode == nameof(SyncMode.TwoWay))
+            .ToDictionary(item => item.pair!.Id, item => new PlanApprovalRequestDto(item.plan.PlanPath, [], item.plan.PlanRevision));
+        return RunPrepareForAllPairsAsync(ct, previous);
+    }
+
+    private bool CanRescanTwoWay => ShowTwoWayReviewTools && !_savingTwoWayChoice && !IsSubmitting && _pendingSubmission is null;
+    private bool CanChooseTwoWayDirection => CanRescanTwoWay && SelectionForTwoWayChoice() is not null;
+
+    [RelayCommand(CanExecute = nameof(CanChooseTwoWayDirection))]
+    private async Task ChooseTwoWayDirectionAsync(string? choice, CancellationToken ct)
+    {
+        if (choice is null || SelectionForTwoWayChoice() is not { } target || !CanRescanTwoWay)
+            return;
+        var revision = _draftRevision;
+        _savingTwoWayChoice = true;
+        NotifyAllCanExecute();
+        try
+        {
+            var updated = await _client.SavePlanApprovalsAsync(
+                new(target.Plan.PlanPath, [], target.Plan.PlanRevision, [new(target.Path, target.IsFolder, choice)]), ct);
+            if (revision != _draftRevision)
+                return;
+            // Retain unrelated one-way inclusion choices while replacing the changed two-way plan.
+            foreach (var other in PlanReviewStep.ToPlanResults().Where(plan => plan.SyncMode != nameof(SyncMode.TwoWay)))
+                RememberReviewedPlan(other, other.PlanPath);
+            RememberReviewedPlan(updated, target.Plan.PlanPath);
+            LoadCombinedPlanReviewFromReviewedPlans();
+            PlanPath = PlanReviewStep.PlanPath;
+            PlanReviewStep.SelectedReviewRow = PlanReviewStep.ReviewRows.FirstOrDefault(row => target.IsFolder
+                ? row is FolderTreeHeaderRowViewModel folder && folder.PlanIndex == target.PlanIndex &&
+                  (folder.RelativeFolderPath.Length == 0 ? "." : folder.RelativeFolderPath) == target.Path
+                : row.Action is { } action && action.PlanIndex == target.PlanIndex && action.RelativePath == target.Path);
+            SetSubmitMessage(null);
+            await RefreshDestinationSpaceBlockAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (revision == _draftRevision)
+                SetSubmitMessage($"The choice could not be applied. {ex.Message}", SubmitMessagePresentation.Failure);
+        }
+        finally
+        {
+            _savingTwoWayChoice = false;
+            NotifyAllCanExecute();
+        }
+    }
+
+    private TwoWaySelection? SelectionForTwoWayChoice()
+    {
+        if (PlanReviewStep.SelectedReviewRow is { Action: { IsTwoWay: true } action } &&
+            PlanReviewStep.Review.Plans.FirstOrDefault(plan => plan.PlanIndex == action.PlanIndex) is { } filePlan)
+            return new(filePlan.Plan, action.PlanIndex, action.RelativePath, action.IsTwoWayDirectory);
+        if (PlanReviewStep.SelectedReviewRow is FolderTreeHeaderRowViewModel { IsTwoWay: true } folder &&
+            PlanReviewStep.Review.Plans.FirstOrDefault(plan => plan.PlanIndex == folder.PlanIndex) is { } folderPlan)
+            return new(folderPlan.Plan, folder.PlanIndex, folder.RelativeFolderPath.Length == 0 ? "." : folder.RelativeFolderPath, true);
+        return null;
+    }
+
+    // Targets a choice at the selected Review file or folder in its own pair.
+    private sealed record TwoWaySelection(PlanResultDto Plan, int PlanIndex, string Path, bool IsFolder);
+
+    private async Task RunPrepareForAllPairsAsync(CancellationToken ct,
+        IReadOnlyDictionary<string, PlanApprovalRequestDto>? previousTwoWayReviews = null)
     {
         var activePreparation = BeginActivePreparation(ct);
+        var includesTwoWay = _jobPairs.Any(pair => pair.SyncMode == SyncMode.TwoWay);
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         _preparationWarningText = null;
+        _hasFailedTwoWayPair = false;
         SetPreparationSummaryAvailable(false);
         PlanReviewStep.Reset();
         PreflightStep.Reset();
@@ -1434,12 +1538,32 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         try
         {
+            if (previousTwoWayReviews is not null && _currentJobDefinitionName is { } definitionName)
+            {
+                var profile = await _client.GetProfileAsync(definitionName, activePreparation.Cts.Token);
+                if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+                    return;
+                if (profile is null || (_currentJobDefinitionId is { } expected && profile.Id != expected))
+                    throw new InvalidOperationException("The saved job was removed or replaced. Open its current definition from Jobs.");
+
+                var pairs = profile.FolderPairs.Where(pair => pair.IsEnabled).Select(ToWizardPair).ToArray();
+                if (pairs.Length == 0)
+                    throw new InvalidOperationException("The saved job needs an enabled folder pair before rescanning.");
+
+                _currentJobDefinitionId = profile.Id;
+                JobName = string.IsNullOrWhiteSpace(profile.Name) ? definitionName : profile.Name;
+                _jobPairs.Clear();
+                _jobPairs.AddRange(_forceChecksumCompare ? pairs.Select(WithChecksumCompare) : pairs);
+                PairsStep.LoadPairs(_jobPairs);
+            }
+
             var result = await CompareStep.RunPreparationAsync(
                 new RunPreparationRequestDto(
                     JobName,
                     _jobPairs.Select(ToRunPreparationPair).ToArray(),
                     _currentJobDefinitionName,
-                    _currentJobDefinitionId),
+                    _currentJobDefinitionId,
+                    previousTwoWayReviews),
                 activePreparation.Cts.Token);
             if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
                 return;
@@ -1529,6 +1653,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         finally
         {
+            if (includesTwoWay && IsPreparingPlanReview && IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+                IsPreparingPlanReview = false;
             EndActivePreparation(activePreparation.Cts);
         }
     }
@@ -1777,6 +1903,8 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private void OnPlanReviewStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(PlanReviewStepViewModel.SelectedReviewRow))
+            ChooseTwoWayDirectionCommand.NotifyCanExecuteChanged();
         if (e.PropertyName is nameof(PlanReviewStepViewModel.CanAdvance)
             or nameof(PlanReviewStepViewModel.Plan)
             or nameof(PlanReviewStepViewModel.HasActions)

@@ -17,13 +17,14 @@ internal static class MirrorActions
         string.Equals(algorithm, "SHA-256", StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, string> EventDetails(
-        SyncPlan plan, string? checksum = null, string? holdingPath = null, bool retainedParent = false)
+        SyncPlan plan, string? checksum = null, string? holdingPath = null, bool retainedParent = false,
+        EndpointSide? sourceSide = null)
     {
         var details = new Dictionary<string, string>
         {
             ["mirrorAction"] = "true",
-            ["sourceEndpointId"] = plan.SourceEndpointId,
-            ["destinationEndpointId"] = plan.DestinationEndpointId
+            ["sourceEndpointId"] = sourceSide is null ? plan.SourceEndpointId : ManagedEndpointRoles.ForSide(sourceSide.Value).Value,
+            ["destinationEndpointId"] = sourceSide is null ? plan.DestinationEndpointId : ManagedEndpointRoles.ForSide(sourceSide.Value.Opposite()).Value
         };
         if (checksum is not null)
             details["actualHash"] = checksum;

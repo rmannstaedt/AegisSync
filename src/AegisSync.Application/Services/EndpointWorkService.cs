@@ -180,6 +180,12 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             if (existing is not null)
                 return existing;
 
+            if ((request.TrackSyncRoot || request.ExpectedSyncRoot is not null) &&
+                (!pathPolicy.IsAllowed(request.RootPath!) || OverlapsWorkSpool(request.RootPath!, endpointJobsFolder)))
+                return await RejectAsync(endpointJobsFolder, request, workingPath,
+                    "The two-way root is outside endpoint policy or overlaps endpoint work artifacts.",
+                    EndpointFailureKind.PathPolicyRejected, cancellationToken);
+
             if (request.OperationKind is EndpointOperationKind.SourceTransferBatch or
                 EndpointOperationKind.DestinationVerifyFinalizeBatch or EndpointOperationKind.EnumerateAndHash or
                 EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply)
@@ -249,6 +255,13 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         }
     }
 
+    private bool OverlapsWorkSpool(string root, string spool)
+    {
+        var physicalRoot = PathAllowlist.Normalize(_fs.ResolveStorageLocation(root).CanonicalPath);
+        var physicalSpool = PathAllowlist.Normalize(_fs.ResolveStorageLocation(spool).CanonicalPath);
+        return PathAllowlist.Contains(physicalSpool, physicalRoot) || PathAllowlist.Contains(physicalRoot, physicalSpool);
+    }
+
     private async Task<ProcessOutcome> SettleOperatorControlAsync(
         string jobsRoot, string workingPath, EndpointWorkRequest request, EndpointWorkRequest control,
         IPathAllowlist pathPolicy, CancellationToken cancellationToken)
@@ -305,7 +318,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 if (await _mirror.ObserveInterruptedAsync(jobsRoot, request, item, pathPolicy, cancellationToken) is { } mirrorResult)
                     return MirrorResultRow(item, mirrorResult);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
             {
                 return RejectedItem(item, ex.Message, EndpointFailureKind.FinalizationAmbiguous);
             }
@@ -319,6 +332,19 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             {
                 if (DestinationPathProblem(request, item, pathPolicy) is { } problem)
                     return RejectedItem(item, problem, EndpointFailureKind.PathPolicyRejected);
+
+                if (request.ExpectedSyncRoot is not null)
+                {
+                    try
+                    {
+                        EndpointSyncRoot.CheckLocalItemPath(request, item, item.DestinationPath!);
+                        EndpointSyncRoot.Require(_fs, request, pathPolicy, mustBePresent: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                    {
+                        return RejectedItem(item, ex.Message, EndpointFailureKind.FinalizationAmbiguous);
+                    }
+                }
 
                 if (item.SourceProofPath is not null)
                 {
@@ -1001,6 +1027,13 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
     {
         if (!pathPolicy.IsAllowed(item.SourcePath!))
             return RejectedItem(item, "Source path is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
+        var twoWay = request.ExpectedSyncRoot is not null;
+        if (twoWay)
+        {
+            if (request.OperationId != TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: true))
+                return RejectedItem(item, "Source copy operation does not match the approved direction.", EndpointFailureKind.InvalidOrUntrustedResponse);
+            EndpointSyncRoot.CheckLocalItemPath(request, item, item.SourcePath!);
+        }
 
         var stagingRoot = ExpectedStagingRoot(request, item.DestinationPath!);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
@@ -1020,6 +1053,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             EndpointVolumeWorkLaneKind.ContentHash,
             async scheduledToken =>
             {
+                EndpointSyncRoot.Require(_fs, request, pathPolicy, mustBePresent: true);
+                using var sourcePin = twoWay ? EndpointSyncRoot.FileSystem(_fs).PinSyncFile(item.SourcePath!) : null;
                 var timing = StartTiming(request, item);
                 var meta = _fs.TryGetMetadata(item.SourcePath!);
                 if (meta is null ||
@@ -1258,6 +1293,13 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
     {
         if (DestinationPathProblem(request, item, pathPolicy) is { } pathProblem)
             return RejectedItem(item, pathProblem, EndpointFailureKind.PathPolicyRejected);
+        var twoWay = request.ExpectedSyncRoot is not null;
+        if (twoWay)
+        {
+            if (request.OperationId != TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: false))
+                return RejectedItem(item, "Destination copy operation does not match the approved direction.", EndpointFailureKind.InvalidOrUntrustedResponse);
+            EndpointSyncRoot.CheckLocalItemPath(request, item, item.DestinationPath!);
+        }
 
         return await RunScheduledAsync(
             request,
@@ -1265,6 +1307,9 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             EndpointVolumeWorkLaneKind.ContentHash,
             async scheduledToken =>
             {
+                EndpointSyncRoot.Require(_fs, request, pathPolicy, mustBePresent: true);
+                using var parentPin = twoWay ? EndpointSyncRoot.FileSystem(_fs)
+                    .PinMirrorDirectory(Path.GetDirectoryName(item.DestinationPath!)!) : null;
                 var timing = StartTiming(request, item);
                 var work = ItemRequest(request, item);
                 var intent = await _finalization.ReadAsync(endpointJobsFolder, work, item.ActionId, scheduledToken);
@@ -1651,6 +1696,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         EndpointWorkItem item,
         EndpointSourceProof proof) =>
         proof.ActionId == item.ActionId &&
+        (request.ExpectedSyncRoot is null ||
+         proof.OperationId == TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: true)) &&
         (item.SourceProofPath is null
             ? proof.OperationId == request.OperationId
             : EndpointJobLayout.IsSafeSegment(proof.OperationId.Value) &&
@@ -1711,7 +1758,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             SourceSide = item.SourceSide,
             DestinationSide = item.DestinationSide,
             ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
-            ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
+            ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
+            ExpectedDestinationChecksum = item.ExpectedDestinationChecksum
         };
 
     private void MoveFailedPayload(

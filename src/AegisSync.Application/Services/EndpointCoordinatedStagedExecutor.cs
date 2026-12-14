@@ -9,6 +9,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
     private readonly IStagedExecutionScheduler _executionScheduler;
     private readonly IJobPauseController? _jobControl;
     private readonly IFileSystem? _fileSystem;
+    private readonly TwoWayRunVerification? _twoWay;
 
     public EndpointCoordinatedStagedExecutor(
         IEndpointExecutionWorkClient endpointClient,
@@ -16,13 +17,15 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         EndpointCoordinatedStagedExecutorOptions? options = null,
         IJobPauseController? pauseController = null,
         IStagedExecutionScheduler? executionScheduler = null,
-        IFileSystem? fileSystem = null)
+        IFileSystem? fileSystem = null,
+        TwoWayRunVerification? twoWay = null)
     {
         _endpointClient = endpointClient;
         _clock = clock;
         _options = options ?? new EndpointCoordinatedStagedExecutorOptions();
         _jobControl = pauseController;
         _fileSystem = fileSystem;
+        _twoWay = twoWay;
         _executionScheduler = executionScheduler ?? new SequentialStagedExecutionScheduler(pauseController);
     }
 
@@ -50,6 +53,11 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             throw new InvalidOperationException(invalidBinding.Message);
         if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
+        if (job.Plan.SyncMode == SyncMode.TwoWay)
+        {
+            await ExecuteTwoWayAsync(job, dispatchPreconditions, cancellationToken);
+            return;
+        }
         if (job.Metadata.ExecutionDispatchProof is { } proof && proof.SourceSide != job.Plan.SourceSide)
             throw new InvalidOperationException("Endpoint dispatch direction does not match the reviewed plan.");
 
@@ -94,11 +102,12 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         JobHandle job,
         IReadOnlyList<SyncAction> actions,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TwoWaySnapshot? snapshot = null)
     {
         try
         {
-            await ExecuteCopyBatchAsync(job, actions, dispatchPreconditions, cancellationToken);
+            await ExecuteCopyBatchAsync(job, actions, dispatchPreconditions, cancellationToken, snapshot);
         }
         catch (OperationCanceledException)
         {
@@ -128,7 +137,8 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         JobHandle job,
         IReadOnlyList<SyncAction> actions,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TwoWaySnapshot? snapshot)
     {
         dispatchPreconditions.Validate();
         if (_fileSystem is not null &&
@@ -153,10 +163,14 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             }
         }
 
-        var sourceOperationId = EndpointCopyBatchOperations.SourceFor(job.RunId);
-        var destinationOperationId = EndpointCopyBatchOperations.DestinationFor(job.RunId);
-        var sourceSide = job.Plan.SourceSide;
-        var destinationSide = job.Plan.DestinationSide;
+        var sourceSide = TwoWayOperations.SourceFor(job.Plan, actions[0]);
+        var destinationSide = sourceSide.Opposite();
+        var sourceOperationId = snapshot is null ? EndpointCopyBatchOperations.SourceFor(job.RunId)
+            : TwoWayOperations.Copy(job.RunId, sourceSide, onSource: true);
+        var destinationOperationId = snapshot is null ? EndpointCopyBatchOperations.DestinationFor(job.RunId)
+            : TwoWayOperations.Copy(job.RunId, sourceSide, onSource: false);
+        var sourceRoot = TwoWayOperations.RootFor(job.Plan, sourceSide);
+        var destinationRoot = TwoWayOperations.RootFor(job.Plan, destinationSide);
         var sourceEndpoint = ManagedEndpointRoles.ForSide(sourceSide);
         var destinationEndpoint = ManagedEndpointRoles.ForSide(destinationSide);
         var paths = _options.PathNamespaces;
@@ -164,7 +178,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         var stagingRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var batchItems = actions.Select(action =>
         {
-            var finalDestinationPath = CombineUnderRoot(job.Plan.DestinationRoot, action.RelativePath);
+            var finalDestinationPath = CombineUnderRoot(destinationRoot, action.RelativePath);
             var directory = Path.GetDirectoryName(finalDestinationPath) ?? finalDestinationPath;
             if (!stagingRoots.TryGetValue(directory, out var stagingRoot))
             {
@@ -204,7 +218,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                     item.Action.RelativePath,
                     sourceSide,
                     destinationSide,
-                     paths.Resolve(sourceEndpoint, CombineUnderRoot(job.Plan.SourceRoot, item.Action.RelativePath)),
+                     paths.Resolve(sourceEndpoint, CombineUnderRoot(sourceRoot, item.Action.RelativePath)),
                      item.SourceView.StagedPayloadPath,
                      item.SourceView.DestinationPath,
                     item.FinalizationMode,
@@ -213,7 +227,11 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                         item.Action.ExpectedLastModifiedUtc!.Value,
                         item.Action.ExpectedChecksum,
                         item.Action.ExpectedChecksumAlgorithm))).ToArray(),
-            dispatchPreconditions);
+            dispatchPreconditions)
+        {
+            SourceRoot = snapshot is null ? null : paths.Resolve(sourceEndpoint, sourceRoot),
+            ExpectedSyncRoot = snapshot is null ? null : RootObservation(snapshot, sourceSide)
+        };
 
         var destinationItems = batchItems.Select(item =>
             new EndpointDestinationVerifyFinalizeItem(
@@ -231,13 +249,18 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                 item.Action.ExpectedDestinationLastModifiedUtc,
                 item.Action.ExpectedLastModifiedUtc!.Value,
                  item.SourceProofPath,
-                 item.SourceView == item.DestinationView ? null : item.SourceView)).ToArray();
+                 item.SourceView == item.DestinationView ? null : item.SourceView,
+                 snapshot is null ? null : item.Action.ExpectedDestinationChecksum)).ToArray();
         var destinationRequest = new EndpointDestinationVerifyFinalizeBatchRequest(
             destinationOperationId,
             sourceEndpoint,
             destinationEndpoint,
             job.RunId,
-            destinationItems);
+            destinationItems)
+        {
+            DestinationRoot = snapshot is null ? null : paths.Resolve(destinationEndpoint, destinationRoot),
+            ExpectedSyncRoot = snapshot is null ? null : RootObservation(snapshot, destinationSide)
+        };
 
         RequireRunnable(job.RunId);
         await _endpointClient.DeliverCopyBatchAsync(job.JobFolder, sourceRequest, destinationRequest, cancellationToken);
@@ -764,6 +787,15 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         IReadOnlyDictionary<string, string>? details,
         CancellationToken cancellationToken)
     {
+        if (action.TwoWayReview?.SourceSide is { } side)
+        {
+            var roles = details is null
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(details, StringComparer.Ordinal);
+            roles["sourceEndpointId"] = ManagedEndpointRoles.ForSide(side).Value;
+            roles["destinationEndpointId"] = ManagedEndpointRoles.ForSide(side.Opposite()).Value;
+            details = roles;
+        }
         await job.EventLog.AppendAsync(new ActionEvent
         {
             ActionId = action.ActionId,

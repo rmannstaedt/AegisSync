@@ -132,8 +132,15 @@ The Orchestrator imports endpoint manifests by operation identity and restores t
 Changing choices creates a new revision. For service submission the Orchestrator validates the
 revision and publishes a sealed plan in its submit folder before publishing the version 2 queue
 record. The worker verifies the snapshot and any approved suspicious-batch findings before
-signing work. It records the plan revision and authoritative side in the job's dispatch proof for
-recovery and control delivery.
+signing work. For one-way execution the job's dispatch proof records the authoritative side.
+For two-way execution it records the endpoint for each approved operation.
+
+Two-way plans use schema 3. Their revision binds the captured snapshot, expected generation,
+root observations, Review choices, and each approved action's source side. The same run ID
+addresses both directions. The Orchestrator confirms both roots with schema 3 signed probes
+before publishing mutation work. Explicit directory creation precedes copy buckets. File removals
+and empty-directory pruning run afterward. Both independently deployed endpoint builds need
+schema 3 for this workflow. Existing one-way plans and work continue to use schema 2.
 
 1. Orchestrator validates an approved plan and creates durable job/action state.
 2. Orchestrator groups approved actions into endpoint-owned source and destination work batches,
@@ -184,7 +191,8 @@ Orchestrator artifacts:
 - action event logs;
 - reports;
 - setup cleanup outcome records;
-- wizard scratch artifacts.
+- wizard scratch artifacts;
+- two-way comparison snapshots, immutable verified baseline generations, and atomic generation pointers.
 
 Endpoint artifacts:
 
@@ -200,6 +208,12 @@ Endpoint artifacts:
 
 All durable artifacts should be JSON, JSON Lines, Markdown, or HTML where practical.
 
+The Orchestrator's Jobs root contains `_two-way`. Captured inventories are kept under `reviews`.
+Verified inventories pending publication are kept under `settlements`. Each contains `snapshot.json`
+and the `left.jsonl` and `right.jsonl` inventories. A stable job and folder-pair key selects the
+pair directory under `pairs`. Its `current.json` points to the immutable generation in `generations`.
+The terminal report records the generation ID. The Jobs cleanup preview includes the store.
+
 ### Workstation access
 
 The Orchestrator admits Windows callers over the named pipe. A single-account stack grants
@@ -207,6 +221,12 @@ access to its own account. A shared workstation configures an operator group and
 Orchestrator, FIREBIRD, and AEGIS writer principals. The operator group has the same job controls
 for every creator. Endpoint pairing and spool permissions authorize service work independently.
 See the [shared-workstation setup](PROJECT-GUIDE.md#shared-workstation-control).
+
+The acceptance kit installs the same service executable for the Orchestrator and both endpoints.
+Windows manages each registered role under its configured account with a separate configuration
+and diagnostic log directory. The desktop control surface runs on the Orchestrator's machine.
+Registration and removal are installation operations outside the sync workflow.
+[Windows acceptance installation](AegisSync-AcceptanceInstallation.md)
 
 Saved job edits and deletes carry the revision read by the operator. The Orchestrator checks
 that revision under the setup work gate and publishes a complete replacement profile atomically.
@@ -286,6 +306,14 @@ published with its plan and dispatch proof together. If the worker exits before 
 published, startup can requeue the original claim. An uncommitted group remains available for
 retry or deliberate cleanup.
 
+The Orchestrator uses separate four-slot pools for submission attempts and deferred observation.
+Each loop keeps waiting identities ahead of retries and new arrivals, drops vanished candidates
+and excludes active identities. A queue file is only a candidate. The claim still checks the
+committed group receipt under the work gate. On a submission directory I/O or access failure
+the worker retries with delays from two to 32 seconds. Observation runs independently.
+The in-memory ordering resets on restart. The durable queue, job records and endpoint proofs
+remain authoritative.
+
 ## Recovery
 
 Recovery is state-based, not age-based.
@@ -323,13 +351,21 @@ Endpoint recovery:
 
 ## HTTP control surface
 
-The orchestrator HTTP surface is used by WPF and tests. `/health` reports:
+The Orchestrator's local control surface serves WPF, the CLI and tests. `/health` reports
 
 - role `orchestrator`;
 - version/configuration;
 - `orchestratorId`;
-- endpoint root map;
-- execution mode `EndpointWork`.
+- endpoint root map and spool observations;
+- execution mode `EndpointWork`;
+- local recovery status and cached scheduler samples.
+
+`GET /maintenance/check` reads local job, task and submit records on demand under the work gate.
+The response includes counts, a bounded sample of IDs and the two cached worker samples.
+Health polling itself does not scan the job archive. A successful spool observation older than
+30 seconds is displayed as stale. A scheduler poll older than 15 seconds requires attention.
+These thresholds affect observation only. They never expire a job, worker lease or payload.
+The check releases the gate before returning and provides no authorization to clear data.
 
 The HTTP surface exposes profiles, preparation tasks, run submission, jobs, reports, setup cleanup,
 and runtime details. It is not an endpoint transport.

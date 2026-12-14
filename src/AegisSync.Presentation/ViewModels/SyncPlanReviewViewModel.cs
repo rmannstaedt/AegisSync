@@ -61,6 +61,7 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string StateHoverInfoText => "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
+    public virtual bool CanEditInclusion => Action?.IsTwoWay != true;
     public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
     public virtual ActionState? ExecutionState => Action?.ExecutionState;
     public virtual string ExecutionStateText => Action?.ExecutionStateText ?? "";
@@ -188,7 +189,9 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         bool isExpanded,
         FolderSummary summary,
         Action<string> toggleFolder,
-        bool isRightToLeft = false)
+        bool isRightToLeft = false,
+        int planIndex = 0,
+        bool isTwoWay = false)
     {
         FolderKey = folderKey;
         RelativeFolderPath = relativeFolderPath;
@@ -202,12 +205,17 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         IsExpanded = isExpanded;
         Summary = summary;
         IsRightToLeft = isRightToLeft;
+        PlanIndex = planIndex;
+        IsTwoWay = isTwoWay;
         ToggleExpandedCommand = new RelayCommand(() => toggleFolder(FolderKey));
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.FolderTreeHeader;
     public string FolderKey { get; }
     public string RelativeFolderPath { get; }
+    public int PlanIndex { get; }
+    public bool IsTwoWay { get; }
+    public override bool CanEditInclusion => !IsTwoWay;
     public override int Depth { get; }
     public bool IsExpanded { get; }
     public FolderSummary Summary { get; }
@@ -224,8 +232,9 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string ReasonLabel => GroupSummaryText;
     public override string Type => "CopyNew";
     public override bool IsRightToLeft { get; }
-    public override string OperationToolTip =>
-        "Apply this decision to every planned action currently shown in this folder.";
+    public override string OperationToolTip => IsTwoWay
+        ? "Select this folder to apply a direction to its differing files and folders."
+        : "Apply this decision to every planned action currently shown in this folder.";
     public override bool IsIncluded
     {
         get => Summary.TotalFiles > 0 && Summary.IncludedFiles == Summary.TotalFiles;
@@ -412,11 +421,12 @@ public sealed record SyncPlanActionIdentity(
     string FolderPairDisplayName,
     string LeftRoot,
     string RightRoot,
-    bool IsRightToLeft = false)
+    bool IsRightToLeft = false,
+    bool IsTwoWay = false)
 {
     public static SyncPlanActionIdentity Single(PlanResultDto plan) =>
         new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot,
-            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode));
+            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay));
 }
 
 // Exposes sync plan review plan state and commands to WPF.
@@ -554,6 +564,9 @@ public partial class SyncPlanReviewViewModel : ObservableObject
             if (modes.Length > 1)
                 return "Folder pairs use different sync modes. Check each pair’s direction before approving.";
 
+            if (_plans.Any(plan => plan.Plan.IsInitialTwoWayComparison))
+                return "Initial two-way comparison. Choose a direction for every difference before running.";
+
             return modes[0] switch
             {
                 "OneWayLeftToRight" or "OneWayRightToLeft" => OneWayRunText(modes[0]),
@@ -621,14 +634,14 @@ public partial class SyncPlanReviewViewModel : ObservableObject
 
     public IReadOnlyList<PlanApprovalRequestDto> ToApprovalRequests() =>
         _plans
+            .Where(plan => plan.TotalActions > 0 || plan.Plan.SyncMode == nameof(SyncMode.TwoWay))
             .Select(plan => new PlanApprovalRequestDto(
                 plan.PlanPath,
-                Actions
+                plan.Plan.SyncMode == nameof(SyncMode.TwoWay) ? [] : Actions
                     .Where(action => string.Equals(action.PlanPath, plan.PlanPath, StringComparison.OrdinalIgnoreCase))
                     .Select(action => new PlanActionApprovalDto(action.ActionId, action.Approval))
                     .ToArray(),
                 plan.Plan.PlanRevision))
-            .Where(request => request.Actions.Count > 0)
             .ToArray();
 
     public IReadOnlyList<PlanResultDto> ToPlanResults() =>

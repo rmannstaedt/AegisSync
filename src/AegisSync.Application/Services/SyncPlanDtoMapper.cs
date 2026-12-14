@@ -36,7 +36,12 @@ public static class SyncPlanDtoMapper
                 a.ExpectedChecksumAlgorithm,
                 a.ExpectedDestinationLastModifiedUtc,
                 a.ExpectedDestinationChecksum,
-                a.ExpectedDestinationChecksumAlgorithm)).ToArray(),
-            PlanRevision: PlanRevision.Compute(plan));
+                a.ExpectedDestinationChecksumAlgorithm,
+                a.TwoWayReview?.SourceSide?.ToString(),
+                a.TwoWayReview?.NeedsResolution == true,
+                a.TwoWayReview?.IsDirectory == true,
+                a.TwoWayReview?.Choice?.ToString())).ToArray(),
+            PlanRevision: PlanRevision.Compute(plan),
+            IsInitialTwoWayComparison: plan.TwoWayReview?.IsInitialComparison == true);
     }
 }

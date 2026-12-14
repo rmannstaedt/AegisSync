@@ -49,6 +49,15 @@ endpoint-owned holding path on the same volume before disposal. The Recycle Bin 
 files under that endpoint's Windows account. The permanent fallback operates on the verified held object.
 Directory removal uses the filesystem's empty-directory check. It cannot remove unreviewed contents.
 
+Two-way Review records both endpoint roots and the receiver for each approved change. A missing
+directory counts as absence only after the assigned endpoint confirms its volume or share is
+reachable. A replaced volume, root identity change, name collision, or incomplete inventory
+blocks planning or execution. In a delete-versus-edit conflict, selecting the missing version
+explicitly proposes a deletion. Changing a deletion to a copy back preserves its containing folders.
+The same-volume holding, verified disposal, and empty-directory protections apply in both directions.
+Suspicious copy and overwrite patterns are assessed for the whole plan and for each receiving
+endpoint when a pair writes in both directions.
+
 ## Verification safety
 
 ### SR-VERIFY-001 - Copy completion is not verification
@@ -249,3 +258,5 @@ Setup cleanup must preview the exact owned areas and must not remove source or d
 The Orchestrator must serialize cleanup with admission and claims and check for accepted and active
 work. Deletion requires a current preview revision. Cleanup must check ownership, scope, and entry
 identity before removing entries and preserve an inspectable outcome if cleanup stops partway.
+Unreadable job or task records must block preview and confirmation. A maintenance snapshot is
+advisory and cannot substitute for these checks.

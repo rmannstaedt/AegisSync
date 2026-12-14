@@ -58,6 +58,12 @@ public static class SubmitCommand
                 return 1;
             }
 
+            if (plan.SyncMode == SyncMode.TwoWay)
+            {
+                Console.Error.WriteLine("Submit two-way runs from the saved job's combined Review in AegisSync.");
+                return 2;
+            }
+
             var runId = Guid.NewGuid().ToString("N");
 
             if (new PlanExecutionAdmission(planSafetyGuard).CheckExplicitPlan(plan, endpointExecution: true) is { } rejection)

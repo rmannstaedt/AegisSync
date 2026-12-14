@@ -54,6 +54,10 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ComputeHash = ReadNullableBool(root, "computeHash") ?? true,
             HashRelativePaths = ReadNullableStringArray(root, "hashRelativePaths"),
             IncludeDirectories = ReadNullableBool(root, "includeDirectories") ?? false,
+            TrackSyncRoot = ReadNullableBool(root, "trackSyncRoot") ?? false,
+            ObserveRootOnly = ReadNullableBool(root, "observeRootOnly") ?? false,
+            ExpectedSyncRoot = root.TryGetProperty("expectedSyncRoot", out var syncRoot)
+                ? syncRoot.Deserialize<ObservedSyncRoot>(Options) : null,
             SourcePath = ReadNullableString(root, "sourcePath"),
             DestinationPath = ReadNullableString(root, "destinationPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
@@ -64,6 +68,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FinalizationMode = ReadNullableEnum<FinalizationMode>(root, "finalizationMode"),
             ExpectedDestinationSizeBytes = ReadNullableLong(root, "expectedDestinationSizeBytes"),
             ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(root, "expectedDestinationLastModifiedUtc"),
+            ExpectedDestinationChecksum = ReadNullableString(root, "expectedDestinationChecksum"),
             Items = ReadItems(root),
             RequestedAt = root.GetProperty("requestedAt").GetDateTimeOffset(),
             Authorization = ReadAuthorization(root)
@@ -462,7 +467,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     private static void EnsureSchema(JsonElement root, string artifactKind)
     {
         var schemaVersion = ReadSchema(root);
-        if (!string.Equals(schemaVersion, EndpointWorkRequest.CurrentSchemaVersion, StringComparison.Ordinal))
+        if (schemaVersion is not (EndpointWorkRequest.CurrentSchemaVersion or EndpointWorkRequest.TwoWaySchemaVersion))
             throw new NotSupportedException($"{artifactKind} schemaVersion '{schemaVersion}' not supported.");
     }
 
@@ -561,6 +566,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FinalizationMode = ReadNullableEnum<FinalizationMode>(item, "finalizationMode"),
             ExpectedDestinationSizeBytes = ReadNullableLong(item, "expectedDestinationSizeBytes"),
             ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedDestinationLastModifiedUtc"),
+            ExpectedDestinationChecksum = ReadNullableString(item, "expectedDestinationChecksum"),
             MirrorAction = ReadNullableEnum<SyncActionType>(item, "mirrorAction")
         }).ToArray();
     }
@@ -608,6 +614,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         computeHash = request.ComputeHash,
         hashRelativePaths = request.HashRelativePaths,
         includeDirectories = request.IncludeDirectories,
+        trackSyncRoot = request.TrackSyncRoot,
+        observeRootOnly = request.ObserveRootOnly,
+        expectedSyncRoot = request.ExpectedSyncRoot,
         sourcePath = request.SourcePath,
         destinationPath = request.DestinationPath,
         stagedPayloadPath = request.StagedPayloadPath,
@@ -654,6 +663,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         finalizationMode = item.FinalizationMode?.ToString(),
         expectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
         expectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
+        expectedDestinationChecksum = item.ExpectedDestinationChecksum,
         mirrorAction = item.MirrorAction?.ToString()
     };
 

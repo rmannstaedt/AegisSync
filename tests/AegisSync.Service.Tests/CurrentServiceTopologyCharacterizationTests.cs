@@ -10,7 +10,7 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         var legacyRole = "mas" + "ter";
 
         Assert.Contains("Service role: 'orchestrator' or 'endpoint'.", program);
-        Assert.Contains("var roleValue = pr.GetValue(roleOption) ?? config?.Role;", program);
+        Assert.Contains("var roleValue = installedMode ? config?.Role : pr.GetValue(roleOption) ?? config?.Role;", program);
         Assert.Contains("\"orchestrator\" => await RunOrchestratorAsync(", program);
         Assert.Contains("\"endpoint\" => await RunEndpointAsync(", program);
         Assert.Contains("Supported roles: orchestrator, endpoint.", program);
@@ -157,7 +157,7 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Equal(
             2,
             program.Split(
-                "builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()))",
+                "builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(diagnosticLogPath))",
                 StringSplitOptions.None).Length - 1);
         Assert.Contains("Console.SetOut", consoleBridge);
         Assert.Contains("Console.SetError", consoleBridge);

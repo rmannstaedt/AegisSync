@@ -41,6 +41,11 @@ own Orchestrator job root and recovers only jobs whose durable metadata identifi
 The `status` and `report` commands search both default roots. Supply `--jobs-root <folder>`
 to inspect a configured or overlapping workspace explicitly.
 
+Prepare, resolve, and submit two-way plans in the saved job's Orchestrator Review workflow. The local
+`plan`, `execute`, and `submit` commands use one-way and verification modes. Use `status` and `report`
+to inspect a two-way service run under its configured Jobs root. Two-way reports record each
+action's direction and the verified baseline generation when settlement succeeds.
+
 ```text
 aegissync scan
 aegissync inspect-file
@@ -55,6 +60,8 @@ aegissync execute
 aegissync report
 aegissync submit
 aegissync status
+aegissync maintenance check
+aegissync maintenance preview
 aegissync pairing generate-key
 ```
 
@@ -239,6 +246,51 @@ aegissync status [--jobs-root <folder>] [--job <runId>] [--format <text|json>]
 `Status` is the recorded job lifecycle state. `Complete` indicates whether all action rows reached
 terminal states. A cancelled diagnostic run can have unfinished rows.
 
+## `maintenance check`
+
+Inspect the running Orchestrator on this workstation. Use an account authorized for the
+Windows control pipe. The default selector is `aegissync://localhost:51428`.
+
+```powershell
+aegissync maintenance check [--orchestrator-url <selector>] [--wait-seconds <0..3600>] [--format <text|json>]
+aegissync maintenance check --orchestrator-url aegissync://localhost:9444 --format json
+```
+
+Text is the default. JSON includes `state`, `observedAtUtc`, `recoveryStatus`,
+`endpointReachability`, `scheduler` and `activity`. Submission candidates include staged files.
+Observation candidates include deferred runs. Each loop samples active slots, capacity, candidates,
+last successful poll time and consecutive scan failures. Activity lists counts and up to ten
+example IDs each for nonterminal jobs, wizard tasks and accepted queue entries including claims.
+The categories can overlap. `awaitingReceipt` counts staged files without a committed group receipt.
+An unreadable work inventory yields a null activity value.
+
+| Exit | Result |
+| --- | --- |
+| 0 | **Idle**. Recovery completed, both spools were observed reachable, polls are current and no pending work was observed. |
+| 2 | **Busy** for work in progress or still visible to a scheduler. **Attention** for incomplete recovery, unavailable or stale observations, unreadable work or remaining uncommitted submissions. |
+| 1 | Invalid input, unreachable service, incompatible response, cancellation or request timeout. |
+
+With no wait the command requests one snapshot with a ten-second timeout. A positive wait sets
+the total deadline. It polls every two seconds while busy and prints the final observation.
+The check neither reserves a window nor proves endpoint workers are alive. See the
+[operator guide](AegisSync-Operations.md) for interpreting a snapshot and collecting evidence.
+
+## `maintenance preview`
+
+Request a read-only setup preview over the same local pipe. Omit `--target` to preview all areas.
+Repeat it to select multiple areas. Valid names are `SubmitQueue`, `JobsRoot`, `EndpointJobsRoot`,
+`Profiles`, `WizardScratch` and `DeepVerificationReports`.
+
+```powershell
+aegissync maintenance preview [--orchestrator-url <selector>] [--target <area>] [--format <text|json>]
+aegissync maintenance preview --target WizardScratch --target Profiles --format json
+```
+
+Exit 0 returns the selected paths, scope and entries. JSON also includes the preview revision.
+Exit 2 means the service blocked the preview. Exit 1 indicates an invalid request or unavailable
+response. Output can include private file paths. Confirm any intended deletion in the desktop
+app using a fresh preview. Clearing Jobs also removes two-way baseline history.
+
 ## `pairing generate-key`
 
 Generate a base64 pairing key for orchestrator/endpoint service configuration.
@@ -343,7 +395,8 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| GET | `/health` | Orchestrator status, runtime configuration, endpoint root map, execution mode, and version. |
+| GET | `/health` | Orchestrator status, recovery, cached scheduler counts, spool observations, configuration, execution mode and version. |
+| GET | `/maintenance/check` | On-demand work inventory and scheduler observations. |
 | GET/POST/DELETE | profile routes | List, load, save, and delete named jobs with profile revisions. |
 | POST | preparation task routes | Preflight, scan, compare, and plan preparation tasks. |
 | POST | run routes | Submit approved reviewed work to the orchestrator. |
@@ -353,7 +406,8 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | GET | `/jobs/{runId}/events?since=<event-index>` | Legacy diagnostic read that loads the plan and scans the journal from the start. Use `event-page` for repeated observation. |
 | GET | `/jobs/{runId}/event-page?position=<cursor>&limit=128` | Bounded action deltas. Use `nextPosition` for the next page, or start at zero when `resetRequired` is true. |
 | GET | `/job-groups/{groupId}?includeExecutionProgress=true` | Compact whole-group progress, including queued folder pairs. |
-| GET/POST | setup cleanup routes | Preview and clear owned setup data. |
+| GET | `/setup/data/preview` | Preview owned setup data, optionally filtered by repeated `target` parameters. |
+| DELETE | `/setup/data` | Confirm a current preview for the exact selection with `X-AegisSync-Clear-Revision`. |
 
 Use the `revision` from `GET /profiles/{name}` as `expectedRevision` when saving an existing
 definition. An omitted `expectedRevision` creates a new definition when the name is available.

@@ -7,7 +7,9 @@ public sealed record EndpointPreparationRoot(
     string ManifestPath,
     bool AllowMissingAsEmpty,
     IReadOnlyList<string>? HashRelativePaths = null,
-    bool IncludeDirectories = false)
+    bool IncludeDirectories = false,
+    bool TrackSyncRoot = false,
+    bool ObserveRootOnly = false)
 {
     public EndpointPreparationRoot Validate()
     {
@@ -33,6 +35,7 @@ public sealed record EndpointRunPreparationRequest(
     bool Hash)
 {
     public string? WizardTaskId { get; init; }
+    public string? ExecutionRunId { get; init; }
     public EndpointOperationKind OperationKind => EndpointOperationKind.EnumerateAndHash;
 
     public EndpointRunPreparationRequest Validate()
@@ -113,7 +116,8 @@ public sealed record RunPreparationRequestDto(
     string? JobName,
     IReadOnlyList<RunPreparationFolderPairDto> FolderPairs,
     string? JobDefinitionName = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    IReadOnlyDictionary<string, PlanApprovalRequestDto>? PreviousTwoWayReviews = null);
 
 // Carries the paths, role bindings and policies for one requested pair.
 public sealed record RunPreparationFolderPairDto(

@@ -13,6 +13,7 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly JobCompletionService _completion;
     private readonly IFileSystem? _fileSystem;
     private readonly DestinationStagingRoots? _stagingRoots;
+    private readonly TwoWayReviewService? _twoWayReview;
 
     public OrchestratorPlanSubmissionService(
         IJobStore jobStore,
@@ -29,7 +30,10 @@ public sealed class OrchestratorPlanSubmissionService
         PerformanceObservationBuilder? performanceObservationBuilder = null,
         EndpointPathNamespaces? endpointPaths = null,
         IFileSystem? fileSystem = null,
-        DestinationStagingRoots? stagingRoots = null)
+        DestinationStagingRoots? stagingRoots = null,
+        TwoWayReviewService? twoWayReview = null,
+        TwoWayRunVerification? twoWayVerification = null,
+        IJobPauseController? control = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -39,9 +43,10 @@ public sealed class OrchestratorPlanSubmissionService
         _destinationSpaceScheduler = destinationSpaceScheduler;
         _fileSystem = fileSystem;
         _stagingRoots = stagingRoots;
+        _twoWayReview = twoWayReview;
         _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard(), endpointPaths);
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
-            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
+            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, control);
     }
 
     public async Task<OrchestratorPlanSubmissionResult> ProcessAsync(
@@ -97,7 +102,7 @@ public sealed class OrchestratorPlanSubmissionService
         var reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
         var schedule = _destinationSpaceScheduler.ScheduleEndpointBatches([plan]);
         var storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
-        if (PlanExecutionAdmission.HasDestinationWrites(plan))
+        if (PlanExecutionAdmission.ReservesPaths(plan))
             storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
         if (_fileSystem is not null)
             storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _stagingRoots,
@@ -118,9 +123,16 @@ public sealed class OrchestratorPlanSubmissionService
         try
         {
             await using var lease = await _dispatchGate.EnterAsync(cancellationToken);
-            pathConflict = await FindStorageConflictAsync(reservationPlan, schedule.Volumes, observedAt, cancellationToken);
+            pathConflict = await FindStorageConflictAsync(reservationPlan, plan, schedule.Volumes, observedAt, cancellationToken);
             if (pathConflict is null)
             {
+                if (plan.SyncMode == SyncMode.TwoWay)
+                {
+                    if (_twoWayReview is null || string.IsNullOrWhiteSpace(request.GroupId))
+                        return OrchestratorPlanSubmissionResult.Failure(request.RunId, "A two-way run requires committed Review admission.");
+                    // A previously active run could settle while capacity and reservations were being checked.
+                    await _twoWayReview.ValidateForAdmissionAsync(plan, request.JobDefinitionName, request.FolderPairId, cancellationToken);
+                }
                 job = await _jobStore.CreateJobAsync(
                     plan,
                     profileId: request.JobDefinitionName,
@@ -183,7 +195,7 @@ public sealed class OrchestratorPlanSubmissionService
         catch (Exception ex)
         {
             var message = $"Execution failed: {ex.Message}";
-            if (_executor is not IEndpointPreconditionedStagedPlanExecutor)
+            if (_executor is not IEndpointPreconditionedStagedPlanExecutor || job.Plan.SyncMode == SyncMode.TwoWay)
                 await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", cancellationToken);
             return await CompleteAsync(job, JobStatus.Failed, message, cancellationToken);
         }
@@ -200,8 +212,8 @@ public sealed class OrchestratorPlanSubmissionService
             if (report is null)
                 return await WriteInterimAsync(job, "Work still lacks terminal evidence.", ct);
 
-            return requestedStatus == JobStatus.Failed
-                ? OrchestratorPlanSubmissionResult.Failure(job.RunId, message!, job.JobFolder)
+            return requestedStatus == JobStatus.Failed || job.Plan.SyncMode == SyncMode.TwoWay && report.TerminalStatus == JobStatus.Failed
+                ? OrchestratorPlanSubmissionResult.Failure(job.RunId, report.BaselineFailure ?? message ?? "An approved two-way action failed.", job.JobFolder)
                 : OrchestratorPlanSubmissionResult.Success(job, report);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -271,10 +283,10 @@ public sealed class OrchestratorPlanSubmissionService
         $"Reason: {message}" + Environment.NewLine;
 
     private async Task<string?> FindStorageConflictAsync(
-        SyncPlan plan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
+        SyncPlan plan, SyncPlan logicalPlan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
         CancellationToken cancellationToken)
     {
-        if (!PlanExecutionAdmission.HasDestinationWrites(plan))
+        if (!PlanExecutionAdmission.ReservesPaths(plan))
             return null;
 
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -305,6 +317,10 @@ public sealed class OrchestratorPlanSubmissionService
                 }
                 if (PlanExecutionAdmission.CheckGroupPaths([plan, reservedPlan]) is { } conflict)
                     return $"Active run '{candidate.RunId}' has a conflicting path reservation. {conflict.Message}";
+                if (_fileSystem is not null &&
+                    (plan.SyncMode == SyncMode.TwoWay || reservedPlan.SyncMode == SyncMode.TwoWay) &&
+                    PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [logicalPlan, incumbent.Plan], _stagingRoots, true) is { } physical)
+                    return $"Active run '{candidate.RunId}' has a conflicting storage reservation. {physical.Message}";
             }
             else if (metadata.LastUpdatedAt < observedAt)
             {
@@ -339,7 +355,9 @@ public sealed class OrchestratorPlanSubmissionService
         OrchestratorPlanSubmissionRequest request,
         IReadOnlyList<DestinationSpaceVolumeSchedule> volumes)
     {
-        var endpointOperationIds = EndpointOperationIds(plan);
+        var routes = plan.SyncMode == SyncMode.TwoWay ? TwoWayOperations.Routes(plan) : [];
+        var endpointOperationIds = routes.Count > 0
+            ? routes.Select(route => route.OperationId).ToArray() : EndpointOperationIds(plan);
         return new JobExecutionDispatchProof
         {
             ProofId = dispatchPreconditions.ProofId!,
@@ -351,6 +369,7 @@ public sealed class OrchestratorPlanSubmissionService
             SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
             SourceSide = plan.SourceSide,
             EndpointOperationIds = endpointOperationIds,
+            EndpointRoutes = routes,
             PathReservation = endpointOperationIds.Count > 0 ? new JobPathReservation(plan.SourceRoot, plan.DestinationRoot) : null,
             VolumeReservations = volumes.Select(volume =>
                 new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()

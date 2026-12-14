@@ -70,6 +70,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public TaskCompletionSource? ListJobsDelayGate { get; set; }
     public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
 
+    public Task<MaintenanceCheck> CheckMaintenanceAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         if (ThrowOnHealth) throw new HttpRequestException("unreachable");

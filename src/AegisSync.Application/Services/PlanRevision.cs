@@ -34,6 +34,29 @@ public static class PlanRevision
             WriteOptional(writer, action.ExpectedDestinationChecksum);
             WriteOptional(writer, action.ExpectedDestinationChecksumAlgorithm);
             WriteOptional(writer, action.Message);
+            if (action.TwoWayReview is { } reviewed)
+            {
+                WriteOptional(writer, reviewed.SourceSide?.ToString());
+                writer.Write(reviewed.NeedsResolution);
+                writer.Write(reviewed.IsDirectory);
+                WriteOptional(writer, reviewed.Choice?.ToString());
+                writer.Write(reviewed.ObservationRevision);
+            }
+        }
+
+        if (plan.TwoWayReview is { } review)
+        {
+            writer.Write(review.SnapshotId);
+            WriteOptional(writer, review.ExpectedGeneration);
+            writer.Write(review.IsInitialComparison);
+            writer.Write(review.RootRevision);
+            writer.Write(review.Resolutions.Count);
+            foreach (var resolution in review.Resolutions)
+            {
+                writer.Write(resolution.Path);
+                writer.Write(resolution.IsFolder);
+                writer.Write((int)resolution.Choice);
+            }
         }
     });
 

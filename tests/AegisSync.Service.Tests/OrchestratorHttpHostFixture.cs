@@ -76,7 +76,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         bool enablePreparationControls = false,
         IHashCalculator? endpointHash = null,
         int? localControlSelector = null,
-        bool usePerEndpointStagingRoots = false)
+        bool usePerEndpointStagingRoots = false,
+        Func<ITwoWayBaselineStore, ITwoWayBaselineStore>? wrapBaselineStore = null)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -192,7 +193,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 clock, OrchestratorIdentity.Parse(options.OrchestratorId), availability));
             builder.Services.AddHostedService<OrchestratorControlDelivery>();
         }
-        builder.Services.AddSingleton<IEndpointRunPreparationWorker>(new FileEndpointRunPreparationWorker(
+        var preparationWorker = new FileEndpointRunPreparationWorker(
             endpointJobRoots,
             endpointWorkArtifactStore,
             new HmacEndpointWorkTrustService(
@@ -204,7 +205,17 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             OrchestratorIdentity.Parse(options.OrchestratorId),
             pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(10),
-            preparationControl: preparationControl));
+            preparationControl: preparationControl);
+        builder.Services.AddSingleton<IEndpointRunPreparationWorker>(preparationWorker);
+        var files = new FileTwoWayBaselineStore(jobsRoot);
+        var baselineStore = wrapBaselineStore?.Invoke(files) ?? files;
+        var twoWayReview = new TwoWayReviewService(baselineStore, clock, EndpointPathNamespaces.Shared,
+            new JsonProfileRepository(), wizardWorkspace);
+        var manifestReader = new JsonlManifestReader();
+        var twoWay = new TwoWayRunVerification(baselineStore, preparationWorker,
+            new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock),
+            manifestReader, wizardWorkspace, fs);
+        builder.Services.AddSingleton(twoWayReview);
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
         builder.Services.AddSingleton(runtimeConfigurationStore);
@@ -262,14 +273,16 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     DeferBatchObservation = true,
                     StagingRoots = stagingRoots
                 },
-                pauseController, fileSystem: fs), orchestrationClock);
+                pauseController, fileSystem: fs, twoWay: twoWay), orchestrationClock);
             var reportBuilder = new ReportBuilder(orchestrationClock);
             builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
                 jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
                 destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore,
-                fileSystem: fs, stagingRoots: stagingRoots));
+                fileSystem: fs, stagingRoots: stagingRoots, twoWayReview: twoWayReview,
+                twoWayVerification: twoWay, control: pauseController));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
-                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore));
+                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore,
+                jobControl: pauseController, twoWayVerification: twoWay));
             builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
             builder.Services.AddHostedService<OrchestratorHostedService>();
         }

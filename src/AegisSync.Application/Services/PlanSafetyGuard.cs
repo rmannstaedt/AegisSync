@@ -84,7 +84,17 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
 
         var findings = new List<PlanSafetyFinding>();
         var removals = processActions.Where(MirrorActions.IsRemoval).ToArray();
-        if (removals.Length > 0)
+        if (plan.SyncMode == SyncMode.TwoWay)
+        {
+            foreach (var group in removals.GroupBy(action => TwoWayOperations.SourceFor(plan, action).Opposite()))
+            {
+                var endpoint = ManagedEndpointRoles.ForSide(group.Key).Value.ToUpperInvariant();
+                findings.Add(new($"TWO_WAY_REMOVALS_{group.Key.ToString().ToUpperInvariant()}",
+                    $"Run will remove {group.Count():N0} reviewed item(s) on {endpoint}. Files that cannot be recycled are permanently deleted.",
+                    group.Count(), group.Sum(action => action.ExpectedDestinationSizeBytes ?? 0)));
+            }
+        }
+        else if (removals.Length > 0)
         {
             var side = plan.DestinationSide.ToString().ToLowerInvariant();
             var endpoint = plan.DestinationEndpointId.ToUpperInvariant();
@@ -96,6 +106,30 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
                 removals.Sum(action => action.ExpectedDestinationSizeBytes ?? 0)));
         }
 
+        AddWaveFindings(processActions, options, findings);
+        if (plan.SyncMode == SyncMode.TwoWay)
+        {
+            var receivers = processActions.Where(action => action.TwoWayReview?.SourceSide is not null &&
+                    action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
+                .GroupBy(action => TwoWayOperations.SourceFor(plan, action).Opposite()).ToArray();
+            if (receivers.Length > 1)
+            {
+                foreach (var receiver in receivers)
+                {
+                    var endpoint = ManagedEndpointRoles.ForSide(receiver.Key).Value.ToUpperInvariant();
+                    AddWaveFindings(receiver.ToArray(), options, findings, endpoint);
+                }
+            }
+        }
+
+        return findings.Count == 0
+            ? PlanSafetyAssessment.Clear
+            : new PlanSafetyAssessment(IsBlocked: true, Findings: findings);
+    }
+
+    private static void AddWaveFindings(SyncAction[] processActions, PlanSafetyGuardOptions options,
+        List<PlanSafetyFinding> findings, string? endpoint = null)
+    {
         var overwriteActions = processActions
             .Where(a => a.Type == SyncActionType.CopyOverwrite)
             .ToArray();
@@ -106,22 +140,18 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
             processActions.Length >= options.MinimumActionCountForOverwriteWave &&
             overwriteActions.Length / (double)processActions.Length >= options.MaximumOverwriteRatio)
         {
-            findings.Add(new PlanSafetyFinding(
-                Code: "SUSPICIOUS_OVERWRITE_WAVE",
-                Message: $"Plan would overwrite {overwriteActions.Length} of {processActions.Length} processed actions.",
-                Count: overwriteActions.Length,
-                Bytes: overwriteBytes));
+            Add("SUSPICIOUS_OVERWRITE_WAVE",
+                $"Plan would overwrite {overwriteActions.Length} of {processActions.Length} processed actions.",
+                overwriteActions.Length, overwriteBytes);
         }
 
         if (options.MaximumOverwriteBytes is > 0 and var maxBytes &&
             overwriteBytes is { } bytes &&
             bytes >= maxBytes)
         {
-            findings.Add(new PlanSafetyFinding(
-                Code: "SUSPICIOUS_OVERWRITE_BYTES",
-                Message: $"Plan would overwrite {bytes:N0} byte(s), exceeding the configured safety threshold.",
-                Count: overwriteActions.Length,
-                Bytes: bytes));
+            Add("SUSPICIOUS_OVERWRITE_BYTES",
+                $"Plan would overwrite {bytes:N0} byte(s), exceeding the configured safety threshold.",
+                overwriteActions.Length, bytes);
         }
 
         var sameSizeOverwrites = overwriteActions
@@ -134,11 +164,9 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
             overwriteActions.Length >= options.MinimumActionCountForSameSizeOverwriteWave &&
             sameSizeOverwrites.Length / (double)overwriteActions.Length >= options.MaximumSameSizeOverwriteRatio)
         {
-            findings.Add(new PlanSafetyFinding(
-                Code: "SUSPICIOUS_SAME_SIZE_OVERWRITE_WAVE",
-                Message: $"Plan would overwrite {sameSizeOverwrites.Length} file(s) without changing their size.",
-                Count: sameSizeOverwrites.Length,
-                Bytes: SumBytes(sameSizeOverwrites)));
+            Add("SUSPICIOUS_SAME_SIZE_OVERWRITE_WAVE",
+                $"Plan would overwrite {sameSizeOverwrites.Length} file(s) without changing their size.",
+                sameSizeOverwrites.Length, SumBytes(sameSizeOverwrites));
         }
 
         var copyNewActions = processActions
@@ -157,17 +185,15 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
             if (dominantExtension is not null &&
                 dominantExtension.Count() / (double)copyNewActions.Length >= options.MaximumSingleExtensionNewFileRatio)
             {
-                findings.Add(new PlanSafetyFinding(
-                    Code: "SUSPICIOUS_NEW_EXTENSION_WAVE",
-                    Message: $"Plan would create {dominantExtension.Count()} new file(s) with extension '{dominantExtension.Key}'.",
-                    Count: dominantExtension.Count(),
-                    Bytes: SumBytes(dominantExtension)));
+                Add("SUSPICIOUS_NEW_EXTENSION_WAVE",
+                    $"Plan would create {dominantExtension.Count()} new file(s) with extension '{dominantExtension.Key}'.",
+                    dominantExtension.Count(), SumBytes(dominantExtension));
             }
         }
 
-        return findings.Count == 0
-            ? PlanSafetyAssessment.Clear
-            : new PlanSafetyAssessment(IsBlocked: true, Findings: findings);
+        void Add(string code, string message, int count, long? bytes) =>
+            findings.Add(endpoint is null ? new(code, message, count, bytes) :
+                new($"{code}_{endpoint}", $"On {endpoint}, the {char.ToLowerInvariant(message[0])}{message[1..]}", count, bytes));
     }
 
     private static long? SumBytes(IEnumerable<SyncAction> actions)

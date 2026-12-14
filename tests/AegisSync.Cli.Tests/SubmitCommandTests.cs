@@ -34,6 +34,20 @@ public sealed class SubmitCommandTests : IDisposable
         Assert.Equal(submit.PlanRevision, PlanRevision.Compute(sealedPlan));
     }
 
+    [Fact]
+    public async Task Submit_TwoWayReviewDoesNotPublishAnUnboundQueueRequest()
+    {
+        var plan = EmptyPlan("two-way") with
+        {
+            SchemaVersion = SyncPlan.TwoWaySchemaVersion, SyncMode = SyncMode.TwoWay,
+            TwoWayReview = new(Guid.NewGuid().ToString("N"), null, true, "roots", [])
+        };
+        var command = SubmitCommand.Build(new FakePlanReader(plan), new SuspiciousBatchPlanSafetyGuard());
+        var exitCode = await command.Parse($"--plan plan.json --submit-folder \"{_dir.Root}\"").InvokeAsync();
+        Assert.Equal(2, exitCode);
+        Assert.Empty(Directory.GetFileSystemEntries(_dir.Root));
+    }
+
     private static SyncPlan EmptyPlan(string runIdCandidate) => new()
     {
         RunIdCandidate = runIdCandidate,

@@ -1,0 +1,62 @@
+namespace AegisSync.Domain;
+
+// Captures the configured root's endpoint-local identity even when the directory is absent.
+public sealed record ObservedSyncRoot(string PhysicalPath, string VolumeIdentity, bool Present, string? DirectoryIdentity);
+
+// Binds a baseline to a saved pair and the physical storage observed on both endpoints.
+public sealed record TwoWayPairBinding(
+    string JobDefinitionId,
+    string FolderPairId,
+    string EndpointPathRevision,
+    string LeftPath,
+    string RightPath,
+    string LeftPhysicalPath,
+    string RightPhysicalPath,
+    string LeftVolumeIdentity,
+    string RightVolumeIdentity,
+    string LeftEndpointId = ManagedEndpointRoles.LeftId,
+    string RightEndpointId = ManagedEndpointRoles.RightId,
+    string TrackedScope = TwoWayPairBinding.FullTree)
+{
+    public const string FullTree = "files-and-directories";
+}
+
+// Describes an immutable pair inventory, either reviewed or settled by a verified run.
+public sealed record TwoWaySnapshotMetadata(
+    int Version,
+    string Id,
+    string? PreviousGeneration,
+    string? SettlementRunId,
+    TwoWayPairBinding Binding,
+    CompareMode CompareMode,
+    DateTimeOffset CapturedAt)
+{
+    public const int CurrentVersion = 1;
+}
+
+// The operator's resolution of a difference in the two-way inventory.
+public enum TwoWayChoice
+{
+    LeftToRight,
+    RightToLeft,
+    KeepLastModified
+}
+
+// Applies a choice to one file or to a folder and its descendants. A file choice takes precedence.
+public sealed record TwoWayResolution(string Path, bool IsFolder, TwoWayChoice Choice);
+
+// Identifies the immutable comparison material and choices used to derive the reviewed effects.
+public sealed record TwoWayReview(
+    string SnapshotId,
+    string? ExpectedGeneration,
+    bool IsInitialComparison,
+    string RootRevision,
+    IReadOnlyList<TwoWayResolution> Resolutions);
+
+// Binds a review row to its applicable direction and the observations that produced it.
+public sealed record TwoWayActionReview(
+    EndpointSide? SourceSide,
+    bool NeedsResolution,
+    bool IsDirectory,
+    TwoWayChoice? Choice,
+    string ObservationRevision);

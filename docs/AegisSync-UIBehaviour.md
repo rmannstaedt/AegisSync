@@ -144,6 +144,9 @@ If preparation produced only zero-action plans plus skipped-pair warnings, the U
 Plan review so the user can inspect the skipped-pair warning, but it must not enable `Run` when
 there are no included actions to submit.
 
+Two-way Review can submit an empty action list to verify and record the baseline. A failed
+two-way inventory or an unresolved conflict blocks the combined run.
+
 ### UI-PLAN-002 — Plan summaries are visible
 
 The UI shows action counts, total bytes, conflicts, errors, target-only files, destructive action
@@ -160,6 +163,13 @@ The UI should show counts and byte totals for the current visible action set.
 ### UI-PLAN-004 — Safe action editing only
 
 The UI permits only safe plan edits such as approve, skip, quarantine, rename incoming, or leave conflict unresolved.
+
+For two-way Review, selecting a file or folder enables **Left-to-right sync**,
+**Right-to-left sync**, and **Keep last modified**. File choices override folder choices.
+The selection and buttons are keyboard accessible. Review shows the resulting receiver,
+overwrite or removal. **Rescan** reloads the saved folder pairs and refreshes the Review revision. Equal
+modification times on different files keep a conflict open until a direction is chosen or the
+files are corrected. The combined **Run** button stays disabled while any conflict remains.
 
 ### UI-PLAN-005 — Action reasons are visible
 

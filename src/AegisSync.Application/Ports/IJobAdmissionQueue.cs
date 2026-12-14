@@ -13,4 +13,7 @@ public interface IJobAdmissionQueue
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default);
+
+    async Task<SubmissionActivity> InspectSubmissionsAsync(CancellationToken cancellationToken) =>
+        new(await ListAcceptedRunIdsAsync(cancellationToken), 0);
 }

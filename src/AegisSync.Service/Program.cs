@@ -68,7 +68,20 @@ var keyIdOption = new Option<string?>("--key-id", [])
 
 var consoleOption = new Option<bool>("--console", [])
 {
-    Description = "Run as a console host. This is the default behaviour."
+    Description = "Run under the console lifetime."
+};
+
+var serviceNameOption = new Option<string?>("--service-name", [])
+{
+    Description = "Registered Windows service name for the configured role."
+};
+var logDirectoryOption = new Option<string?>("--log-directory", [])
+{
+    Description = "Absolute diagnostic log directory for a registered service."
+};
+var checkConfigOption = new Option<bool>("--check-config", [])
+{
+    Description = "Validate an installed role configuration without starting the host."
 };
 
 var httpPortOption = new Option<int?>("--http-port", [])
@@ -109,6 +122,9 @@ rootCommand.Add(orchestratorIdOption);
 rootCommand.Add(endpointIdOption);
 rootCommand.Add(keyIdOption);
 rootCommand.Add(consoleOption);
+rootCommand.Add(serviceNameOption);
+rootCommand.Add(logDirectoryOption);
+rootCommand.Add(checkConfigOption);
 rootCommand.Add(httpPortOption);
 rootCommand.Add(operatorGroupOption);
 rootCommand.Add(profilesFolderOption);
@@ -117,26 +133,55 @@ rootCommand.Add(destinationStagingRootOption);
 
 rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 {
-    var diagnosticLogPath = ResolveDiagnosticLogPath();
-    AegisSync.Service.Logging.ConsoleFileLogBridge.Install(diagnosticLogPath);
-    Console.WriteLine($"[diagnostic] Runtime log: {AegisSync.Service.Logging.DiagnosticLogFile.CurrentPath(diagnosticLogPath)}");
-
-    ServiceHostConfig? config;
-    DestinationStagingRoots stagingRoots;
-    var configPath = pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath;
-    try
+    var serviceName = pr.GetValue(serviceNameOption);
+    var fromServiceManager = OperatingSystem.IsWindows() &&
+        Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService();
+    var installedMode = fromServiceManager || pr.GetValue(checkConfigOption) || serviceName is not null;
+    var logDirectory = pr.GetValue(logDirectoryOption);
+    var explicitConfig = pr.GetValue(configOption);
+    if (installedMode && (serviceName is null || logDirectory is null || explicitConfig is null ||
+                          !Path.IsPathFullyQualified(logDirectory) || !Path.IsPathFullyQualified(explicitConfig) ||
+                          pr.GetValue(consoleOption) || HasInstalledRoleOverrides(pr) ||
+                          fromServiceManager == pr.GetValue(checkConfigOption)))
     {
-        config = ServiceHostConfig.LoadIfExists(configPath);
-        stagingRoots = new DestinationStagingRoots(pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot,
-            config?.DestinationStagingRoots);
-    }
-    catch (Exception ex)
-    {
-        Console.Error.WriteLine($"Could not read service configuration: {ex.Message}");
+        Console.Error.WriteLine("Installed roles require --service-name, an absolute --config and --log-directory, and pairing in the configuration file.");
         return 1;
     }
 
-    var roleValue = pr.GetValue(roleOption) ?? config?.Role;
+    var diagnosticLogPath = installedMode
+        ? Path.Combine(logDirectory!, "aegissync-service.log")
+        : ResolveDiagnosticLogPath();
+    if (!pr.GetValue(checkConfigOption))
+    {
+        AegisSync.Service.Logging.ConsoleFileLogBridge.Install(diagnosticLogPath);
+        Console.WriteLine($"[diagnostic] Runtime log: {AegisSync.Service.Logging.DiagnosticLogFile.CurrentPath(diagnosticLogPath)}");
+    }
+
+    ServiceHostConfig? config;
+    DestinationStagingRoots stagingRoots;
+    var configPath = explicitConfig ?? ServiceHostConfig.DefaultPath;
+    try
+    {
+        config = ServiceHostConfig.LoadIfExists(configPath);
+        if (installedMode)
+            InstalledServiceConfiguration.Validate(serviceName!, config);
+        stagingRoots = new DestinationStagingRoots(pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot,
+            config?.DestinationStagingRoots);
+        if (pr.GetValue(checkConfigOption))
+        {
+            Console.WriteLine($"Configuration accepted for {serviceName}.");
+            return 0;
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(installedMode && ex is not InstalledServiceConfigurationException
+            ? "Could not read installed service configuration. Check the file format and service account access."
+            : $"Could not read service configuration: {ex.Message}");
+        return 1;
+    }
+
+    var roleValue = installedMode ? config?.Role : pr.GetValue(roleOption) ?? config?.Role;
     if (string.IsNullOrWhiteSpace(roleValue))
     {
         Console.Error.WriteLine("--role is required unless a service configuration file supplies role.");
@@ -170,6 +215,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             },
             serviceConfigPath: configPath,
             serviceCommandLine: BuildSanitizedCommandLine(),
+            windowsServiceName: fromServiceManager ? serviceName : null,
+            diagnosticLogPath,
             ct),
 
         "endpoint" => await RunEndpointAsync(
@@ -182,6 +229,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             orchestratorId: pr.GetValue(orchestratorIdOption) ?? config?.OrchestratorId ?? "orchestrator",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
+            windowsServiceName: fromServiceManager ? serviceName : null,
+            diagnosticLogPath,
             ct),
 
         _ => ReportUnknownRole(role)
@@ -189,6 +238,10 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 });
 
 return await rootCommand.Parse(args).InvokeAsync();
+
+static bool HasInstalledRoleOverrides(ParseResult result) =>
+    result.CommandResult.Children.OfType<OptionResult>().Any(option =>
+        !option.Implicit && option.Option.Name is not ("--service-name" or "--config" or "--log-directory" or "--check-config"));
 
 // ── orchestrator host ────────────────────────────────────────────────────────
 
@@ -211,6 +264,8 @@ static async Task<int> RunOrchestratorAsync(
     RuntimeConfigurationDto runtimeConfiguration,
     string serviceConfigPath,
     string serviceCommandLine,
+    string? windowsServiceName,
+    string diagnosticLogPath,
     CancellationToken ct)
 {
     EndpointJobRootMap endpointJobRoots;
@@ -306,13 +361,6 @@ static async Task<int> RunOrchestratorAsync(
         endpointWorkTrust,
         clock,
         OrchestratorIdentity.Parse(orchestratorId), endpointAvailability);
-    IStagedPlanExecutor innerExecutor = new EndpointCoordinatedStagedExecutor(
-        endpointWorkClient,
-        clock,
-        endpointExecutorOptions,
-        pauseController,
-        fileSystem: fs);
-    var executor = new ResumableStagedExecutor(innerExecutor, clock);
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
@@ -323,16 +371,9 @@ static async Task<int> RunOrchestratorAsync(
         : new JsonPerformanceHistoryStore(profilesFolder, clock);
     var performanceObservationBuilder = new PerformanceObservationBuilder();
     var setupWorkGate = new FileSetupWorkGate(submitFolder);
-    var processor = new OrchestratorPlanSubmissionService(
-        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
-        destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
-        performanceObservationBuilder, endpointPaths, fs, stagingRoots);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
         clock, endpointJobRoots, endpointAvailability, endpointPaths);
-    var recoveryService = new OrchestratorJobRecoveryService(
-        jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
-        performanceHistoryStore, performanceObservationBuilder, pauseController);
 
     var options = new OrchestratorServiceOptions
     {
@@ -363,6 +404,21 @@ static async Task<int> RunOrchestratorAsync(
     var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
         endpointJobRoots, endpointWorkArtifactStore, endpointWorkTrust, clock,
         OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths);
+    var manifestImporter = new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock);
+    var baselineStore = new FileTwoWayBaselineStore(jobsRoot);
+    var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths, profileRepo, wizardWorkspace);
+    var twoWayVerification = new TwoWayRunVerification(
+        baselineStore, endpointPreparationWorker, manifestImporter, manifestReader, wizardWorkspace, fs);
+    IStagedPlanExecutor innerExecutor = new EndpointCoordinatedStagedExecutor(
+        endpointWorkClient, clock, endpointExecutorOptions, pauseController, fileSystem: fs, twoWay: twoWayVerification);
+    var executor = new ResumableStagedExecutor(innerExecutor, clock);
+    var processor = new OrchestratorPlanSubmissionService(
+        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
+        destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
+        performanceObservationBuilder, endpointPaths, fs, stagingRoots, twoWayReview, twoWayVerification, pauseController);
+    var recoveryService = new OrchestratorJobRecoveryService(
+        jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
+        performanceHistoryStore, performanceObservationBuilder, pauseController, twoWayVerification);
     FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
         wizardWorkspace.ResolveScratchFolder(),
         SetupDataResetTargetKind.WizardScratch,
@@ -383,8 +439,11 @@ static async Task<int> RunOrchestratorAsync(
     var submitQueue = new FileSubmitQueue(submitFolder, jobGroupStore);
     var recoveryStatus = new OrchestratorRecoveryStatus();
 
-    var builder = WebApplication.CreateBuilder();
-    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
+    var builder = windowsServiceName is null
+        ? WebApplication.CreateBuilder()
+        : WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
+    ConfigureServiceLifetime(builder.Services, windowsServiceName);
+    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(diagnosticLogPath));
     // The existing numeric selector identifies a local Windows pipe.
     if (httpPort.HasValue)
     {
@@ -411,6 +470,8 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
     builder.Services.AddSingleton<IManifestReader>(manifestReader);
     builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
+    builder.Services.AddSingleton<ITwoWayBaselineStore>(baselineStore);
+    builder.Services.AddSingleton(twoWayReview);
     builder.Services.AddSingleton<IProfileRepository>(profileRepo);
     builder.Services.AddSingleton(performanceHistoryStore);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
@@ -431,7 +492,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(recoveryStatus);
     builder.Services.AddSingleton(wizardWorkspace);
-    builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
+    builder.Services.AddSingleton<IEndpointManifestImporter>(manifestImporter);
     builder.Services.AddSingleton<EndpointDeepVerificationService>();
     builder.Services.AddSingleton<RunPreparationDirector>();
     builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
@@ -484,6 +545,8 @@ static async Task<int> RunEndpointAsync(
     string orchestratorId,
     string endpointId,
     string keyId,
+    string? windowsServiceName,
+    string diagnosticLogPath,
     CancellationToken ct)
 {
     EndpointJobRootMap? localEndpointRoots = null;
@@ -537,8 +600,11 @@ static async Task<int> RunEndpointAsync(
         : [new LocalEndpointHostInput(endpointId, jobsFolder!)];
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
-    var builder = new HostApplicationBuilder();
-    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
+    var builder = windowsServiceName is null
+        ? new HostApplicationBuilder()
+        : new HostApplicationBuilder(new HostApplicationBuilderSettings { ContentRootPath = AppContext.BaseDirectory });
+    ConfigureServiceLifetime(builder.Services, windowsServiceName);
+    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(diagnosticLogPath));
     foreach (var endpoint in endpoints)
     {
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
@@ -671,6 +737,12 @@ static string BuildSanitizedCommandLine()
     }
 
     return string.Join(" ", args.Select(FormatCommandLineArgument));
+}
+
+static void ConfigureServiceLifetime(IServiceCollection services, string? name)
+{
+    if (name is not null)
+        services.AddWindowsService(options => options.ServiceName = name);
 }
 
 static string ResolveDiagnosticLogPath()

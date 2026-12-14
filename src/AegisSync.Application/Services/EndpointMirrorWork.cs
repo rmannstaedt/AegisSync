@@ -8,9 +8,15 @@ internal sealed class EndpointMirrorWork(
     private IMirrorFileSystem MirrorFileSystem => fileSystem as IMirrorFileSystem
         ?? throw new NotSupportedException("This endpoint does not support verified mirror filesystem operations.");
 
-    public IDisposable PinSourceRoot(EndpointWorkRequest request, IPathAllowlist policy)
+    public IDisposable? PinSourceRoot(EndpointWorkRequest request, IPathAllowlist policy)
     {
         CheckAllowed(request.RootPath!, policy);
+        if (request.ExpectedSyncRoot is not null)
+        {
+            EndpointSyncRoot.Require(fileSystem, request, policy, mustBePresent: false);
+            if (MirrorFileSystem.InspectMirrorPath(request.RootPath!) == MirrorPathKind.Missing)
+                return null;
+        }
         return MirrorFileSystem.PinMirrorDirectory(request.RootPath!);
     }
 
@@ -18,6 +24,7 @@ internal sealed class EndpointMirrorWork(
     {
         var path = ResolveTarget(request, item, policy);
         var expected = item.MirrorAction == SyncActionType.CreateDirectory ? MirrorPathKind.Directory : MirrorPathKind.Missing;
+        EndpointSyncRoot.Require(fileSystem, request, policy, mustBePresent: expected == MirrorPathKind.Directory);
         if (MirrorFileSystem.InspectMirrorPath(path) != expected)
             throw new IOException($"Source path '{path}' changed after review. Prepare the mirror again.");
         return "The source endpoint confirmed the reviewed path.";
@@ -29,18 +36,37 @@ internal sealed class EndpointMirrorWork(
         CheckAllowed(request.RootPath!, policy);
         var path = ResolveTarget(request, item, policy);
         var fs = MirrorFileSystem;
+        var twoWay = request.ExpectedSyncRoot is not null;
+        var rootRemoval = twoWay && item.RelativePath == "." && item.MirrorAction == SyncActionType.RemoveEmptyDirectory;
+        var journal = await ReadIntentAsync(jobsRoot, request, item, path, cancellationToken);
+        EndpointSyncRoot.Require(fileSystem, request, policy, mustBePresent: false, settledRemoval: rootRemoval && journal is not null);
         var kind = fs.InspectMirrorPath(path);
         if (item.MirrorAction == SyncActionType.CreateDirectory)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (twoWay)
+            {
+                if (journal is not null)
+                {
+                    if (kind != MirrorPathKind.Directory || fs.ReadMirrorDirectoryIdentity(path) != journal.Identity)
+                        throw new IOException($"The created destination directory '{path}' changed after its operation.");
+                    return new(path, null, "Recovered the reviewed directory creation.");
+                }
+                if (kind != MirrorPathKind.Missing)
+                    throw new IOException($"Destination path '{path}' appeared after Review. Rescan the pair.");
+                fs.CreateNewSyncDirectory(path);
+                using var created = fs.PinMirrorDirectory(path);
+                await WriteIntentAsync(jobsRoot, request, item,
+                    new(request.Authorization!.Signature, item.ActionId, path, fs.ReadMirrorDirectoryIdentity(path)), CancellationToken.None);
+                return new(path, null, "Created the reviewed destination directory.");
+            }
             if (kind == MirrorPathKind.File)
                 throw new IOException($"Destination path '{path}' became a file after review.");
             fs.CreateMirrorDirectory(path);
             return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.");
         }
 
-        using var root = fs.PinMirrorDirectory(request.RootPath!);
-        var journal = await ReadIntentAsync(jobsRoot, request, item, path, cancellationToken);
+        using var root = rootRemoval ? fileSystem.PinPayloadWritePath(path) : fs.PinMirrorDirectory(request.RootPath!);
         return item.MirrorAction == SyncActionType.RemoveEmptyDirectory
             ? await RemoveDirectoryAsync(jobsRoot, request, item, path, kind, journal, cancellationToken)
             : await RemoveFileAsync(jobsRoot, request, item, path, kind, journal, policy, cancellationToken);
@@ -50,10 +76,15 @@ internal sealed class EndpointMirrorWork(
     public async Task<MirrorResult?> ObserveInterruptedAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
         IPathAllowlist policy, CancellationToken cancellationToken)
     {
-        if (item.MirrorAction == SyncActionType.CreateDirectory)
-            return null;
         var path = ResolveTarget(request, item, policy);
         var intent = await ReadIntentAsync(jobsRoot, request, item, path, cancellationToken);
+        EndpointSyncRoot.Require(fileSystem, request, policy, mustBePresent: false,
+            settledRemoval: intent is not null && item.RelativePath == "." && item.MirrorAction == SyncActionType.RemoveEmptyDirectory);
+        if (item.MirrorAction == SyncActionType.CreateDirectory)
+            return intent is not null && request.ExpectedSyncRoot is not null &&
+                MirrorFileSystem.InspectMirrorPath(path) == MirrorPathKind.Directory &&
+                MirrorFileSystem.ReadMirrorDirectoryIdentity(path) == intent.Identity
+                ? new(path, null, "Created the reviewed destination directory.") : null;
         if (intent is null || MirrorFileSystem.InspectMirrorPath(path) != MirrorPathKind.Missing)
             return null;
         if (item.MirrorAction == SyncActionType.RemoveEmptyDirectory)
@@ -68,7 +99,11 @@ internal sealed class EndpointMirrorWork(
         string path, MirrorPathKind kind, EndpointMirrorIntent? intent, CancellationToken cancellationToken)
     {
         if (kind == MirrorPathKind.Missing)
-            return new(path, null, "Right-only directory is absent.");
+        {
+            if (request.ExpectedSyncRoot is not null && intent is null)
+                throw new IOException($"Destination directory '{path}' disappeared after Review.");
+            return new(path, null, "The reviewed destination directory is absent.");
+        }
         if (kind != MirrorPathKind.Directory)
             throw new IOException($"Destination path '{path}' became a file after review.");
         var identity = MirrorFileSystem.ReadMirrorDirectoryIdentity(path);
@@ -203,7 +238,12 @@ internal sealed class EndpointMirrorWork(
         var root = request.RootPath!;
         if (!EndpointPathSafety.IsSafeAbsolutePath(root))
             throw new UnauthorizedAccessException("Mirror work requires an absolute endpoint-local root.");
-        var relative = RelativeFilePath.Parse(item.RelativePath);
+        var relative = item.ParseMirrorPath();
+        if (relative == RelativeFilePath.ConfiguredRoot && request.ExpectedSyncRoot is not null)
+        {
+            CheckAllowed(root, policy);
+            return Path.GetFullPath(root);
+        }
         foreach (var segment in relative.Value.Split('/'))
             EndpointJobLayout.EnsureSafeSegment(segment);
         var path = Path.Combine(root, relative.Value.Replace('/', Path.DirectorySeparatorChar));

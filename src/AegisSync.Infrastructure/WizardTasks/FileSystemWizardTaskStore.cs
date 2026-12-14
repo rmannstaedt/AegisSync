@@ -35,6 +35,45 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
         }
     }
 
+    private static readonly JsonSerializerOptions MaintenanceJson = new(JsonOptions)
+    {
+        AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true
+    };
+
+    public IReadOnlyList<WizardTaskState> ListForMaintenance(CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            if (!MaintenanceRecords.Exists(_tasksRoot, directory: true))
+                return [];
+
+            var states = new List<WizardTaskState>();
+            foreach (var directory in Directory.EnumerateDirectories(_tasksRoot))
+            {
+                ct.ThrowIfCancellationRequested();
+                var file = Path.Combine(directory, "task.json");
+                if (!MaintenanceRecords.Exists(directory, directory: true) || !MaintenanceRecords.Exists(file))
+                    throw new InvalidDataException("Task directory has no task record.");
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                    var state = JsonSerializer.Deserialize<WizardTaskState>(stream, MaintenanceJson);
+                    if (state is null || !EndpointJobLayout.IsSafeSegment(state.TaskId) ||
+                        !string.Equals(state.TaskId, Path.GetFileName(directory), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Task identity does not match its directory.");
+                    states.Add(state);
+                }
+                catch (JsonException ex)
+                {
+                    throw new InvalidDataException("Unreadable task record during maintenance inspection.", ex);
+                }
+            }
+            return states;
+        }
+    }
+
     public IReadOnlyList<WizardTaskDto> List()
     {
         lock (_gate)

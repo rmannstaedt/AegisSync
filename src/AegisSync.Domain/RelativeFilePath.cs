@@ -4,6 +4,7 @@ namespace AegisSync.Domain;
 public sealed record RelativeFilePath : IComparable<RelativeFilePath>
 {
     public string Value { get; }
+    public static RelativeFilePath ConfiguredRoot { get; } = new(".");
 
     private RelativeFilePath(string value) => Value = value;
 

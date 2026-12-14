@@ -38,6 +38,19 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- [Phase 14B–D](../implementation-plans/completed/2026-12-14-operational-hardening.md) adds
+  fair submission and observation scheduling, health samples and read-only CLI maintenance
+  commands. Release passed 1,240 tests with seven skips and both local service smokes passed
+  separately. The published console stack passed maintenance and restart checks.
+  Use `20261214T084419Z-03859bd3` for the pending Windows installation and two-host acceptance.
+
+- Phase 14A adds native Windows service hosting, the selectable x64 acceptance installer, and
+  service registration under dedicated accounts. Installed-service lifecycle and separate-host
+  acceptance remain pending. [Phase 14A plan](../implementation-plans/active/2026-12-14-acceptance-installer.md)
+- [Phases 12 and 13](../implementation-plans/completed/2026-12-14-two-way-sync.md) implement **Synchronise**
+  with per-side baselines, three-way Review, directional choices, Rescan, and verified settlement.
+  The Release build, 1,215 standard tests, and both opt-in isolated service smoke tests passed.
+  The two-way store lives under the Orchestrator's Jobs root. Separate-host acceptance remains pending.
 - [Phase 11 right-to-left](../implementation-plans/active/2026-12-13-one-way-right-to-left.md) is implemented.
   Jobs can use either one-way direction with Keep or Mirror. Each pair's receiver determines staging,
   capacity, verification, and finalization. The Release build and 1,191 standard tests passed, with six
@@ -141,8 +154,7 @@ Implemented for the current product surface:
   With WPF closed, measure Orchestrator peak memory and the time from the final verified action
   to publication of both final reports and terminal status.
 - delete, quarantine, rename-incoming, and other non-copy action phases;
-- two-way sync with baseline state and conflict handling;
-- Windows service installation/operator documentation;
+- live checks of the Phase 14A acceptance installer and service lifecycle;
 - advanced bucket-weighted ETA, richer anomaly dashboarding, and benchmark/performance diagnostic
   commands. Benchmark commands and complete finished-solution user/admin documentation are deferred
   to Phase 15 in `docs/AegisSync-ImplementationPlan.md`;

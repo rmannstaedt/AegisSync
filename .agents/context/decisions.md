@@ -195,7 +195,7 @@ Implications:
 
 ## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts
 
-Decision: Fast preparation is metadata-only. Checksum preparation and `Run with deep verify` hash
+Decision: One-way Fast preparation is metadata-only. One-way Checksum preparation and `Run with deep verify` hash
 same-size counterpart files where the hash can affect whether the generated plan contains a copy or
 no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
 hashed during preparation merely to prove that they differ.
@@ -212,6 +212,8 @@ Implications:
   modified timestamp differs.
 - Run with deep verify uses the same normal plan-review path with checksum compare temporarily
   applied to every enabled folder pair.
+- Two-way Checksum records the full inventory with hashes. Two-way Fast classifies from metadata
+  and hashes differing files whose reviewed actions may write or remove data.
 
 ## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
 

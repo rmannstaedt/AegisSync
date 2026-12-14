@@ -39,7 +39,7 @@ internal sealed class EndpointFinalization(
             var backup = BackupPath(intent.StagedPath);
             if (intent.Mode == FinalizationMode.Overwrite && fileSystem.FileExists(backup))
             {
-                if (fileSystem.FileExists(intent.DestinationPath) || !DisplacedDestinationMatches(intent))
+                if (fileSystem.FileExists(intent.DestinationPath) || !await DisplacedDestinationMatchesAsync(intent, cancellationToken))
                     return new($"An interrupted replacement needs inspection. The backup was preserved at '{backup}'.");
 
                 // Finish rolling back a replacement that moved only the prior destination before interruption.
@@ -65,7 +65,7 @@ internal sealed class EndpointFinalization(
             return new("The staged file is gone and the final file cannot be attributed to this rename. The destination was preserved.");
         }
 
-        if (!DisplacedDestinationMatches(intent))
+        if (!await DisplacedDestinationMatchesAsync(intent, cancellationToken))
             return new($"The displaced destination could not be verified. Inspect '{BackupPath(intent.StagedPath)}'.");
 
         var hash = await hashes.ComputeAsync(intent.DestinationPath, cancellationToken);
@@ -96,6 +96,9 @@ internal sealed class EndpointFinalization(
             (existingIntent is not null && existingIntent.PriorDestinationIdentity != priorDestinationIdentity) ||
             !CurrentDestinationMatches(request, priorDestinationIdentity))
             return "The current destination does not match the approved precondition.";
+        if (request.ExpectedDestinationChecksum is { } expectedChecksum &&
+            !await HasChecksumAsync(request.DestinationPath!, expectedChecksum, cancellationToken))
+            return "The destination content changed since the approved plan. The file was preserved.";
 
         var intent = CreateIntent(request, actionId, attempt, verifiedIdentity,
             verifiedMetadata.LastModifiedUtc, priorDestinationIdentity);
@@ -130,7 +133,7 @@ internal sealed class EndpointFinalization(
             return ex.Message;
         }
 
-        if (!DisplacedDestinationMatches(intent))
+        if (!await DisplacedDestinationMatchesAsync(intent, CancellationToken.None))
             return $"The displaced destination differed from the approved version. Its contents were preserved at '{BackupPath(intent.StagedPath)}'.";
 
         return fileSystem.TrySetLastModifiedUtc(intent.DestinationPath, intent.StagedIdentity, intent.LastModifiedUtc)
@@ -150,7 +153,7 @@ internal sealed class EndpointFinalization(
             var intent = await ReadAsync(jobsRoot, request, actionId, CancellationToken.None);
             if (intent is { Version: IntentVersion, PriorDestinationIdentity: { } identity } &&
                 string.Equals(intent.StagedPath, request.StagedPayloadPath, StringComparison.OrdinalIgnoreCase) &&
-                intent.Authorization == request.Authorization && DisplacedDestinationMatches(intent))
+                intent.Authorization == request.Authorization && await DisplacedDestinationMatchesAsync(intent, CancellationToken.None))
                 fileSystem.TryDeleteVerifiedFile(path, identity);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -159,7 +162,7 @@ internal sealed class EndpointFinalization(
         }
     }
 
-    private bool DisplacedDestinationMatches(EndpointFinalizationIntent intent)
+    private async Task<bool> DisplacedDestinationMatchesAsync(EndpointFinalizationIntent intent, CancellationToken ct)
     {
         if (intent.Mode != FinalizationMode.Overwrite)
             return true;
@@ -169,7 +172,14 @@ internal sealed class EndpointFinalization(
             fileSystem.TryGetFileIdentity(backup) == intent.PriorDestinationIdentity &&
             fileSystem.TryGetMetadata(backup) is { } metadata &&
             metadata.SizeBytes == intent.ExpectedDestinationSize &&
-            metadata.LastModifiedUtc == intent.ExpectedDestinationLastModifiedUtc;
+            metadata.LastModifiedUtc == intent.ExpectedDestinationLastModifiedUtc &&
+            (intent.ExpectedDestinationChecksum is not { } hash || await HasChecksumAsync(backup, hash, ct));
+    }
+
+    private async Task<bool> HasChecksumAsync(string path, string expected, CancellationToken ct)
+    {
+        var outcome = await hashes.ComputeVerifiedPathAsync(path, ct);
+        return outcome.Status == FileStatus.Ok && string.Equals(outcome.Hash, expected, StringComparison.OrdinalIgnoreCase);
     }
 
     private bool CurrentDestinationMatches(EndpointWorkRequest request, FileObjectIdentity? previous)
@@ -192,7 +202,7 @@ internal sealed class EndpointFinalization(
             request.Authorization, request.StagedPayloadPath!, request.DestinationPath!, verifiedIdentity, verifiedLastModifiedUtc,
             priorDestinationIdentity, request.ExpectedSizeBytes!.Value, request.ExpectedChecksum!,
             request.ExpectedChecksumAlgorithm, request.ExpectedLastModifiedUtc!.Value, request.FinalizationMode,
-            request.ExpectedDestinationSizeBytes, request.ExpectedDestinationLastModifiedUtc);
+            request.ExpectedDestinationSizeBytes, request.ExpectedDestinationLastModifiedUtc, request.ExpectedDestinationChecksum);
 
     private static string IntentPath(string jobsRoot, EndpointWorkRequest request, string? actionId)
     {

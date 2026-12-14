@@ -58,7 +58,10 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
         IFileSystem fileSystem, IReadOnlyList<SyncPlan> plans, DestinationStagingRoots? stagingRoots = null,
         bool endpointExecution = false)
     {
-        var writePlans = plans.Where(HasDestinationWrites).ToArray();
+        if (plans.Any(plan => plan.SyncMode == SyncMode.TwoWay) &&
+            CheckTwoWayPhysicalPaths(fileSystem, plans, stagingRoots) is { } twoWayConflict)
+            return twoWayConflict;
+        var writePlans = plans.Where(plan => plan.SyncMode != SyncMode.TwoWay && HasDestinationWrites(plan)).ToArray();
         if (writePlans.Length == 0)
             return null;
 
@@ -129,6 +132,10 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
         if (endpointExecution && CheckManagedBinding(plan) is { } binding)
             return binding;
 
+        if (plan.SyncMode == SyncMode.TwoWay)
+            return CheckTwoWayShape(plan, endpointExecution);
+        if (plan.TwoWayReview is not null || plan.Actions.Any(action => action.TwoWayReview is not null))
+            return Invalid("Two-way Review evidence cannot authorize a one-way run.");
         if (!plan.SyncMode.IsOneWay() && plan.SyncMode != SyncMode.VerifyOnly)
             return Invalid($"Sync mode '{plan.SyncMode}' cannot be executed.");
         if (!Enum.IsDefined(plan.CompareMode))
@@ -188,13 +195,24 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
             : null;
 
     internal static PlanAdmissionRejection? CheckManagedBinding(SyncPlan plan) =>
-        plan.SchemaVersion == SyncPlan.CurrentSchemaVersion &&
-        ManagedEndpointRoles.Matches(plan.LeftEndpointId, plan.RightEndpointId)
-            ? null
-            : Invalid("The plan must bind FIREBIRD and AEGIS to the reviewed roots. Prepare and review it again.");
+        !ManagedEndpointRoles.Matches(plan.LeftEndpointId, plan.RightEndpointId)
+            ? Invalid("The plan must bind FIREBIRD and AEGIS to the reviewed roots. Prepare and review it again.")
+            : plan.SchemaVersion != (plan.SyncMode == SyncMode.TwoWay ? SyncPlan.TwoWaySchemaVersion : SyncPlan.CurrentSchemaVersion)
+                ? Invalid($"Sync mode '{plan.SyncMode}' cannot be executed from this plan schema. Prepare and review it again.")
+                : null;
 
     public static PlanAdmissionRejection? CheckGroupPaths(IReadOnlyList<SyncPlan> plans)
     {
+        var roots = plans.Select(plan => new[] { PathAllowlist.Normalize(plan.LeftRoot), PathAllowlist.Normalize(plan.RightRoot) }).ToArray();
+        for (var index = 0; index < plans.Count; index++)
+        {
+            if (plans[index].SyncMode != SyncMode.TwoWay)
+                continue;
+            if (Enumerable.Range(0, plans.Count).Any(other => other != index &&
+                roots[index].Any(root => roots[other].Any(otherRoot => Overlaps(root, otherRoot)))))
+                return new("group-path-conflict", $"Folder pair {index + 1} needs exclusive access to both two-way roots.");
+        }
+
         var sourceRoots = plans.Select(plan => PathAllowlist.Normalize(plan.SourceRoot)).ToArray();
         var destinationRoots = plans.Select(plan => PathAllowlist.Normalize(plan.DestinationRoot)).ToArray();
         var writes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -246,9 +264,101 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     internal static bool HasDestinationWrites(SyncPlan plan) => plan.Actions.Any(IsApprovedWrite);
 
+    internal static bool ReservesPaths(SyncPlan plan) => plan.SyncMode == SyncMode.TwoWay || HasDestinationWrites(plan);
+
     private static bool IsApprovedWrite(SyncAction action) =>
         action.Approval == PlanActionApproval.Process &&
         (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite || MirrorActions.IsMirrorAction(action));
+
+    private static PlanAdmissionRejection? CheckTwoWayShape(SyncPlan plan, bool endpointExecution)
+    {
+        if (!endpointExecution || plan.TwoWayReview is null || string.IsNullOrWhiteSpace(plan.JobDefinitionId) ||
+            !Enum.IsDefined(plan.CompareMode) || !EndpointPathSafety.IsSafeAbsolutePath(plan.LeftRoot) ||
+            !EndpointPathSafety.IsSafeAbsolutePath(plan.RightRoot))
+            return Invalid("Two-way execution requires a reviewed, saved endpoint job with verified baseline evidence.");
+        if (plan.Actions.Any(action => action.TwoWayReview?.NeedsResolution == true))
+            return Invalid("Resolve all two-way conflicts before running.");
+
+        var paths = new HashSet<RelativeFilePath>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var action in plan.Actions)
+        {
+            if (action.TwoWayReview?.SourceSide is not (EndpointSide.Left or EndpointSide.Right) ||
+                !IsApprovedWrite(action) || !Enum.IsDefined(action.Reason) ||
+                !EndpointJobLayout.IsSafeSegment(action.ActionId) || !ids.Add(action.ActionId) ||
+                action.RelativePath is null || !paths.Add(action.RelativePath))
+                return Invalid("A two-way action is missing a unique reviewed path, direction or approval.");
+            var directory = action.Type is SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory;
+            if (directory != action.TwoWayReview.IsDirectory ||
+                (action.RelativePath == RelativeFilePath.ConfiguredRoot ? !directory :
+                    action.RelativePath.Value.Split('/').Any(part => !EndpointJobLayout.IsSafeSegment(part))))
+                return Invalid("A two-way action uses an invalid file or directory path.");
+            if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite &&
+                (action.ExpectedSizeBytes is null or < 0 || action.ExpectedLastModifiedUtc is null ||
+                 !MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm)))
+                return Invalid($"Copy of '{action.RelativePath}' is missing verified source evidence.");
+            if (action.Type is SyncActionType.Delete or SyncActionType.CopyOverwrite &&
+                (action.ExpectedDestinationSizeBytes is null or < 0 || action.ExpectedDestinationLastModifiedUtc is null ||
+                 !MirrorActions.IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm)))
+                return Invalid($"Change at '{action.RelativePath}' is missing verified destination evidence.");
+        }
+        return CheckRootOverlap(plan);
+    }
+
+    private static PlanAdmissionRejection? CheckTwoWayPhysicalPaths(
+        IFileSystem fileSystem, IReadOnlyList<SyncPlan> plans, DestinationStagingRoots? stagingRoots)
+    {
+        var locations = new Dictionary<string, FileSystemStorageLocation>(StringComparer.OrdinalIgnoreCase);
+        var reservations = plans.Select(plan => plan with
+        {
+            LeftRoot = Locate(plan.LeftRoot).CanonicalPath,
+            RightRoot = Locate(plan.RightRoot).CanonicalPath
+        }).ToArray();
+        if (CheckGroupPaths(reservations) is { } conflict)
+            return conflict;
+        var roots = reservations.SelectMany(plan => new[] { plan.LeftRoot, plan.RightRoot }).ToArray();
+        var twoWayRoots = reservations.Where(plan => plan.SyncMode == SyncMode.TwoWay)
+            .SelectMany(plan => new[] { plan.LeftRoot, plan.RightRoot }).ToArray();
+        foreach (var plan in plans)
+        {
+            var twoWay = plan.SyncMode == SyncMode.TwoWay;
+            if (twoWay && Overlaps(Locate(plan.LeftRoot).CanonicalPath, Locate(plan.RightRoot).CanonicalPath))
+                return Invalid("The physical two-way roots overlap.");
+            foreach (var action in plan.Actions.Where(IsApprovedWrite))
+            {
+                var side = TwoWayOperations.SourceFor(plan, action).Opposite();
+                var root = TwoWayOperations.RootFor(plan, side);
+                var target = TwoWayOperations.TargetPath(root, action.RelativePath);
+                var rootLocation = Locate(root);
+                var parent = Locate(Path.GetDirectoryName(target)!);
+                if (twoWay && action.RelativePath != RelativeFilePath.ConfiguredRoot &&
+                    (!PathAllowlist.Contains(rootLocation.CanonicalPath, parent.CanonicalPath) ||
+                     !string.Equals(rootLocation.VolumeKey, parent.VolumeKey, StringComparison.OrdinalIgnoreCase)))
+                    return Invalid($"The reviewed target '{target}' no longer belongs to the expected root and volume.");
+                if (action.Type is SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory)
+                    continue;
+                var staging = DestinationVolumeStagingPaths.ResolveStagingRoot(target,
+                    stagingRoots?.GetConfiguredRoot(ManagedEndpointRoles.ForSide(side).Value), fileSystem);
+                if ((twoWay ? roots : twoWayRoots).Any(path => Overlaps(path, Locate(staging).CanonicalPath)))
+                    return Invalid($"Staging root '{staging}' overlaps a reserved synchronization root.");
+            }
+        }
+        return null;
+
+        FileSystemStorageLocation Locate(string path)
+        {
+            if (!locations.TryGetValue(path, out var location))
+            {
+                var resolved = fileSystem.ResolveStorageLocation(path);
+                location = resolved with { CanonicalPath = PathAllowlist.Normalize(resolved.CanonicalPath) };
+                locations.Add(path, location);
+            }
+            return location;
+        }
+
+        static bool Overlaps(string left, string right) =>
+            PathAllowlist.Contains(left, right) || PathAllowlist.Contains(right, left);
+    }
 
     private PlanAdmissionRejection? CheckSafety(SyncPlan plan, string? approvedSafetyAssessment)
     {

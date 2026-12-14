@@ -289,6 +289,12 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var name = Path.GetFileName(directory);
+            if (string.Equals(name, FileTwoWayBaselineStore.DirectoryName, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(directory, FileTwoWayBaselineStore.MarkerName)))
+            {
+                entries.Add(DirectoryEntry(directory));
+                continue;
+            }
             if (string.Equals(name, "_groups", StringComparison.OrdinalIgnoreCase))
             {
                 RequirePhysicalPath(directory);

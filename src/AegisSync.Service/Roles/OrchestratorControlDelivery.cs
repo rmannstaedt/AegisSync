@@ -82,6 +82,7 @@ public sealed class OrchestratorControlDelivery(
             }
 
             if (metadata is null || metadata.Owner != JobOwner.Orchestrator || JobStatuses.IsTerminal(metadata.Status) ||
+                metadata.PendingCompletion is not null ||
                 metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 } proof)
             {
                 control.Acknowledge(intent);
@@ -91,9 +92,12 @@ public sealed class OrchestratorControlDelivery(
             var isSource = endpoint == ManagedEndpointRoles.ForSide(proof.SourceSide);
             if (isSource ? intent.SourceAcknowledged : intent.DestinationAcknowledged)
                 return;
-            var operations = isSource
-                ? new[] { EndpointCopyBatchOperations.SourceFor(intent.RunId), EndpointMirrorOperations.SourceFor(intent.RunId) }
-                : new[] { EndpointCopyBatchOperations.DestinationFor(intent.RunId), EndpointMirrorOperations.DestinationFor(intent.RunId) };
+            var operations = proof.EndpointRoutes.Count > 0
+                ? proof.EndpointRoutes.Where(route => route.EndpointId == endpoint.Value)
+                    .Select(route => EndpointOperationId.Parse(route.OperationId)).ToArray()
+                : isSource
+                    ? new[] { EndpointCopyBatchOperations.SourceFor(intent.RunId), EndpointMirrorOperations.SourceFor(intent.RunId) }
+                    : new[] { EndpointCopyBatchOperations.DestinationFor(intent.RunId), EndpointMirrorOperations.DestinationFor(intent.RunId) };
             var acknowledged = true;
             foreach (var operation in operations.Where(operation => proof.EndpointOperationIds.Contains(operation.Value)))
                 acknowledged &= await endpoints.DeliverOperatorControlAsync(intent, operation, endpoint, cancellationToken);

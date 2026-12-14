@@ -102,13 +102,13 @@ public sealed class WizardTaskService : IWizardTaskActivity
     public IReadOnlyList<WizardTaskDto> List() =>
         _store.List().Select(WithPreparationControlStatus).ToArray();
 
-    public IReadOnlyList<string> ListActiveTaskIds()
+    public IReadOnlyList<string> ListActiveTaskIds(CancellationToken ct = default)
     {
         string[] running;
         lock (_gate)
             running = _running.Keys.ToArray();
 
-        return _store.List()
+        return _store.ListForMaintenance(ct)
             .Where(task => !IsTerminal(task.Status))
             .Select(task => task.TaskId)
             .Union(running, StringComparer.OrdinalIgnoreCase)

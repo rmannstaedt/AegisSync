@@ -7,6 +7,20 @@ namespace AegisSync.Service.Tests;
 public sealed class DeferredRunObserverTests
 {
     [Fact]
+    public void WaitingWorkPrecedesRetriesAndNewArrivalsWithoutReschedulingActiveOrRemovedWork()
+    {
+        var waiting = new FairWorkQueue(StringComparer.OrdinalIgnoreCase);
+        var active = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Equal(["a", "b"], waiting.Take(["a", "b", "c", "d"], active, 2));
+        active.Add("A", Task.CompletedTask);
+        Assert.Equal(["d"], waiting.Take(["0", "a", "b", "d"], active, 2));
+        active.Clear();
+        Assert.Equal(["0", "b"], waiting.Take(["00", "0", "a", "b", "d"], active, 2));
+        Assert.Empty(waiting.Take([], active, 2));
+    }
+
+    [Fact]
     public async Task RunAsync_OtherRunsGetAnotherPassWhileOneIsStalled()
     {
         var pending = new ConcurrentDictionary<string, byte>();

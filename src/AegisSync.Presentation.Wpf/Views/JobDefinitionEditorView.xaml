@@ -379,12 +379,23 @@
                 <DataGridTemplateColumn Header="Dest. only" Width="80">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <ComboBox ItemsSource="{Binding DataContext.DeletePolicyOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                      AutomationProperties.Name="Destination-only items"
-                                      ToolTip="{Binding DeletePolicyToolTip}"
-                                      DisplayMemberPath="Label"
-                                      SelectedValuePath="Value"
-                                      SelectedValue="{Binding DeletePolicy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <Grid>
+                                <ComboBox x:Name="OneWayDeletePolicy"
+                                          ItemsSource="{Binding DataContext.DeletePolicyOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                          AutomationProperties.Name="Destination-only items"
+                                          ToolTip="{Binding DeletePolicyToolTip}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Value"
+                                          SelectedValue="{Binding DeletePolicy, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock x:Name="ReviewDeletePolicy" Text="In Review" VerticalAlignment="Center"
+                                           ToolTip="{Binding DeletePolicyToolTip}" Visibility="Collapsed" />
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding SyncMode}" Value="TwoWay">
+                                    <Setter TargetName="OneWayDeletePolicy" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="ReviewDeletePolicy" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

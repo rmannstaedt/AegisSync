@@ -1,7 +1,8 @@
 namespace AegisSync.Application;
 
 // Returns the algorithm and digest, or records that a stable file could not be proved.
-public sealed record HashOutcome(string AlgorithmName, string? Hash, FileStatus Status);
+public sealed record HashOutcome(
+    string AlgorithmName, string? Hash, FileStatus Status, FileMetadataSnapshot? ObservedMetadata = null);
 
 // Computes a streaming content digest and reports instability observed during the read.
 public interface IHashCalculator
@@ -17,6 +18,10 @@ public interface IHashCalculator
         string absolutePath,
         CancellationToken cancellationToken = default,
         IProgress<HashProgress>? progress = null);
+
+    Task<HashOutcome> ComputeVerifiedPathAsync(
+        string absolutePath, CancellationToken cancellationToken, IProgress<HashProgress>? progress = null) =>
+        ComputeAsync(absolutePath, cancellationToken, progress);
 }
 
 // Reports byte progress while the hasher reads a file.

@@ -98,7 +98,8 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
         if (pending.Count == 0)
             return;
 
-        if (pending.Count == job.Plan.Actions.Count)
+        // Two-way phase boundaries also need the typed effects of already settled rows.
+        if (pending.Count == job.Plan.Actions.Count || job.Plan.SyncMode == SyncMode.TwoWay)
         {
             await executeInnerAsync(job, endpointJobsFolder, cancellationToken);
             return;

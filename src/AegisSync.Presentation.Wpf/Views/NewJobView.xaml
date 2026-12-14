@@ -1544,7 +1544,8 @@
                                                         Orientation="Horizontal"
                                                         HorizontalAlignment="Center"
                                                         ToolTip="{Binding OperationToolTip}">
-                                                <ToggleButton IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                <ToggleButton x:Name="IncludeToggle"
+                                                              IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                               Tag="Process"
                                                               AutomationProperties.Name="{Binding OperationToolTip}"
                                                               Click="OnPlanReviewDecisionClick"
@@ -1580,7 +1581,8 @@
                                                                    Visibility="Collapsed" />
                                                     </Grid>
                                                 </ToggleButton>
-                                                <ToggleButton Content="—"
+                                                <ToggleButton x:Name="SkipToggle"
+                                                              Content="—"
                                                               IsChecked="{Binding IsSkipped, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                               Tag="Ignore"
                                                               Click="OnPlanReviewDecisionClick"
@@ -1591,6 +1593,11 @@
                                             </StackPanel>
                                         </Grid>
                                         <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding CanEditInclusion}" Value="False">
+                                                <Setter TargetName="IncludeToggle" Property="IsHitTestVisible" Value="False" />
+                                                <Setter TargetName="IncludeToggle" Property="Focusable" Value="False" />
+                                                <Setter TargetName="SkipToggle" Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
                                                 <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
@@ -2406,6 +2413,32 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
+
+                <WrapPanel Grid.Row="0" Grid.Column="1" HorizontalAlignment="Center" Margin="4,0">
+                    <WrapPanel.Style>
+                        <Style TargetType="WrapPanel">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowTwoWayReviewTools}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </WrapPanel.Style>
+                    <Button x:Name="LeftToRightChoiceButton" AutomationProperties.AutomationId="NewJob.LeftToRightChoice"
+                            Content="Left-to-right sync" Command="{Binding ChooseTwoWayDirectionCommand}"
+                            CommandParameter="LeftToRight" Margin="0,0,4,0" Padding="8,4"
+                            ToolTip="Use the FIREBIRD state. Review shows any resulting removals on AEGIS." />
+                    <Button AutomationProperties.AutomationId="NewJob.RightToLeftChoice"
+                            Content="Right-to-left sync" Command="{Binding ChooseTwoWayDirectionCommand}"
+                            CommandParameter="RightToLeft" Margin="0,0,4,0" Padding="8,4"
+                            ToolTip="Use the AEGIS state. Review shows any resulting removals on FIREBIRD." />
+                    <Button AutomationProperties.AutomationId="NewJob.KeepLastModifiedChoice"
+                            Content="Keep last modified" Command="{Binding ChooseTwoWayDirectionCommand}"
+                            CommandParameter="KeepLastModified" Margin="0,0,4,0" Padding="8,4" />
+                    <Button AutomationProperties.AutomationId="NewJob.Rescan" Content="Rescan"
+                            Command="{Binding RescanTwoWayCommand}" Padding="8,4" />
+                </WrapPanel>
 
                 <Button Grid.Row="0"
                         Grid.Column="2"

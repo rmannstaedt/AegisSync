@@ -33,14 +33,15 @@ public class OrchestratorJobRecoveryService
         IJsonReportWriter jsonReportWriter,
         IPerformanceHistoryStore? performanceHistoryStore = null,
         PerformanceObservationBuilder? performanceObservationBuilder = null,
-        IJobPauseController? jobControl = null)
+        IJobPauseController? jobControl = null,
+        TwoWayRunVerification? twoWayVerification = null)
     {
         _jobStore = jobStore;
         _executor = executor;
         _reconciliation = reconciliation;
         _jobControl = jobControl;
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
-            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
+            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, jobControl);
     }
 
     public async Task<OrchestratorRecoveryReport> RecoverAsync(
@@ -92,6 +93,10 @@ public class OrchestratorJobRecoveryService
             {
                 recovered[index] = new RecoveredJob(runId, RecoveryOutcome.Running, $"Recovery will retry: {ex.Message}");
             }
+            catch (EndpointWorkStillRunningException ex)
+            {
+                recovered[index] = new RecoveredJob(runId, RecoveryOutcome.Running, ex.Message);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 recovered[index] = new RecoveredJob(runId, RecoveryOutcome.ReconcileFailed, ex.Message);
@@ -115,8 +120,8 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(runId, RecoveryOutcome.SkippedOwnership, "The run does not have Orchestrator ownership.");
 
         var intent = _jobControl?.CurrentIntent(runId);
-        if (intent is { Mode: JobControlMode.Pause } or { Acknowledged: false })
-            return new RecoveredJob(runId, RecoveryOutcome.Running, intent.Phase ?? "Waiting for operator control.");
+        if (metadata.PendingCompletion is null && intent is { Mode: JobControlMode.Pause } or { Acknowledged: false })
+            return new RecoveredJob(runId, RecoveryOutcome.Running, intent!.Phase ?? "Waiting for operator control.");
 
         IReadOnlySet<string>? progressActions = null;
         OrchestratorJobReconciliationService.ProgressObservation? observation = null;
@@ -159,7 +164,7 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(runId, RecoveryOutcome.SkippedOwnership, "The run does not have Orchestrator ownership.");
 
         if (observation is null && metadata.PendingCompletion is null &&
-            metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 } observedProof)
+            metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0, EndpointRoutes.Count: 0 } observedProof)
             observation = await _reconciliation.ReadProgressAsync(runId, observedProof.SourceSide, endpointRoots, ct);
         if (observation is not null && (observation.Copy is not null || observation.Verify is not null))
             await _jobStore.ObserveEndpointTimingAsync(runId, observation.Copy, observation.Verify, ct);
@@ -259,7 +264,7 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(job.RunId, RecoveryOutcome.Running, "Some actions still lack terminal evidence.");
 
         _lastProgressObservation.TryRemove(job.RunId, out _);
-        var outcome = requestedStatus switch
+        var outcome = report.TerminalStatus switch
         {
             JobStatus.Cancelled => RecoveryOutcome.Cancelled,
             JobStatus.Failed => RecoveryOutcome.ExecuteFailed,
@@ -284,7 +289,9 @@ public class OrchestratorJobRecoveryService
         try
         {
             proof.Validate();
-            if (proof.SourceSide != job.Plan.SourceSide)
+            if (job.Plan.SyncMode == SyncMode.TwoWay
+                ? !proof.EndpointRoutes.SequenceEqual(TwoWayOperations.Routes(job.Plan))
+                : proof.SourceSide != job.Plan.SourceSide || proof.EndpointRoutes.Count != 0)
             {
                 error = "Endpoint dispatch direction does not match the reviewed plan.";
                 return false;

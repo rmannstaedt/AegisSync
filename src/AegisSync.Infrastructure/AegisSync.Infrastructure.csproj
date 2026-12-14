@@ -3,6 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AegisSync.Infrastructure.Tests" />
     <ProjectReference Include="..\..\src\AegisSync.Application\AegisSync.Application.csproj" />
     <ProjectReference Include="..\..\src\AegisSync.Domain\AegisSync.Domain.csproj" />
   </ItemGroup>

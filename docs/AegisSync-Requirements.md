@@ -16,15 +16,16 @@ In scope:
 - endpoint services on FIREBIRD and AEGIS;
 - file-based endpoint-work requests, progress, and result artifacts;
 - checksum verification and deep verification;
-- setup cleanup of owned artifacts.
+- previewed setup cleanup and local maintenance checks;
+- fair scheduling of approved submissions and observation of deferred work;
+- Windows x64 acceptance packaging for the control machine and endpoint services.
 
 Out of initial scope:
 
 - naive two-way sync;
 - deletion without explicit plan approval;
-- broad scheduler hardening beyond the implemented endpoint-preparation volume scheduler;
-- bounded concurrent execution;
-- full Windows service installation packaging.
+- calendar-based unattended job submission;
+- general distribution of a production installer.
 
 ## 3. Terminology
 
@@ -64,8 +65,9 @@ The UI shall present folder pairs clearly enough for review and operator trust.
 
 ### FR-006 - Synchronization modes
 
-The system shall support one-way left-to-right, one-way right-to-left, and verification-only modes.
-Two-way synchronization requires the baseline state described in FR-009.
+The system shall support one-way left-to-right, one-way right-to-left, verification-only, and
+reviewed two-way synchronization. Two-way synchronization uses the per-pair verified baseline
+described in FR-009.
 
 ### FR-007 - Copy left-to-right behavior
 
@@ -87,13 +89,19 @@ left-to-right. **Keep** shall report left-only items. **Mirror** shall propose t
 
 ### FR-009 - Two-way baseline requirement
 
-Two-way sync shall require stored baseline state before it can generate conflict-aware plans.
+Two-way sync shall capture complete endpoint inventories for a named job and its stable folder
+pair. Review shall require explicit resolution of differing files during the first comparison.
+Subsequent runs shall compare each side to its recorded state, expose conflicts and removals, and
+advance the baseline only after verified settlement. A pair without checksum evidence shall start
+a fresh comparison when switching to Checksum. Unavailable or unreadable storage shall block
+the affected two-way run.
 
 ### FR-010 - Compare modes
 
-Fast compare shall mean file size plus modified timestamp. Checksum compare shall compare content
-hashes only where those hashes can affect the generated plan. Filesize-only compare shall not be
-added.
+Fast compare shall use file size plus modified timestamp. One-way Checksum shall hash files where
+hashes can affect planning or support a verified removal. Two-way Checksum shall record hashes for
+the full tracked file scope. Fast two-way runs shall acquire checksum proof for differing files that
+can become copy, overwrite, or removal actions.
 
 ### FR-011 - Verification modes
 
@@ -327,6 +335,8 @@ timing must avoid extra payload reads and schedule learning during normal copy a
 ### FR-053 - Setup-data cleanup
 
 Setup cleanup shall be previewed, explicit, conservative, and limited to owned artifacts.
+Unreadable work records shall block cleanup. The operator shall be able to inspect current
+work, recovery and spool observations without requesting deletion or approving a run.
 
 ## 5. GUI requirements
 
@@ -351,7 +361,7 @@ scope and outcome of each confirmed cleanup.
 ## 6. CLI requirements
 
 The CLI shall support scan, inspect-file, compare, plan, profile, preflight, verify, execute,
-report, submit, status, and pairing-key generation commands. Removed compatibility commands shall
+report, submit, status, maintenance check, maintenance preview and pairing-key generation commands. Removed compatibility commands shall
 not be documented or reintroduced.
 
 ## 7. Non-functional requirements

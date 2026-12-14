@@ -109,7 +109,8 @@ source, payload, or destination access.
 - Endpoint services do not execute arbitrary remote commands.
 - Destructive operations require explicit approved planned actions.
 - Suspicious batches are blocked or escalated before execution.
-- Two-way sync requires stored baseline state and remains future work.
+- Two-way sync uses immutable verified baseline generations owned by the Orchestrator. Each
+  reviewed effect binds its direction, and recovery and control use durable endpoint operation routes.
 
 ## Runtime surface
 

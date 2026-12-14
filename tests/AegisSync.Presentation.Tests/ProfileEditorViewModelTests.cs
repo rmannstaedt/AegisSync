@@ -197,6 +197,33 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
+    public async Task NewProfile_SynchroniseSavesReviewPolicyAndPreservesTheOtherPairsMirrorChoice()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new ProfileEditorViewModel(client);
+        vm.NewProfile();
+        vm.ProfileDisplayName = "Photos";
+        var synchronise = Assert.Single(vm.FolderPairs);
+        synchronise.LeftPath = @"D:\Photos";
+        synchronise.RightPath = @"H:\Photos";
+        synchronise.SyncMode = "TwoWay";
+        var mirror = Pair("backup", @"D:\Backup", @"H:\Backup");
+        mirror.DeletePolicy = "Delete";
+        vm.FolderPairs.Add(mirror);
+
+        Assert.Contains("Review", synchronise.DeletePolicyToolTip);
+        await vm.SaveAsync();
+
+        Assert.Collection(Assert.Single(client.SaveProfileCalls).Profile.FolderPairs,
+            pair =>
+            {
+                Assert.Equal("TwoWay", pair.SyncMode);
+                Assert.Equal("ReportOnly", pair.DeletePolicy);
+            },
+            pair => Assert.Equal("Delete", pair.DeletePolicy));
+    }
+
+    [Fact]
     public void NewProfile_ExplainsWhyOkIsDisabled()
     {
         var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient());

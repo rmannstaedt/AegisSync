@@ -2051,6 +2051,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
             : "Review the planned actions before continuing.";
     public string ReviewGuidanceText => !HasPlan
         ? ""
+        : HasNoActions && Review.Plans.Any(plan => plan.Plan.SyncMode == nameof(SyncMode.TwoWay))
+            ? "Both sides match. Press Run to verify and record the baseline."
         : HasNoActions
             ? "This run is already up to date. There is nothing to change or run."
             : "Choose which actions to include, then press Run to start.";
@@ -2059,7 +2061,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? null
         : new PlanApprovalRequestDto(
             Plan.PlanPath,
-            Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray(),
+            Plan.SyncMode == nameof(SyncMode.TwoWay) ? [] :
+                Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray(),
             Plan.PlanRevision);
 
     public IReadOnlyList<PlanApprovalRequestDto> ToApprovalRequests() => Review.HasPlan
@@ -2185,6 +2188,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
             : "Process";
         var actions = rows
             .SelectMany(GetActionsForReviewRow)
+            .Where(action => !action.IsTwoWay)
             .Distinct()
             .ToArray();
 
@@ -2437,7 +2441,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void RebuildTreeRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
         foreach (var planActions in actions
-            .GroupBy(a => new PlanReviewTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot, a.IsRightToLeft))
+            .GroupBy(a => new PlanReviewTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot, a.IsRightToLeft && !a.IsTwoWay))
             .OrderBy(g => g.Key.PlanIndex))
         {
             var root = PlanReviewTreeBuilder.Build(planActions.Key, planActions);
@@ -2469,7 +2473,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
             isExpanded,
             new FolderSummary(node.DirectActions, descendants, node.DescendantFolderCount()),
             ToggleTreeFolder,
-            node.PlanKey.IsRightToLeft));
+            node.PlanKey.IsRightToLeft,
+            node.PlanKey.PlanIndex,
+            descendants.Any(action => action.IsTwoWay)));
 
         if (!isExpanded)
             return;
@@ -2642,14 +2648,19 @@ public partial class PlanActionReviewViewModel : ObservableObject
         FolderPairDisplayName = identity?.FolderPairDisplayName ?? "Folder pair";
         LeftRoot = identity?.LeftRoot ?? "";
         RightRoot = identity?.RightRoot ?? "";
-        IsRightToLeft = identity?.IsRightToLeft ?? false;
+        IsTwoWay = identity?.IsTwoWay == true;
+        ReviewedSourceSide = action.ReviewedSourceSide;
+        NeedsResolution = action.NeedsResolution;
+        IsTwoWayDirectory = action.IsTwoWayDirectory;
+        TwoWayChoice = action.TwoWayChoice;
+        IsRightToLeft = IsTwoWay ? ReviewedSourceSide == "Right" : identity?.IsRightToLeft ?? false;
         // Reports carry metadata for the file being surfaced. Copy and mirror actions use execution roles.
-        var expectedOnRight = Type == "Report" ? !LeftFileExists : IsRightToLeft;
+        var expectedOnRight = Type == "Report" && !IsTwoWay ? !LeftFileExists : IsRightToLeft;
         var expected = (ExpectedSizeBytes, ExpectedLastModifiedUtc, ExpectedChecksum, ExpectedChecksumAlgorithm);
         var destination = (ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc,
             ExpectedDestinationChecksum, ExpectedDestinationChecksumAlgorithm);
         (_leftMetadata, _rightMetadata) = expectedOnRight ? (destination, expected) : (expected, destination);
-        _fileName = GetFileName(action.RelativePath);
+        _fileName = IsTwoWayDirectory && action.RelativePath == "." ? "Configured root" : GetFileName(action.RelativePath);
         _parentPath = GetParentPath(action.RelativePath);
         Approval = string.IsNullOrWhiteSpace(action.Approval) ? "Process" : action.Approval;
     }
@@ -2674,6 +2685,11 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string LeftRoot { get; }
     public string RightRoot { get; }
     public bool IsRightToLeft { get; }
+    public bool IsTwoWay { get; }
+    public string? ReviewedSourceSide { get; }
+    public bool NeedsResolution { get; }
+    public bool IsTwoWayDirectory { get; }
+    public string? TwoWayChoice { get; }
     public string DestinationRoot => IsRightToLeft ? LeftRoot : RightRoot;
     internal string DestinationSideLabel => IsRightToLeft ? "left" : "right";
     private string SourceSideLabel => IsRightToLeft ? "right" : "left";
@@ -2681,14 +2697,16 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string ParentPath => _parentPath;
     public string LeftFullPath => LeftFileExists ? CombineForDisplay(LeftRoot, RelativePath) : "<not present>";
     public string RightFullPath => RightFileExists ? CombineForDisplay(RightRoot, RelativePath) : "<not present>";
-    public string PlannedLeftFullPath => CombineForDisplay(LeftRoot, RelativePath);
-    public string PlannedRightFullPath => CombineForDisplay(RightRoot, RelativePath);
+    public string PlannedLeftFullPath => RelativePath == "." ? LeftRoot : CombineForDisplay(LeftRoot, RelativePath);
+    public string PlannedRightFullPath => RelativePath == "." ? RightRoot : CombineForDisplay(RightRoot, RelativePath);
     public string FileKindLabel => Type is "CreateDirectory" or "RemoveEmptyDirectory" ? "Folder" : GetFileKindLabel(_fileName);
     public bool IsMirrorAction => Type is "Delete" or "CreateDirectory" or "RemoveEmptyDirectory";
     public bool IsMirrorRemoval => Type is "Delete" or "RemoveEmptyDirectory";
-    public bool LeftFileExists => !string.Equals(Reason, "MissingLeft", StringComparison.OrdinalIgnoreCase) &&
+    public bool LeftFileExists => IsTwoWay && NeedsResolution && !IsTwoWayDirectory ? ExpectedSizeBytes.HasValue :
+        !string.Equals(Reason, "MissingLeft", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("right");
-    public bool RightFileExists => !string.Equals(Reason, "MissingRight", StringComparison.OrdinalIgnoreCase) &&
+    public bool RightFileExists => IsTwoWay && NeedsResolution && !IsTwoWayDirectory ? ExpectedDestinationSizeBytes.HasValue :
+        !string.Equals(Reason, "MissingRight", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("left");
     public string LeftFileName => LeftFileExists ? _fileName : "";
     public string RightFileName => RightFileExists ? _fileName : "";
@@ -2711,7 +2729,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string LeftMetadataText => BuildMetadataText(LeftSizeBytes, LeftLastModifiedUtc, LeftChecksum, LeftChecksumAlgorithm);
     public string RightMetadataText => BuildMetadataText(RightSizeBytes, RightLastModifiedUtc, RightChecksum, RightChecksumAlgorithm);
     public string DifferenceText => BuildDifferenceText(includeValues: false);
-    public string ReasonLabel => ToReasonLabel(Reason);
+    public string ReasonLabel => IsTwoWay && !string.IsNullOrEmpty(Message) ? Message : ToReasonLabel(Reason);
     public string ReasonHoverInfoText => BuildReasonHoverInfoText();
     public string StateLabel => HasExecutionState ? ExecutionStateText : ReasonLabel;
     public string StateHoverInfoText => HasExecutionState ? ExecutionToolTip : ReasonHoverInfoText;
@@ -2733,7 +2751,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "CreateDirectory" => "+",
         _ => "!"
     };
-    public string OperationLabel => Type switch
+    public string OperationLabel => NeedsResolution ? "Choose a direction" : Type switch
     {
         "CopyNew" => $"Copy {SourceSideLabel} to {DestinationSideLabel}",
         "CopyOverwrite" => $"Overwrite {DestinationSideLabel} from {SourceSideLabel}",
@@ -2743,8 +2761,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "RemoveEmptyDirectory" => $"Remove {DestinationSideLabel}-only folder if empty",
         _ => "Report only"
     };
-    public string OperationToolTip =>
-        $"{OperationLabel}. Choose whether to include this action in the run.";
+    public string OperationToolTip => IsTwoWay
+        ? $"{OperationLabel}. Select this row to change its direction."
+        : $"{OperationLabel}. Choose whether to include this action in the run.";
 
     public string BuildHoverInfoText(string containingFolderDisplayName)
     {
@@ -2848,14 +2867,18 @@ public partial class PlanActionReviewViewModel : ObservableObject
             ExpectedChecksumAlgorithm,
             ExpectedDestinationLastModifiedUtc,
             ExpectedDestinationChecksum,
-            ExpectedDestinationChecksumAlgorithm);
+            ExpectedDestinationChecksumAlgorithm,
+            ReviewedSourceSide,
+            NeedsResolution,
+            IsTwoWayDirectory,
+            TwoWayChoice);
 
     public bool IsIncluded
     {
         get => string.Equals(Approval, "Process", StringComparison.OrdinalIgnoreCase);
         set
         {
-            if (value && !IsIncluded)
+            if (!IsTwoWay && value && !IsIncluded)
                 Approval = "Process";
         }
     }
@@ -2865,7 +2888,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         get => string.Equals(Approval, "Ignore", StringComparison.OrdinalIgnoreCase);
         set
         {
-            if (value && !IsSkipped)
+            if (!IsTwoWay && value && !IsSkipped)
                 Approval = "Ignore";
         }
     }

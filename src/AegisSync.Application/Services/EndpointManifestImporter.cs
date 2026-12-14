@@ -70,6 +70,8 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
         EndpointManifestResult manifest,
         ManifestDocument document)
     {
+        if (document.Header.ObservedRoot is not null && document.Header.RunId != manifest.OperationId.Value)
+            throw new InvalidDataException("The verified root observation belongs to a different endpoint operation.");
         if (!string.Equals(document.Header.FolderPairId, manifest.FolderPairId, StringComparison.Ordinal))
         {
             throw new InvalidDataException(

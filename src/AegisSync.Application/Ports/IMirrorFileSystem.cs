@@ -4,6 +4,10 @@ namespace AegisSync.Application;
 public interface IMirrorFileSystem
 {
     MirrorPathKind InspectMirrorPath(string path);
+    ObservedSyncRoot ObserveSyncRoot(string path) =>
+        throw new NotSupportedException("This filesystem cannot verify two-way root identities.");
+    IDisposable PinSyncFile(string path) => throw new NotSupportedException("Verified file pinning is unavailable.");
+    void CreateNewSyncDirectory(string path) => throw new NotSupportedException("Exclusive directory creation is unavailable.");
     IDisposable PinMirrorDirectory(string path);
     FileObjectIdentity ReadMirrorDirectoryIdentity(string path);
     void CreateMirrorDirectory(string path);

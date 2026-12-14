@@ -127,4 +127,5 @@ public sealed record EndpointFinalizationIntent(
     DateTimeOffset LastModifiedUtc,
     FinalizationMode? Mode,
     long? ExpectedDestinationSize,
-    DateTimeOffset? ExpectedDestinationLastModifiedUtc);
+    DateTimeOffset? ExpectedDestinationLastModifiedUtc,
+    string? ExpectedDestinationChecksum = null);

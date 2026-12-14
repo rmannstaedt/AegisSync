@@ -14,6 +14,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
+    // Missing counts must never deserialize to an idle maintenance snapshot.
+    private static readonly JsonSerializerOptions MaintenanceJson = new(JsonOptions)
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false
+    };
+
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
     private readonly Action<string>? _diagnosticsLog;
@@ -48,6 +56,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         var response = await GetAsync("health", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<OrchestratorHealth>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<MaintenanceCheck> CheckMaintenanceAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await GetAsync("maintenance/check", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<MaintenanceCheck>(MaintenanceJson, cancellationToken)
+            ?? throw new InvalidDataException("Missing maintenance check.");
     }
 
     public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)

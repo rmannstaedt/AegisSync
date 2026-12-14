@@ -483,8 +483,8 @@ public static class OrchestratorEngineEndpoints
                 || !StrictEnumParser.TryParse<SyncMode>(pair.SyncMode, out var direction)
                 || direction != savedPair.SyncMode
                 || !StrictEnumParser.TryParse<DeletePolicy>(pair.DeletePolicy, out var deletePolicy)
-                || deletePolicy != savedPair.DeletePolicy
-                || (deletePolicy == DeletePolicy.Delete && !direction.IsOneWay()))
+                || (direction != SyncMode.TwoWay && (deletePolicy != savedPair.DeletePolicy
+                    || (deletePolicy == DeletePolicy.Delete && !direction.IsOneWay()))))
             {
                 return Results.BadRequest(new
                 {

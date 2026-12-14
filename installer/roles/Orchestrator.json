@@ -1,0 +1,16 @@
+{
+  "Role": "orchestrator",
+  "OrchestratorId": "acceptance",
+  "KeyId": "acceptance",
+  "PairingKey": "",
+  "HttpPort": 51428,
+  "OperatorGroup": "",
+  "EndpointWriterPrincipals": { "firebird": "", "aegis": "" },
+  "SubmitFolder": "",
+  "JobsRoot": "",
+  "ProfilesFolder": "",
+  "ScratchFolder": "",
+  "EndpointJobRoots": { "firebird": "", "aegis": "" },
+  "EndpointPathMappings": [],
+  "DestinationStagingRoots": { "firebird": "", "aegis": "" }
+}

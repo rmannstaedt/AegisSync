@@ -2,13 +2,22 @@
 
 ## Current Objective
 
+Phase 14 implementation is complete. Use acceptance build `20261214T084419Z-03859bd3`
+on both machines. [Operator guide](../../docs/AegisSync-Operations.md) ·
+[14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md).
+The local Release suite passed 1,240 tests with seven skips. Both isolated service smokes
+passed separately. Restarting the published Orchestrator console process recovered a malformed
+claim. Installed service lifecycle and FIREBIRD/AEGIS acceptance still require the target hosts.
+
 Phase 11 right-to-left implementation is complete. Keep and Mirror, direction-aware staging and
 control, Review, and local CLI execution passed the Release build and the 1,191-test standard
 suite with six opt-in skips. The owner deferred live acceptance. Use the
 [Phase 11 checklist](../implementation-plans/active/2026-12-13-one-way-right-to-left.md#final-user-test-instructions).
 
-The [Phase 12 and 13 scope](../implementation-plans/active/2026-12-14-two-way-sync.md#decisions-to-approve)
-is ready for owner decisions on baseline setup, partial progress, conflicts, deletion, and release scope.
+Phases 12 and 13 implement verified baseline capture, three-way Review, and signed two-way execution.
+Review can approve removal or recreation of a configured root while the saved pair remains in the job.
+Live acceptance on FIREBIRD and AEGIS remains pending. Use the current Phase 14 installer candidate for the
+separate-machine checks. [Two-way acceptance instructions](../implementation-plans/completed/2026-12-14-two-way-sync.md#final-user-test-instructions)
 
 The architecture hardening and adaptive progress plan is complete and archived at
 `.agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md`.
@@ -116,7 +125,11 @@ Current application version: **0.94 beta** (`0.94.0-beta` package metadata).
 
 ## Verification Already Performed
 
-The .NET 11 build passed with zero warnings and errors. The full solution passed 1,104 tests
+For Phases 12 and 13, the .NET 11 Release build passed with zero warnings and errors. The standard
+suite passed 1,215 tests with seven opt-in skips. Both isolated service smoke tests passed when
+enabled separately, including two-way copying and baseline publication from separate local processes.
+
+For the earlier architecture hardening plan, the full solution passed 1,104 tests
 with the desktop, deep-verification performance, and disposable 2 GiB checks enabled. The
 explicit CLI run passed 10 tests. The locked 500,000-row fixture served compact progress with the
 estimator both enabled and disabled. The documented three-service commands passed local startup
@@ -144,14 +157,19 @@ no build was required for the documentation edits themselves.
   caveat unless reproduced in normal output.
 - Quarantine and rename action phases remain future work. Mirror is implemented and target-storage
   acceptance remains pending.
-- Two-way sync with baseline state remains future work.
-- Windows service installation/operator documentation remains future work.
+- Two-way sync requires matching Orchestrator and endpoint builds. Actual separate-host storage,
+  Recycle Bin behavior under the endpoint account, and process restart acceptance remain pending.
+- The Phase 14A installer candidate and operator guide are available. Live installation, Windows
+  service restart, and removal verification remain pending.
 - Restart running app/service processes after code changes before judging UI behavior; several
   issues during testing were stale-binary observations.
 
 ## Recommended Next Steps
 
-- Complete phase-specific endpoint restart, target-storage mirror, and separate-machine SMB acceptance.
+- Verify the Windows installation set for the desktop app, Orchestrator, and endpoint roles on a
+  disposable Windows installation.
+  [Phase 14A installation plan](../implementation-plans/active/2026-12-14-acceptance-installer.md)
+- Use the kit for phase-specific endpoint restart, target-storage mirror, and separate-machine SMB acceptance.
   Record run IDs, final reports, hashes, and the receiver's disposal outcome where applicable.
 
 ## Pitfalls

@@ -37,6 +37,10 @@ public interface IJobStore
     // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
+    // Maintenance must surface unreadable records instead of skipping them as a display list can.
+    Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
+        ListNonTerminalJobsAsync(cancellationToken);
+
     Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Orchestrator execution requires a durable run writer.");
 

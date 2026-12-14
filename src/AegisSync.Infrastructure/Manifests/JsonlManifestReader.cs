@@ -71,6 +71,9 @@ public sealed class JsonlManifestReader : IManifestReader
         RunId = el.GetProperty("runId").GetString()!,
         FolderPairId = el.GetProperty("folderPairId").GetString()!,
         RootPath = el.GetProperty("rootPath").GetString()!,
+        ObservedRoot = el.TryGetProperty("observedRoot", out var observed)
+            ? observed.Deserialize<ObservedSyncRoot>() : null,
+        RootObservationOnly = el.TryGetProperty("rootObservationOnly", out var observationOnly) && observationOnly.GetBoolean(),
         ScannedAt = el.GetProperty("scannedAt").GetDateTimeOffset()
     };
 

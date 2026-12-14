@@ -4,6 +4,86 @@ namespace AegisSync.Presentation.Tests;
 public sealed class NewJobWizardViewModelTests
 {
     [Fact]
+    public async Task TwoWayReviewRequiresResolutionAndRescanUsesCorrectedRootsAtTheRequestedChecksumMode()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var pair = Pair("two-way", "Music", @"D:\Music", @"H:\Music") with { SyncMode = "TwoWay", CompareMode = "Fast" };
+        client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [pair], []);
+        var conflict = new PlanActionDto("act-conflict", "song.flac", "Report", "SyncConflict", 10,
+            ExpectedDestinationSizeBytes: 10, Message: "Both sides changed.", NeedsResolution: true);
+        var initial = new PlanResultDto(@"C:\scratch\initial.plan.json", pair.LeftPath, pair.RightPath,
+            "TwoWay", "Checksum", 1, 0, 0, 0, 1, 0, [conflict], PlanRevision: "initial");
+        var resolved = initial with
+        {
+            PlanPath = @"C:\scratch\resolved.plan.json",
+            PlanRevision = "resolved",
+            Actions = [conflict with { Type = "CopyOverwrite", NeedsResolution = false, ReviewedSourceSide = "Right" }]
+        };
+        client.RunPreparationResultFactory = request =>
+        {
+            var requested = Assert.Single(request.FolderPairs);
+            var displayed = request.PreviousTwoWayReviews is null ? initial : resolved with { RightRoot = requested.RightPath };
+            client.PlansByPath[displayed.PlanPath] = displayed;
+            return PreparationResult(request, [displayed],
+                pairResults: [new(pair.Id, pair.DisplayName, requested.LeftPath, requested.RightPath, "Planned", displayed)]);
+        };
+        client.SavePlanApprovalRevision = _ => resolved;
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileWithDeepVerifyAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
+        Assert.True(vm.ShowTwoWayReviewTools);
+        Assert.True(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
+        await vm.SubmitAsync();
+        Assert.Empty(client.Submissions);
+
+        vm.PlanReviewStep.SelectedReviewRow = Assert.Single(vm.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
+        Assert.True(vm.ChooseTwoWayDirectionCommand.CanExecute("RightToLeft"));
+        await vm.ChooseTwoWayDirectionCommand.ExecuteAsync("RightToLeft");
+        var approval = Assert.Single(client.PlanApprovalCalls);
+        Assert.Equal("initial", approval.PlanRevision);
+        Assert.Equal("song.flac", Assert.Single(approval.TwoWayChoices!).Path);
+        Assert.True(Assert.Single(vm.PlanReviewStep.Actions).IsRightToLeft);
+        Assert.True(vm.CanSubmit);
+
+        const string correctedRoot = @"I:\Music";
+        client.ProfilesByName["backup"] = client.ProfilesByName["backup"] with
+        {
+            FolderPairs = [pair with { RightPath = correctedRoot }]
+        };
+        await vm.RescanTwoWayCommand.ExecuteAsync(null);
+        var rescanned = client.RunPreparationCalls.Last();
+        Assert.Equal("resolved", rescanned.PreviousTwoWayReviews![pair.Id].PlanRevision);
+        var rescannedPair = Assert.Single(rescanned.FolderPairs);
+        Assert.Equal(correctedRoot, rescannedPair.RightPath);
+        Assert.Equal("Checksum", rescannedPair.CompareMode);
+        Assert.Equal(correctedRoot, Assert.Single(vm.PlanReviewStep.Review.Plans).Plan.RightRoot);
+        Assert.True(vm.CanSubmit);
+    }
+
+    [Fact]
+    public async Task TwoWayPreparationErrorLeavesRescanAvailable()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var pair = Pair("two-way", "Music", @"D:\Music", @"H:\Music") with { SyncMode = "TwoWay" };
+        client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [pair], []);
+        var plan = new PlanResultDto(@"C:\scratch\matching.plan.json", pair.LeftPath, pair.RightPath,
+            "TwoWay", "Checksum", 0, 0, 0, 0, 0, 0, []);
+        client.RunPreparationResultFactory = _ => throw new IOException("The destination drive is unavailable.");
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
+
+        Assert.False(vm.CanSubmit);
+        Assert.Equal("Preparation stopped.", vm.PreparationSummaryTitle);
+        Assert.True(vm.RescanTwoWayCommand.CanExecute(null));
+
+        client.RunPreparationResultFactory = request => PreparationResult(request, [plan],
+            pairResults: [new(pair.Id, pair.DisplayName, pair.LeftPath, pair.RightPath, "Planned", plan)]);
+        await vm.RescanTwoWayCommand.ExecuteAsync(null);
+        Assert.True(vm.CanSubmit);
+    }
+
+    [Fact]
     public void CanGoNext_FromPairs_IsFalseUntilNameLeftAndRightProvided()
     {
         var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient());

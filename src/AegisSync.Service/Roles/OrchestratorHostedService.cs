@@ -27,6 +27,7 @@ public sealed class OrchestratorServiceOptions
     public string KeyId { get; init; } = "default";
     public TimeSpan DeferredCompletionPollInterval { get; init; } = TimeSpan.FromSeconds(2);
     public EndpointSpoolAvailability? EndpointAvailability { get; init; }
+    internal OrchestratorSchedulerStatus Scheduler { get; } = new();
 }
 
 // Claims approved submissions and supervises deferred job observation.
@@ -104,6 +105,8 @@ public sealed class OrchestratorHostedService : BackgroundService
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         var active = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
+        var waiting = new FairWorkQueue(StringComparer.OrdinalIgnoreCase);
+        var scanFailures = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -113,11 +116,29 @@ public sealed class OrchestratorHostedService : BackgroundService
                     await work;
                     active.Remove(file);
                 }
-                foreach (var file in _submitQueue.ListPendingSubmitFiles().Where(file => !active.ContainsKey(file))
-                    .Take(4 - active.Count))
+                IReadOnlyList<string> candidates;
+                try
+                {
+                    candidates = _submitQueue.ListPendingSubmitFiles();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _options.Scheduler.SubmissionScanFailed(active.Count, ++scanFailures);
+                    if (scanFailures == 1)
+                        Console.Error.WriteLine($"[orchestrator] Submit queue unavailable ({ex.GetType().Name}). Retrying.");
+                    await Task.Delay(TimeSpan.FromSeconds(1 << Math.Min(scanFailures, 5)), stoppingToken);
+                    continue;
+                }
+                if (scanFailures > 0)
+                {
+                    Console.WriteLine("[orchestrator] Submit queue available again.");
+                    scanFailures = 0;
+                }
+                foreach (var file in waiting.Take(candidates, active, OrchestratorSchedulerStatus.SubmissionCapacity))
                 {
                     active.Add(file, Task.Run(() => TryProcessSubmitFileAsync(file, stoppingToken), stoppingToken));
                 }
+                _options.Scheduler.SubmissionPoll(active.Count, candidates.Count);
             }
         }
         finally
@@ -143,7 +164,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         var interval = _options.DeferredCompletionPollInterval > TimeSpan.Zero
             ? _options.DeferredCompletionPollInterval
             : TimeSpan.FromMilliseconds(50);
-        return DeferredRunObserver.RunAsync(_deferredRunIds, interval, capacity: 4,
+        return DeferredRunObserver.RunAsync(_deferredRunIds, interval, OrchestratorSchedulerStatus.ObservationCapacity,
             async (runId, token) =>
             {
                 var report = await _jobRecovery.CompleteDeferredJobsAsync([runId], endpointRoots, token);
@@ -153,7 +174,7 @@ public sealed class OrchestratorHostedService : BackgroundService
                 Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
                 return job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
                     RecoveryOutcome.SkippedOwnership;
-            }, ct);
+            }, ct, _options.Scheduler.ObservationPoll);
     }
 
     private async Task WaitForApplicationStartedAsync(CancellationToken stoppingToken)

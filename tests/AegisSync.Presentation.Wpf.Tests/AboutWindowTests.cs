@@ -9,6 +9,7 @@ using System.Windows.Threading;
 namespace AegisSync.Presentation.Wpf.Tests;
 
 // Verifies about window behavior against its callers' expectations.
+[Collection(UiTestCollection.Name)]
 public sealed class AboutWindowTests
 {
     [Fact]

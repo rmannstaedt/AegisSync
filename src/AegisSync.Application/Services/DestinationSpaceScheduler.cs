@@ -49,14 +49,18 @@ public sealed class DestinationSpaceScheduler
             var plan = plans[planIndex] ?? throw new ArgumentException("Plan list cannot contain null entries.", nameof(plans));
             foreach (var action in plan.Actions)
             {
+                var actionIndex = originalIndex++;
+                if (!IsSpaceAffecting(action))
+                    continue;
+                var destination = TwoWayOperations.SourceFor(plan, action).Opposite();
                 actions.Add(new DestinationSpaceAction(
                     ActionId: plans.Count == 1 ? action.ActionId : $"{planIndex + 1}:{action.ActionId}",
-                    DestinationPath: CombineUnderRoot(plan.DestinationRoot, action.RelativePath),
+                    DestinationPath: CombineUnderRoot(TwoWayOperations.RootFor(plan, destination), action.RelativePath),
                     Type: action.Type,
                     Approval: action.Approval,
                     ExpectedSizeBytes: action.ExpectedSizeBytes,
                     ExpectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
-                    OriginalIndex: originalIndex++));
+                    OriginalIndex: actionIndex));
             }
         }
 
@@ -196,7 +200,7 @@ public sealed class DestinationSpaceScheduler
         action.Approval == PlanActionApproval.Process &&
         action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 
-    internal SyncPlan ResolveReservationRoots(SyncPlan plan) => PlanExecutionAdmission.HasDestinationWrites(plan)
+    internal SyncPlan ResolveReservationRoots(SyncPlan plan) => PlanExecutionAdmission.ReservesPaths(plan)
         ? plan with
         {
             LeftRoot = _fileSystem.ResolveStorageLocation(plan.LeftRoot).CanonicalPath,

@@ -51,7 +51,8 @@ internal static class PlanReviewSafetyWarningProjector
     private static SyncAction ToSyncAction(PlanActionDto action) => new()
     {
         ActionId = action.ActionId,
-        RelativePath = RelativeFilePath.Parse(action.RelativePath),
+        RelativePath = action.IsTwoWayDirectory && action.RelativePath == "."
+            ? RelativeFilePath.ConfiguredRoot : RelativeFilePath.Parse(action.RelativePath),
         Type = ParseOrDefault(action.Type, SyncActionType.Report),
         Reason = ParseOrDefault(action.Reason, ActionReason.SizeDiffers),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
@@ -63,7 +64,9 @@ internal static class PlanReviewSafetyWarningProjector
         ExpectedDestinationChecksum = action.ExpectedDestinationChecksum,
         ExpectedDestinationChecksumAlgorithm = action.ExpectedDestinationChecksumAlgorithm,
         Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process),
-        Message = action.Message
+        Message = action.Message,
+        TwoWayReview = Enum.TryParse<EndpointSide>(action.ReviewedSourceSide, out var side)
+            ? new(side, action.NeedsResolution, action.IsTwoWayDirectory, null, "") : null
     };
 
     private static TEnum ParseOrDefault<TEnum>(string? value, TEnum fallback)

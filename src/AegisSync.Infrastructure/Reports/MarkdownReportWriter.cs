@@ -19,6 +19,10 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
             sb.AppendLine(RevisionLine(revision));
         if (report.TerminalStatus is { } status)
             sb.AppendLine(StatusLine(status));
+        if (report.BaselineGeneration is { } generation)
+            sb.AppendLine($"- **Verified baseline generation** `{generation}`");
+        if (report.BaselineFailure is { } baselineFailure)
+            sb.AppendLine($"- **Baseline settlement failed** {Escape(baselineFailure)}");
         sb.AppendLine($"- **Sync mode**: {report.SyncMode}");
         sb.AppendLine($"- **Compare mode**: {report.CompareMode}");
         sb.AppendLine($"- **Left root**: `{report.LeftRoot}`");
@@ -49,13 +53,17 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
 
         sb.AppendLine("## Actions");
         sb.AppendLine();
-        sb.AppendLine("| Time | File | State | Message | Expected hash | Actual hash | Action |");
-        sb.AppendLine("|---|---|---|---|---|---|---|");
+        var showDirection = report.SyncMode == SyncMode.TwoWay;
+        sb.AppendLine(showDirection
+            ? "| Time | File | State | Message | Expected hash | Actual hash | Action | Direction |"
+            : "| Time | File | State | Message | Expected hash | Actual hash | Action |");
+        sb.AppendLine(showDirection ? "|---|---|---|---|---|---|---|---|" : "|---|---|---|---|---|---|---|");
         foreach (var a in report.Actions)
         {
             sb.AppendLine(
                 $"| {DisplayTimestamp(a.Timestamp)} | `{Escape(a.RelativePath)}` | {DisplayState(a.FinalState)} | {DisplayMessage(a.FinalState, a.Message)} | " +
-                $"{DisplayHash(a.ExpectedChecksum)} | {DisplayHash(a.ActualChecksum)} | `{a.ActionId}` |");
+                $"{DisplayHash(a.ExpectedChecksum)} | {DisplayHash(a.ActualChecksum)} | `{a.ActionId}` |" +
+                (showDirection && a.SourceSide is { } side ? $" {side} → {side.Opposite()} |" : showDirection ? "  |" : ""));
         }
 
         var failures = report.Actions.Where(a => !string.IsNullOrEmpty(a.FailedPayloadPath)).ToList();

@@ -2,6 +2,7 @@ using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Threading;
 using AegisSync.Application;
 using AegisSync.Domain;
@@ -12,8 +13,49 @@ using AegisSync.Presentation.Wpf.Views;
 namespace AegisSync.Presentation.Wpf.Tests;
 
 // Verifies how Review lays out file rows and overall progress as execution updates arrive.
+[Collection(UiTestCollection.Name)]
 public sealed class PlanReviewStateProgressRowTests
 {
+    [Fact]
+    public void TwoWayDirectionChoiceIsKeyboardTargetableAfterSelectingAReviewRow()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "TwoWay", "Checksum", 1, 0, 0, 0, 1, 0,
+                [new("act", "file.txt", "Report", "SyncConflict", 10, NeedsResolution: true)]));
+            wizard.PlanReviewStep.SelectedReviewRow = null;
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var choice = Assert.IsType<Button>(view.FindName("LeftToRightChoiceButton"));
+            var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+                Assert.False(choice.IsEnabled);
+                var source = PresentationSource.FromVisual(grid);
+                Assert.NotNull(source);
+                PlanReviewViewportContext.HandleReviewGridKeyDown(grid,
+                    new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Home));
+                Assert.IsType<FolderTreeHeaderRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
+                Assert.True(PlanReviewViewportContext.HandleReviewGridKeyDown(grid,
+                    new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Down)));
+                var row = Assert.IsType<FileSyncRowViewModel>(wizard.PlanReviewStep.SelectedReviewRow);
+                Assert.Equal("file.txt", row.RelativePath);
+                Assert.True(choice.IsEnabled);
+                Assert.True(choice.Focusable);
+                Assert.True(choice.IsTabStop);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     [Fact]
     public void PlanReviewGrid_KeepsItsPositionDuringProgressGaps()
     {

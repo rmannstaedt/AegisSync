@@ -24,7 +24,9 @@ public sealed record JobMetadata
 }
 
 // Binds the terminal outcome and publication time to a report revision.
-public sealed record JobCompletion(Guid Revision, JobStatus Status, DateTimeOffset RecordedAt);
+public sealed record JobCompletion(
+    Guid Revision, JobStatus Status, DateTimeOffset RecordedAt,
+    string? BaselineGeneration = null, string? BaselineFailure = null);
 
 // Identifies the runtime responsible for a durable job's execution and recovery.
 public enum JobOwner

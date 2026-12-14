@@ -224,6 +224,7 @@ public sealed class SettingsViewModelTests
         Assert.Contains("orchestrator run history folders", target.HelpText);
         Assert.Contains("run history disappears from the Runs pane", target.HelpText);
         Assert.Contains("job totals/latest-run summaries", target.HelpText);
+        Assert.Contains("fresh baseline comparison", target.HelpText);
         Assert.Contains("Saved named jobs remain on the Jobs page", target.HelpText);
         Assert.Contains("Does not remove: saved job definitions", target.HelpText);
     }
