@@ -53,6 +53,17 @@ public class StagedPayloadNameTests
     }
 
     [Fact]
+    public void DeepNamesLeaveRoomForBackupAndKeepDistinctActions()
+    {
+        var path = RelativeFilePath.Parse(string.Join("/", Enumerable.Repeat(new string('歌', 51), 5)) + "/song");
+        var name = StagedPayloadName.Generate("run", "a", path);
+        Assert.True((name + ".aegissync-replaced").Length <= 255);
+        Assert.EndsWith(StagedPayloadName.Suffix, name);
+        Assert.Equal(name, StagedPayloadName.Generate("run", "a", path));
+        Assert.NotEqual(name, StagedPayloadName.Generate("run", "b", path));
+    }
+
+    [Fact]
     public void Generate_NameContainsBothRunIdAndActionId()
     {
         var name = StagedPayloadName.Generate("run-1", "act-0001",

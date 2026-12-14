@@ -847,6 +847,8 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             details["actualHash"] = status.ActualChecksum;
         if (!string.IsNullOrWhiteSpace(status.StagedPayloadPath))
             details["stagingPath"] = status.StagedPayloadPath;
+        if (!string.IsNullOrWhiteSpace(status.FailedPayloadPath))
+            details["failedPayloadPath"] = status.FailedPayloadPath;
 
         return details;
     }

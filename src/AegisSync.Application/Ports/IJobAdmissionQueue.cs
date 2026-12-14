@@ -6,6 +6,7 @@ public interface IJobAdmissionQueue
     string ApprovedPlanPath(string runId);
     string SubmitPath(string runId, bool groupChild);
     bool HasFailedSubmission(string runId) => false;
+    bool HasPendingSubmission(string runId);
 
     Task StageAsync(
         SyncPlan plan,

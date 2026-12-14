@@ -99,7 +99,7 @@ public static class SubmitProtocol
         }
     }
 
-    /// <summary>Read a submit request file; returns null if unreadable or malformed.</summary>
+    /// <summary>Missing or malformed requests return null. Access failures and cancellation propagate.</summary>
     public static async Task<SubmitRequest?> TryReadAsync(
         string path,
         CancellationToken cancellationToken = default)
@@ -144,7 +144,9 @@ public static class SubmitProtocol
         {
             throw;
         }
-        catch
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is not IOException and not UnauthorizedAccessException)
         {
             return null;
         }
@@ -295,9 +297,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             .Concat(Directory.EnumerateFiles(_submitFolder, "*.staged-submit.json"))
         : [];
 
-    // Handles *.processing.json files left in the submit folder by a crashed orchestrator.
-    // Recovery compares each file with the JobStore: completed jobs can drop the claim,
-    // non-terminal jobs keep it for inspection, and claims without a job are requeued.
+    // Startup and live polling reconcile inactive claims against durable jobs and failure receipts.
     public IReadOnlyList<string> ListOrphanedProcessingFiles()
     {
         if (!Directory.Exists(_submitFolder)) return [];
@@ -443,7 +443,31 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
     public bool HasFailedSubmission(string runId) =>
         File.Exists(Path.Combine(FailureDirectory(runId), "failure.json"));
 
-    public void AcknowledgeFailedClaim(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
+    public bool HasPendingSubmission(string runId) =>
+        File.Exists(SubmitPath(runId, groupChild: true)) || File.Exists(SubmitPath(runId, groupChild: false)) ||
+        File.Exists(Path.Combine(_submitFolder, EndpointJobLayout.EnsureSafeSegment(runId) + ".processing.json"));
+
+    public async Task<bool> IsFailedAsync(string runId, CancellationToken ct) =>
+        HasFailedSubmission(runId) || _groups is not null && await _groups.ReadFailureAsync(runId, ct) is not null;
+
+    public Task AcknowledgeFailedClaimAsync(ClaimedSubmitRequest claim, CancellationToken ct) =>
+        FinishFailedClaimAsync(claim.ProcessingPath, claim.Request.RunId, ct);
+
+    private async Task FinishFailedClaimAsync(string path, string runId, CancellationToken ct)
+    {
+        // If publication is interrupted, the processing claim remains the startup retry owner.
+        if (_groups is not null && await _groups.ReadFailureAsync(runId, ct) is null)
+        {
+            await using var stream = File.OpenRead(Path.Combine(FailureDirectory(runId), "failure.json"));
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            var record = json.RootElement;
+            if (record.GetProperty("runId").GetString() != runId)
+                throw new InvalidDataException("Failed claim identity changed.");
+            await _groups.RecordFailureAsync(new(runId, record.GetProperty("failedAt").GetDateTimeOffset(),
+                record.GetProperty("message").GetString() ?? "Submission failed."), ct);
+        }
+        File.Delete(path);
+    }
 
     private string FailureDirectory(string runId) =>
         Path.Combine(_submitFolder, FailedSubmissionsDir, EndpointJobLayout.EnsureSafeSegment(runId));
@@ -463,7 +487,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var failureDir = FailureDirectory(runId);
         if (HasFailedSubmission(runId))
         {
-            File.Delete(processingFilePath);
+            await FinishFailedClaimAsync(processingFilePath, runId, cancellationToken);
             return failureDir;
         }
 
@@ -503,7 +527,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         }
 
         Directory.Move(pendingDirectory, failureDir);
-        File.Delete(processingFilePath);
+        await FinishFailedClaimAsync(processingFilePath, runId, cancellationToken);
         return failureDir;
     }
 
@@ -548,7 +572,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         }
     }
 
-    private static string ToProcessingPath(string submitFilePath)
+    public static string ToProcessingPath(string submitFilePath)
     {
         var fileName = Path.GetFileName(submitFilePath);
         var suffix = fileName.EndsWith(".staged-submit.json", StringComparison.OrdinalIgnoreCase)

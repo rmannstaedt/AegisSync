@@ -1787,12 +1787,16 @@ public sealed class NewJobWizardViewModelTests
             "Photos",
             "photos",
             [
-                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos")
-            ]);
+                Pair("old", "Old", @"D:\Old", @"H:\Old")
+            ], "stable-id");
+        client.Profiles.Add(new ProfileSummaryDto("renamed", "renamed.profile.json", "stable-id", "Photos", 1));
+        client.ProfilesByName["renamed"] = new ProfileDto("1", "stable-id", "Photos",
+            [Pair("photos", "Photos", @"D:\Photos", @"H:\Photos")], []);
 
         var vm = new NewJobWizardViewModel(client);
 
         await vm.LoadJobDefinitionAsync("run-1");
+        Assert.Equal("photos", Assert.Single(Assert.Single(client.RunPreparationCalls).FolderPairs).Id);
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal("Photos", vm.JobName);
@@ -1803,6 +1807,19 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(client.PlanCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
+    }
+
+    [Fact]
+    public async Task RunAgainRejectsAReplacementDefinitionWithTheSameName()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobDefinitions["run-1"] = new JobRunDefinitionDto("run-1", "Photos", "photos", [], "original");
+        client.Profiles.Add(new ProfileSummaryDto("photos", "photos.profile.json", "replacement", "Photos", 1));
+        var vm = new NewJobWizardViewModel(client);
+        await vm.LoadJobDefinitionAsync("run-1");
+        Assert.Empty(client.RunPreparationCalls);
+        Assert.False(vm.CanSubmit);
+        Assert.Contains("missing", vm.WizardStatusText);
     }
 
     [Fact]

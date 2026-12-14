@@ -9,9 +9,13 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    public string Render(RunReport report)
-    {
-        var dto = new
+    public string Render(RunReport report) => JsonSerializer.Serialize(ReportData(report), Options);
+
+    public Task WriteAsync(RunReport report, Stream output, CancellationToken ct) =>
+        JsonSerializer.SerializeAsync(output, ReportData(report), Options, ct);
+
+    private static object ReportData(RunReport report) =>
+        new
         {
             schemaVersion = report.SchemaVersion,
             runId = report.RunId,
@@ -77,10 +81,8 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 failedPayloadPath = a.FailedPayloadPath,
                 mirrorHoldingPath = a.MirrorHoldingPath,
                 mirrorRetainedParent = a.MirrorRetainedParent
-            }).ToArray()
+            })
         };
-        return JsonSerializer.Serialize(dto, Options);
-    }
 
     public string Render(DeepVerificationReport report)
     {

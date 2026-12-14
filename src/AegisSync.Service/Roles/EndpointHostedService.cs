@@ -53,27 +53,34 @@ public sealed class EndpointHostedService : BackgroundService
         Console.WriteLine("[endpoint] Waiting for exclusive spool ownership ...");
         await using var spoolLease = await FileEndpointSpoolLease.EnterAsync(_options.JobsFolder, stoppingToken);
         Console.WriteLine("[endpoint] Running startup recovery ...");
-        try
+        var delay = TimeSpan.FromSeconds(1);
+        while (true)
         {
-            var workReport = await _workRecoveryService.RecoverAsync(_options.JobsFolder, endpointId, stoppingToken);
-            if (workReport.Items.Count == 0)
+            try
             {
-                Console.WriteLine("[endpoint] Endpoint-work recovery: no claimed requests.");
-            }
-            else
-            {
-                foreach (var item in workReport.Items)
+                var workReport = await _workRecoveryService.RecoverAsync(_options.JobsFolder, endpointId, stoppingToken);
+                if (workReport.Items.Count == 0)
                 {
-                    Console.WriteLine(
-                        $"[endpoint] Recovered endpointWork={item.OperationId} outcome={item.Outcome}" +
-                        $"{(string.IsNullOrWhiteSpace(item.Message) ? "" : $" — {item.Message}")}");
+                    Console.WriteLine("[endpoint] Endpoint-work recovery: no claimed requests.");
                 }
+                else
+                {
+                    foreach (var item in workReport.Items)
+                    {
+                        Console.WriteLine(
+                            $"[endpoint] Recovered endpointWork={item.OperationId} outcome={item.Outcome}" +
+                            $"{(string.IsNullOrWhiteSpace(item.Message) ? "" : $" — {item.Message}")}");
+                    }
+                }
+                break;
             }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[endpoint] Recovery failed: {ex.Message}");
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[endpoint] Recovery failed, retrying: {ex.Message}");
+                await Task.Delay(delay, stoppingToken);
+                delay = TimeSpan.FromSeconds(Math.Min(30, 2 * delay.TotalSeconds));
+            }
         }
 
         Console.WriteLine("Waiting for endpoint work ... (Ctrl+C to stop)");

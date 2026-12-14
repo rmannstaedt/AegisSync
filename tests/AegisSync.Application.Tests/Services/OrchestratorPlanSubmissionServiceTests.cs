@@ -1095,6 +1095,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
 
+        public Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
+            ListJobsAsync(ct);
+
         public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>(
                 CreatedJob is null

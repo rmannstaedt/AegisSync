@@ -161,7 +161,8 @@ public sealed record JobStatusDto(
     IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null,
     int Finalizing = 0,
     string? ControlPhase = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    string? SubmissionFailure = null);
 
 // Reports the observed free space for a volume in the selected run.
 public sealed record DestinationVolumeFreeSpaceDto(
@@ -203,7 +204,8 @@ public sealed record JobGroupChildDto(
     bool IsPaused = false,
     int FailedActions = 0,
     int VerificationFailedActions = 0,
-    string? ControlPhase = null);
+    string? ControlPhase = null,
+    string? SubmissionFailure = null);
 
 // Returns the reviewed plans corresponding to a committed group for retained inspection.
 public sealed record JobReviewPlansDto(

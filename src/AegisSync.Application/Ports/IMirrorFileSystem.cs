@@ -16,6 +16,8 @@ public interface IMirrorFileSystem
     MirrorFileDisposition DisposeHeldMirrorFile(string path, VerifiedFile expected);
 }
 
+// Distinguishes a missing target from a file or directory before a Mirror mutation.
 public enum MirrorPathKind { Missing, File, Directory }
 
+// Records the actual disposition of a verified held file.
 public enum MirrorFileDisposition { Recycled, PermanentlyDeleted }

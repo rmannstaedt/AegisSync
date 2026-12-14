@@ -173,14 +173,27 @@ public sealed class OrchestratorEngineHttpContractTests
             File.SetLastWriteTimeUtc(destination, lastWrite);
         }
 
-        var submitted = await client.SubmitReviewedAsync(new SubmitDto(review.PlanPath,
-            SafetyOverrideApproved: true, SafetyAssessmentRevision: PlanRevision.ComputeSafetyAssessment(assessment)), ct);
+        var approval = new SubmitDto(review.PlanPath, true, "mirror", "Mirror", "pair-1", review.PlanRevision,
+            PlanRevision.ComputeSafetyAssessment(assessment), Guid.NewGuid());
+        var wrongPair = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitAsync(approval with { FolderPairId = "other" }, ct));
+        Assert.Contains("mirror-definition-changed", wrongPair.Message);
+        var submitted = await client.SubmitAsync(approval, ct);
+        var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync("mirror", ct));
+        var keep = saved with { FolderPairs = [saved.FolderPairs[0] with { DeletePolicy = "ReportOnly" }] };
+        await client.SaveProfileAsync(new("mirror", keep, saved.Revision), ct);
+        Assert.Equal(submitted.RunId, (await client.SubmitAsync(approval, ct)).RunId);
+        var stale = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitAsync(approval with { RequestId = Guid.NewGuid() }, ct));
+        Assert.Contains("mirror-definition-changed", stale.Message);
         while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
                    job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
 
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
         var job = await host.JobStore.LoadJobAsync(submitted.RunId, ct);
+        var historical = Assert.IsType<JobRunDefinitionDto>(await client.GetJobDefinitionAsync(submitted.RunId, ct));
+        Assert.Equal("Delete", Assert.Single(historical.FolderPairs).DeletePolicy);
         var dispatch = Assert.IsType<JobExecutionDispatchProof>(job.Metadata.ExecutionDispatchProof);
         Assert.Equal(direction.SourceSide(), dispatch.SourceSide);
         Assert.Equal(ManagedEndpointRoles.ForSide(direction.SourceSide()).Value, Assert.Single(report.Topology!.SourceEndpointIds));

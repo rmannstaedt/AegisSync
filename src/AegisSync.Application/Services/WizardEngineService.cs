@@ -76,7 +76,9 @@ public sealed class WizardEngineService
                 leftDoc.Header.RootPath, rightDoc.Header.RootPath)) with
         {
             EndpointPathRevision = _endpointPaths.Revision,
-            JobDefinitionId = jobDefinitionId
+            JobDefinitionId = jobDefinitionId,
+            ReviewedFolderPairId = jobDefinitionId is null ? null : leftDoc.Header.FolderPairId,
+            ReviewedDeletePolicy = deletePolicy
         };
 
         return await WriteReviewAsync(plan, workspace, cancellationToken);

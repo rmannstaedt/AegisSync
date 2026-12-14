@@ -236,7 +236,7 @@ public sealed class JobsViewDefinitionTests
         }
     }
 
-    private static Task RunOnStaThreadAsync(Func<Task> action)
+    internal static Task RunOnStaThreadAsync(Func<Task> action)
     {
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>

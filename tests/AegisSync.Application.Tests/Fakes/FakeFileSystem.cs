@@ -178,6 +178,15 @@ public sealed class FakeFileSystem : IFileSystem
         return new CopyOutcome(bytesToWrite.LongLength, hex, "SHA-256", FileStatus.Ok);
     }
 
+    public bool DenyPayloadArchive { get; init; }
+
+    public void PreserveFailedEndpointPayload(string fromPath, string toPath)
+    {
+        if (DenyPayloadArchive)
+            throw new UnauthorizedAccessException("Archive unavailable.");
+        Move(fromPath, toPath, overwrite: true);
+    }
+
     public void Move(string fromPath, string toPath, bool overwrite)
     {
         lock (_lock)

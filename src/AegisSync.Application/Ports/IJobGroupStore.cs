@@ -18,7 +18,15 @@ public interface IJobGroupStore
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<JobGroupRecord>> ListAsync(CancellationToken cancellationToken = default);
+
+    Task RecordFailureAsync(SubmissionFailure failure, CancellationToken ct);
+    Task<SubmissionFailure?> ReadFailureAsync(string runId, CancellationToken ct);
+    Task<IReadOnlyList<SubmissionFailure>> ListFailuresAsync(CancellationToken ct);
 }
+
+// A failed admission may have no job folder. Retain the reason for the lifetime of Jobs history.
+public sealed record SubmissionFailure(string RunId, DateTimeOffset FailedAt, string Message,
+    string? DisplayName = null, string? Definition = null, string? DefinitionId = null);
 
 // Stores committed run membership and its admission identity for deduplication and recovery.
 public sealed record JobGroupRecord(
@@ -55,7 +63,7 @@ public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryK
     public JobExecutionProgressDto ToProgress(DateTimeOffset now, PerformanceHistoryRecord? history)
     {
         var phase = new JobPhaseCheckpoint(Backlog.Bytes, 0, 0, null, Backlog: Backlog);
-        return new JobProgressCheckpoint(JobProgressCheckpoint.CurrentVersion, 0, 0, [], "",
+        return new JobProgressCheckpoint(JobProgressCheckpoint.CurrentVersion, 0, 0, [], [],
             phase, phase, LastSampleAt: null, UseAdaptiveEta: history is null || history.AdaptiveTiming is not null)
             .ToProgress(now, history);
     }

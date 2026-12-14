@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace AegisSync.Infrastructure;
 
 // Collects owned artifact identities for preview and rechecks them before deletion.
@@ -57,16 +55,10 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var entry = snapshot.Entry;
-                if (!IsPathUnder(entry.Path, target.Path) || ReadIdentity(entry) != snapshot.Identity)
+                if (!IsPathUnder(entry.Path, target.Path))
                     throw new IOException($"Cleanup target changed after preview: {entry.Path}");
-
-                if (entry.Kind == SetupDataResetPreviewItemKind.File)
-                    File.Delete(entry.Path);
-                else
-                {
-                    Directory.Delete(entry.Path);
-                }
-
+                RequirePhysicalPath(entry.Path);
+                SystemFileSystem.InspectSetupEntry(entry, snapshot.Identity);
                 deleted++;
             }
         }
@@ -105,22 +97,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     private static string ReadIdentity(SetupDataResetPreviewItem entry)
     {
         RequirePhysicalPath(entry.Path);
-        if (entry.Kind == SetupDataResetPreviewItemKind.Directory)
-        {
-            var directory = new DirectoryInfo(entry.Path);
-            if (!directory.Exists)
-                throw new IOException($"Cleanup directory changed after preview: {entry.Path}");
-
-            return string.Create(CultureInfo.InvariantCulture,
-                $"{directory.CreationTimeUtc.Ticks}/{(int)directory.Attributes}");
-        }
-
-        var file = new FileInfo(entry.Path);
-        if (!file.Exists)
-            throw new IOException($"Cleanup file changed after preview: {entry.Path}");
-
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{file.CreationTimeUtc.Ticks}/{file.LastWriteTimeUtc.Ticks}/{file.Length}/{(int)file.Attributes}");
+        return SystemFileSystem.InspectSetupEntry(entry);
     }
 
     private static void RequirePhysicalPath(string path)
@@ -320,6 +297,14 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         CancellationToken cancellationToken)
     {
         var entries = new List<SetupDataResetPreviewItem>();
+        var failures = Path.Combine(path, FileSystemJobGroupStore.FailureFolder);
+        if (Directory.Exists(failures))
+        {
+            RequirePhysicalPath(failures);
+            entries.AddRange(PreviewFiles(failures, "*.submission-failure.json", cancellationToken));
+            if (DirectoryContainsOnlyOwnedEntries(failures, entries, cancellationToken))
+                entries.Add(DirectoryEntry(failures));
+        }
         foreach (var directory in Directory.EnumerateDirectories(path))
         {
             cancellationToken.ThrowIfCancellationRequested();

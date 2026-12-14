@@ -16,11 +16,17 @@ public sealed class OrchestratorStatusQueries(
     private readonly Dictionary<string, SpaceSample> _shareSpace = new(StringComparer.OrdinalIgnoreCase);
     private int _shareProbes;
 
-    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken ct) =>
-        (await jobs.ListJobsAsync(ct)).OrderByDescending(job => job.CreatedAt)
-            .Select(job => new JobSummaryDto(job.RunId, job.CreatedAt, job.LastUpdatedAt, job.Status, job.JobFolder,
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken ct)
+    {
+        var results = (await jobs.ListJobsAsync(ct)).ToDictionary(job => job.RunId, job =>
+            new JobSummaryDto(job.RunId, job.CreatedAt, job.LastUpdatedAt, job.Status, job.JobFolder,
                 job.DisplayName, job.JobDefinitionName, control.IsPaused(job.RunId), job.FailedActions,
-                job.VerificationFailedActions, job.JobDefinitionId)).ToArray();
+                job.VerificationFailedActions, job.JobDefinitionId), StringComparer.Ordinal);
+        foreach (var failure in await groups.ListFailuresAsync(ct))
+            results.TryAdd(failure.RunId, new(failure.RunId, failure.FailedAt, failure.FailedAt, JobStatus.Failed,
+                string.Empty, failure.DisplayName, failure.Definition, JobDefinitionId: failure.DefinitionId));
+        return results.Values.OrderByDescending(job => job.CreatedAt).ToArray();
+    }
 
     public async Task<IReadOnlyList<JobGroupSummaryDto>> ListGroupsAsync(CancellationToken ct)
     {
@@ -39,12 +45,21 @@ public sealed class OrchestratorStatusQueries(
     public async Task<JobStatusDto> ReadJobAsync(string runId, CancellationToken ct)
     {
         var now = clock.UtcNow;
-        var metadata = await jobs.ReadMetadataAsync(runId, ct);
+        JobMetadata metadata;
+        try { metadata = await jobs.ReadMetadataAsync(runId, ct); }
+        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
+        {
+            if (await groups.ReadFailureAsync(runId, ct) is not { } failure)
+                throw;
+            return new(runId, JobStatus.Failed, failure.FailedAt, failure.FailedAt, 0, 0, 0, 0, 0, 0, 0, 0,
+                false, false, failure.DisplayName, failure.Definition, JobDefinitionId: failure.DefinitionId,
+                SubmissionFailure: failure.Message);
+        }
         var checkpoint = await jobs.ReadProgressAsync(runId, ct);
         if (checkpoint is not null)
         {
             return ProjectStatus(metadata, checkpoint.TotalActions, checkpoint.Count,
-                checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct)), checkpoint.DestinationRoot);
+                checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct)), checkpoint.DestinationRoots);
         }
 
         RequestProgressRepair(metadata);
@@ -57,14 +72,15 @@ public sealed class OrchestratorStatusQueries(
     }
 
     private JobStatusDto ProjectStatus(
-        JobMetadata metadata, int total, Func<ActionState, int> count, JobExecutionProgressDto? progress, string? destination) =>
+        JobMetadata metadata, int total, Func<ActionState, int> count, JobExecutionProgressDto? progress, string[]? destination) =>
         new(metadata.RunId, metadata.Status, metadata.CreatedAt, metadata.LastUpdatedAt,
             total, count(ActionState.Approved), count(ActionState.CopyingToStaging) + count(ActionState.CopiedToStaging),
             count(ActionState.DestinationVerifying), count(ActionState.Finalized), count(ActionState.Skipped),
             count(ActionState.Failed), count(ActionState.DestinationVerificationFailed), control.IsPaused(metadata.RunId),
             control.IsCancelRequested(metadata.RunId), metadata.DisplayName, metadata.ProfileId,
             progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null },
-            DestinationFreeSpace(destination), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
+            (destination ?? []).DistinctBy(path => Path.GetPathRoot(path), StringComparer.OrdinalIgnoreCase)
+            .SelectMany(DestinationFreeSpace).ToArray(), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
             metadata.JobDefinitionId);
 
     private async Task<JobGroupSummaryDto> ProjectGroupAsync(
@@ -79,10 +95,14 @@ public sealed class OrchestratorStatusQueries(
         foreach (var child in group.Children)
         {
             JobStatus status = JobStatus.Created;
+            string? submissionFailure = null;
             string? folder = null;
             DateTimeOffset? updated = null;
             var failed = 0;
             var verifyFailed = 0;
+            // A worker publishes the job before removing its claim. Sample in that order's reverse
+            // so a handoff between reads cannot briefly mark the child as failed.
+            var pending = summaries?.ContainsKey(child.RunId) != true && queue.HasPendingSubmission(child.RunId);
             try
             {
                 if (summaries?.TryGetValue(child.RunId, out var summary) == true)
@@ -121,8 +141,15 @@ public sealed class OrchestratorStatusQueries(
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                if (queue.HasFailedSubmission(child.RunId))
+                var failure = await groups.ReadFailureAsync(child.RunId, ct);
+                if (failure is not null || queue.HasFailedSubmission(child.RunId) || !pending)
+                {
                     status = JobStatus.Failed;
+                    updated = failure?.FailedAt;
+                    submissionFailure = failure?.Message ?? "No active submission or job was found for this child.";
+                    displayName ??= child.JobName;
+                    jobDefinitionName ??= child.JobDefinitionName;
+                }
                 else if (includeProgress)
                 {
                     if (child.QueuedProgress is { } queued)
@@ -132,7 +159,7 @@ public sealed class OrchestratorStatusQueries(
                 }
             }
             children.Add(new(child.RunId, child.PlanPath, child.FolderPairId, child.DisplayName, status, folder, updated,
-                control.IsPaused(child.RunId), failed, verifyFailed, ControlPhase(child.RunId, status)));
+                control.IsPaused(child.RunId), failed, verifyFailed, ControlPhase(child.RunId, status), submissionFailure));
         }
 
         var active = children.Where(child => !JobStatuses.IsTerminal(child.Status)).ToArray();

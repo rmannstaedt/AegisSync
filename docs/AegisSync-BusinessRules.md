@@ -47,16 +47,19 @@ Filesize-only compare is not an accepted compare mode.
 
 Checksum compare uses content hashes.
 
-### BR-COMPARE-004 - Fast preparation is metadata-only
+### BR-COMPARE-004 - Fast comparison uses metadata
 
-Fast preparation uses metadata only. It must not hash file contents during preparation.
+One-way Fast preparation uses size and modified time without content hashing. Two-way Fast
+classifies changes with the same metadata and gathers checksums for differing files that may
+be written or removed. Execution still requires verified content proof.
 
 ### BR-COMPARE-005 - Checksum preparation hashes only decision-relevant counterparts
 
-Checksum preparation hashes same-size counterpart files when the hash can change the generated
+Ordinary one-way Checksum preparation hashes same-size counterparts when the hash can change the generated
 plan. Missing counterparts and size-different counterparts are already known mismatches and must
 not be hashed during preparation merely to prove that they differ. Same-size counterpart files are
-hashed even when only modified timestamp differs.
+hashed even when only modified timestamp differs. Mirror also hashes destination-only candidates
+for safe removal. Two-way Checksum records the full inventory with hashes.
 
 ### BR-VERIFY-001 - Verification is separate from compare
 
@@ -232,6 +235,10 @@ The **Keep** policy reports destination extras and preserves them. For **Mirror*
 determines which destination-only items the receiving endpoint removes.
 
 ### BR-DELETE-002 - Deletion requires explicit action or configuration
+
+At first submission the saved job and enabled pair must still match the reviewed Mirror policy,
+direction, endpoint roles and roots. A changed definition requires fresh Review. Retrying a
+committed receipt retains its original authority.
 
 Mirror deletion requires the **Mirror** policy and an approved action for the specific
 destination-only path. The receiving endpoint prefers the Recycle Bin and permanently deletes an approved file when recycling is

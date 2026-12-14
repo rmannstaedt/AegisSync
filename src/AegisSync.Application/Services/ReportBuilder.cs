@@ -7,59 +7,57 @@ public sealed class ReportBuilder
 
     public ReportBuilder(IClock clock) => _clock = clock;
 
-    public async Task<RunReport> BuildAsync(JobHandle job, CancellationToken cancellationToken = default)
+    public async Task<RunReport> BuildAsync(JobHandle job, CancellationToken cancellationToken = default) =>
+        (await BuildSnapshotAsync(job, cancellationToken)).Report;
+
+    internal async Task<(IReadOnlyList<ActionCurrentState> States, RunReport Report)> BuildSnapshotAsync(
+        JobHandle job, CancellationToken cancellationToken, PerformanceObservationBuilder.Accumulator? timing = null)
     {
-        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
-        var stateByActionId = states.ToDictionary(s => s.ActionId);
-
-        // Merge every event's Details into a per-action accumulator so a value recorded earlier
-        // (e.g., stagingHash on CopiedToStaging) is preserved even when a later event in the
-        // same action carries no details.
-        var detailsByActionId = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-        var latestEventByActionId = new Dictionary<string, ActionEvent>(StringComparer.Ordinal);
-        await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
-        {
-            latestEventByActionId[ev.ActionId] = ev;
-            if (ev.Details is null) continue;
-            if (!detailsByActionId.TryGetValue(ev.ActionId, out var acc))
-            {
-                acc = new Dictionary<string, string>(StringComparer.Ordinal);
-                detailsByActionId[ev.ActionId] = acc;
-            }
-            foreach (var kv in ev.Details)
-                acc[kv.Key] = kv.Value;
-        }
-
-        var entries = new List<ActionReportEntry>();
+        var rows = new Dictionary<string, Row>(job.Plan.Actions.Count, StringComparer.Ordinal);
         foreach (var action in job.Plan.Actions)
         {
-            var current = stateByActionId.TryGetValue(action.ActionId, out var s)
-                ? s
-                : new ActionCurrentState { ActionId = action.ActionId, State = ActionState.Approved };
+            cancellationToken.ThrowIfCancellationRequested();
+            rows.Add(action.ActionId, new Row());
+        }
 
-            detailsByActionId.TryGetValue(action.ActionId, out var details);
-            latestEventByActionId.TryGetValue(action.ActionId, out var latestEvent);
-            string? actualHash = details?.GetValueOrDefault("actualHash");
-            string? failedPayloadPath = details?.GetValueOrDefault("failedPayloadPath");
-            if (string.IsNullOrEmpty(actualHash)) actualHash = null;
-            if (string.IsNullOrEmpty(failedPayloadPath)) failedPayloadPath = null;
+        // The current-state file and both reports must describe the same prefix of the journal.
+        await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
+        {
+            timing?.Observe(ev);
+            if (!CurrentStateReplay.IsReplayable(ev) || !rows.TryGetValue(ev.ActionId, out var row))
+                continue;
+            row.Observe(ev);
+        }
 
+        var states = new List<ActionCurrentState>(rows.Count);
+        var entries = new List<ActionReportEntry>(rows.Count);
+        foreach (var action in job.Plan.Actions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = rows[action.ActionId];
+            var current = new ActionCurrentState
+            {
+                ActionId = action.ActionId, State = row.State,
+                LastMessage = row.Message, LastTransitionAt = row.Timestamp
+            };
+            states.Add(current);
             entries.Add(new ActionReportEntry
             {
                 ActionId = action.ActionId,
-                Timestamp = latestEvent?.Timestamp,
+                Timestamp = row.Timestamp,
                 RelativePath = action.RelativePath.Value,
                 Type = action.Type,
                 Reason = action.Reason,
                 Approval = action.Approval,
                 FinalState = current.State,
                 SourceSide = action.TwoWayReview?.SourceSide,
-                Message = latestEvent?.Message ?? current.LastMessage,
-                ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum : action.ExpectedChecksum,
-                ActualChecksum = actualHash,
-                FailedPayloadPath = failedPayloadPath,
-                MirrorHoldingPath = details?.GetValueOrDefault("mirrorHoldingPath"),
-                MirrorRetainedParent = details?.ContainsKey("mirrorRetainedParent") == true
+                Message = current.LastMessage,
+                ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum :
+                    action.ExpectedChecksum ?? row.Expected,
+                ActualChecksum = row.Actual,
+                FailedPayloadPath = row.FailedPath,
+                MirrorHoldingPath = row.HoldingPath,
+                MirrorRetainedParent = row.RetainedParent
             });
         }
 
@@ -74,7 +72,7 @@ public sealed class ReportBuilder
                                           && e.FinalState == ActionState.Finalized)
         };
 
-        return new RunReport
+        return (states, new RunReport
         {
             RunId = job.Metadata.RunId,
             GeneratedAt = _clock.UtcNow,
@@ -83,33 +81,54 @@ public sealed class ReportBuilder
             LeftRoot = job.Plan.LeftRoot,
             RightRoot = job.Plan.RightRoot,
             Summary = summary,
-            Topology = BuildTopology(detailsByActionId),
+            Topology = new RunReportTopology
+            {
+                CoordinatorRole = job.Metadata.Owner == JobOwner.Diagnostic ? "CLI" : "Orchestrator",
+                ExecutionModel = job.Metadata.Owner == JobOwner.Diagnostic ? "LocalDiagnostic" : "EndpointCoordinated",
+                SourceEndpointIds = Endpoints(rows.Values.Select(row => row.Source)),
+                DestinationEndpointIds = Endpoints(rows.Values.Select(row => row.Destination))
+            },
             Actions = entries
-        };
+        });
     }
 
-    private static RunReportTopology BuildTopology(
-        IReadOnlyDictionary<string, Dictionary<string, string>> detailsByActionId)
+    private static string[] Endpoints(IEnumerable<string?> names) => names.OfType<string>()
+        .Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    // Retain only fields that can reach the report, including proof from earlier transitions.
+    private sealed class Row
     {
-        var sourceEndpoints = DistinctDetailValues(detailsByActionId, "sourceEndpointId");
-        var destinationEndpoints = DistinctDetailValues(detailsByActionId, "destinationEndpointId");
-        return new RunReportTopology
-        {
-            CoordinatorRole = "Orchestrator",
-            ExecutionModel = "EndpointCoordinated",
-            SourceEndpointIds = sourceEndpoints,
-            DestinationEndpointIds = destinationEndpoints
-        };
-    }
+        public ActionState State { get; private set; } = ActionState.Approved;
+        public DateTimeOffset? Timestamp { get; private set; }
+        public string? Message { get; private set; }
+        public string? Expected { get; private set; }
+        public string? Actual { get; private set; }
+        public string? FailedPath { get; private set; }
+        public string? HoldingPath { get; private set; }
+        public bool RetainedParent { get; private set; }
+        public string? Source { get; private set; }
+        public string? Destination { get; private set; }
 
-    private static IReadOnlyList<string> DistinctDetailValues(
-        IReadOnlyDictionary<string, Dictionary<string, string>> detailsByActionId,
-        string key) =>
-        detailsByActionId.Values
-            .Select(details => details.TryGetValue(key, out var value) ? value : null)
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(value => value!)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(value => value, StringComparer.Ordinal)
-            .ToArray();
+        public void Observe(ActionEvent ev)
+        {
+            State = ev.ToState;
+            Timestamp = ev.Timestamp;
+            Message = ev.Message;
+            if (ev.Details is not { } details)
+                return;
+            foreach (var (key, value) in details)
+            {
+                switch (key)
+                {
+                    case "expectedHash": Expected = string.IsNullOrEmpty(value) ? null : value; break;
+                    case "actualHash": Actual = string.IsNullOrEmpty(value) ? null : value; break;
+                    case "failedPayloadPath": FailedPath = string.IsNullOrEmpty(value) ? null : value; break;
+                    case "mirrorHoldingPath": HoldingPath = value; break;
+                    case "mirrorRetainedParent": RetainedParent = true; break;
+                    case "sourceEndpointId": Source = value; break;
+                    case "destinationEndpointId": Destination = value; break;
+                }
+            }
+        }
+    }
 }

@@ -449,6 +449,7 @@ public sealed record EndpointWorkItemState
     public string? CompletionMessage { get; init; }
     public string? SourceProofPath { get; init; }
     public string? StagedPayloadPath { get; init; }
+    public string? FailedPayloadPath { get; init; }
     public string? FinalDestinationPath { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }
@@ -570,6 +571,7 @@ public sealed record EndpointWorkResultItem
     public EndpointFailureKind? FailureKind { get; init; }
     public string? Message { get; init; }
     public string? StagedPayloadPath { get; init; }
+    public string? FailedPayloadPath { get; init; }
     public string? DestinationPath { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }

@@ -1,7 +1,7 @@
 namespace AegisSync.Infrastructure;
 
 // Publishes signed execution batches and reads endpoint evidence through the work spools.
-public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient
+public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient, IJobOperationCache
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
     private readonly JsonEndpointWorkArtifactStore _artifactStore;
@@ -25,6 +25,13 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
         _availability = availability;
+    }
+
+    public void ReleaseSettledRun(string runId)
+    {
+        foreach (var entry in _operations)
+            if (entry.Value.RunId == runId)
+                _operations.TryRemove(entry);
     }
 
     public async Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request,
@@ -589,7 +596,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 continue;
             }
 
-            if (state is not { Status: EndpointWorkItemStatus.Succeeded }
+            if (state is not { Status: EndpointWorkItemStatus.Succeeded, AttemptCount: >= 0 and < 3 }
+                || !string.Equals(state.StagedPayloadPath, item.StagedPayloadPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(state.SourceProofPath, item.SourceProofPath, StringComparison.OrdinalIgnoreCase)
                 || !EndpointCompletionEvidence.MatchesIdentity(
                     state, operation.OperationId, operation.TargetEndpointId, operation.RunId, item.ActionId,
                     item.RelativePath.Value, item.SourceSide)
@@ -936,7 +945,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             item.ActualChecksum,
             item.ChecksumAlgorithm,
             item.FinalSizeBytes,
-            item.Message);
+            item.Message,
+            item.FailedPayloadPath);
     }
 
     private static RelativeFilePath ReadObservedPath(OperationRecord operation, string path, string? actionId) =>
@@ -952,9 +962,10 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
     private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResultItem item) =>
         operation.OperationKind == EndpointOperationKind.DestinationVerifyFinalizeBatch &&
-        !string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
-        !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
-        !string.Equals(item.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase);
+        (item.FailureKind == EndpointFailureKind.PayloadVerificationFailed ||
+         !string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
+         !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
+         !string.Equals(item.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase));
 
     // Stores durable operation fields for later lookup or recovery.
     private sealed record OperationRecord(

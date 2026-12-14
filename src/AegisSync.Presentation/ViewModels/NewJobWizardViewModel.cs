@@ -1187,25 +1187,22 @@ public partial class NewJobWizardViewModel : ObservableObject
                 return;
             }
 
-            JobName = definition.DisplayName;
-            _currentJobDefinitionName = string.IsNullOrWhiteSpace(definition.JobDefinitionName)
-                ? CreateJobDefinitionStorageName(definition.DisplayName)
-                : definition.JobDefinitionName;
-            _currentJobDefinitionId = definition.JobDefinitionId;
-
-            var pairs = definition.FolderPairs
-                .Where(p => p.IsEnabled)
-                .Select(ToWizardPair)
-                .ToArray();
-            if (pairs.Length == 0)
+            if (string.IsNullOrWhiteSpace(definition.JobDefinitionId))
             {
-                WizardStatusText = $"Run '{runId}' did not contain any enabled folder pairs.";
+                WizardStatusText = "This run has no unique saved job. Select a saved job in Jobs to run it.";
                 return;
             }
 
-            PairsStep.LoadPairs(pairs);
-            _backFromFirstPrepareReturnsToJobs = true;
-            await StartPreparedRunAsync(saveDefinition: false, ct);
+            var profiles = await _client.ListProfilesAsync(ct);
+            if (revision != _draftRevision)
+                return;
+            var matches = profiles.Where(profile => profile.Id == definition.JobDefinitionId).ToArray();
+            if (matches.Length != 1)
+            {
+                WizardStatusText = "The original saved job is missing or ambiguous. Select a saved job in Jobs.";
+                return;
+            }
+            await StartRunFromProfileAsync(matches[0], ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -1215,6 +1212,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         finally
         {
+            if (revision == _draftRevision)
+                IsPreparingPlanReview = false;
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
@@ -1746,6 +1745,11 @@ public partial class NewJobWizardViewModel : ObservableObject
             if (profile is null)
             {
                 PairsStep.SetProfileError($"Job definition '{summary.Name}' was not found.");
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(summary.Id) && profile.Id != summary.Id)
+            {
+                PairsStep.SetProfileError("The saved job changed while it was loading. Refresh Jobs and try again.");
                 return;
             }
             if (profile.FolderPairs.Count == 0)

@@ -75,6 +75,9 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             RightEndpointId = rightEndpointId,
             EndpointPathRevision = ReadNullableString(root, "endpointPathRevision"),
             JobDefinitionId = ReadNullableString(root, "jobDefinitionId"),
+            ReviewedFolderPairId = ReadNullableString(root, "reviewedFolderPairId"),
+            ReviewedDeletePolicy = ReadNullableString(root, "reviewedDeletePolicy") is { } policy
+                ? StrictEnumParser.Parse<DeletePolicy>(policy, "reviewedDeletePolicy") : null,
             SyncMode = mode,
             CompareMode = StrictEnumParser.Parse<CompareMode>(root.GetProperty("compareMode").GetString(), "compareMode"),
             GeneratedAt = root.GetProperty("generatedAt").GetDateTimeOffset(),

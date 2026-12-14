@@ -4,7 +4,7 @@
 - **Created and updated** 2026-12-14.
 - **Owner** Franz Ruben Mannstaedt sets deployment requirements. Codex prepares the implementation and verification.
 - **Next stage** Verify install, service lifecycle, and removal on a disposable Windows installation.
-  Use the 0.95 beta kit `20261214T085350Z-7bcc3530` on both hosts.
+  Use the same 0.96 beta kit on both hosts.
 
 ## Goal and scope
 

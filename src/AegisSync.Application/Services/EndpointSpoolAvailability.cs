@@ -10,6 +10,12 @@ public sealed class EndpointSpoolAvailability(TimeProvider? timeProvider = null)
     public void Set(string root, bool reachable) => _ready[root] = (reachable, _clock.GetTimestamp());
     public bool CanAccess(string root) => _ready.TryGetValue(root, out var ready) && ready.Reachable;
 
+    public void RequireAccess(string root)
+    {
+        if (!CanAccess(root))
+            throw new IOException("Endpoint storage is unavailable or awaiting writer approval.");
+    }
+
     public IReadOnlyDictionary<string, string> Snapshot(EndpointJobRootMap roots) =>
         roots.RootsByEndpointId.ToDictionary(pair => pair.Key,
             pair => _ready.TryGetValue(pair.Value, out var ready)

@@ -95,5 +95,26 @@ public sealed class RunPreparationViewModelSmokeTests
         var reportPath = Path.Combine(harness.OrchestratorJobs, run.RunId, "reports", "report.json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath, ct));
         Assert.False(string.IsNullOrWhiteSpace(report.RootElement.GetProperty("baselineGeneration").GetString()));
+
+        await JobsViewDefinitionTests.RunOnStaThreadAsync(async () =>
+        {
+            var details = new JobDetailsViewModel(client);
+            var view = new Views.JobsView { DataContext = new JobsListViewModel(client, details) };
+            var button = Assert.IsType<System.Windows.Controls.Button>(view.FindName("RunAgainButton"));
+            await details.LoadGroupAsync(submission.GroupId, ct);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.Equal(System.Windows.Visibility.Visible, button.Visibility);
+            Assert.Same(details.RunAgainCommand, button.Command);
+            Assert.True(button.IsEnabled);
+            string? selected = null;
+            details.RunAgainRequested += (_, id) => selected = id;
+            await details.RunAgainCommand.ExecuteAsync(null);
+            Assert.Equal(submission.GroupId, selected);
+            var next = new NewJobWizardViewModel(client);
+            await next.LoadJobDefinitionAsync(selected!, ct);
+            Assert.Equal(WizardStep.PlanReview, next.CurrentStep);
+            Assert.Single(next.PairsStep.JobPairs);
+            Assert.Null(next.LastSubmittedRunId);
+        });
     }
 }

@@ -82,13 +82,16 @@ public sealed class TwoWayServiceTests
         Assert.Equal(64, Assert.Single(manifest.Entries).Checksum!.Length);
     }
 
-    [Fact]
-    public async Task RootRemovalCanRestoreOneFileThenRemoveAndRecreateTheConfiguredRoot()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RootRemovalCanRestoreOneFileThenRemoveAndRecreateTheConfiguredRoot(bool swapBeforeSettlement)
     {
         using var limit = Deadline();
         var ct = limit.Token;
         using var roots = new TempDirectory();
-        await using var host = await StartAsync();
+        PublicationInterruptingStore? fault = null;
+        await using var host = await StartAsync(store => fault = new(store));
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var pair = await SavePairAsync(host, roots.Root, ct);
         await PutBothAsync(pair, "sub/restore.txt", "keep", ct);
@@ -123,7 +126,23 @@ public sealed class TwoWayServiceTests
         Directory.CreateDirectory(pair.RightPath);
         var empty = await PrepareAsync(client, pair, ct);
         Assert.Equal("CreateDirectory", Assert.Single(empty.Actions).Type);
+        var head = Assert.Single(Directory.GetFiles(host.JobsRoot, "current.json", SearchOption.AllDirectories));
+        var previous = await File.ReadAllTextAsync(head, ct);
+        if (swapBeforeSettlement)
+            fault!.BeforeSettlement = () =>
+            {
+                Directory.Move(pair.LeftPath, pair.LeftPath + "-original");
+                Directory.CreateDirectory(pair.LeftPath);
+            };
         var recreated = await RunAsync(host, client, pair, empty, ct);
+        if (swapBeforeSettlement)
+        {
+            Assert.Equal("Failed", recreated.GetProperty("terminalStatus").GetString());
+            Assert.Equal(previous, await File.ReadAllTextAsync(head, ct));
+            Assert.True(Directory.Exists(pair.LeftPath + "-original"));
+            Assert.Empty(Directory.GetFileSystemEntries(pair.LeftPath));
+            return;
+        }
         AssertCompleted(recreated);
         Assert.Empty(Directory.GetFileSystemEntries(pair.LeftPath));
         Assert.Empty(Directory.GetFileSystemEntries(pair.RightPath));
@@ -204,7 +223,7 @@ public sealed class TwoWayServiceTests
         var workspace = new WizardWorkspaceOptions(host.JobsRoot, host.ScratchFolder, spools);
         var manifests = new JsonlManifestReader();
         var verification = new TwoWayRunVerification(new FileTwoWayBaselineStore(host.JobsRoot), new NoNewVerification(),
-            new EndpointManifestImporter(manifests, new JsonlManifestWriter(), fs, workspace, clock), manifests, workspace, fs);
+            new EndpointManifestImporter(manifests, new JsonlManifestWriter(), fs, workspace, clock), workspace, fs);
         var recovery = new OrchestratorJobRecoveryService(host.JobStore, new NoNewVerification(),
             new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools),
             clock, new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(), twoWayVerification: verification);
@@ -320,7 +339,14 @@ public sealed class TwoWayServiceTests
         public Task<TwoWaySnapshot?> ReadCurrentAsync(TwoWayPairBinding pair, CancellationToken ct) => real.ReadCurrentAsync(pair, ct);
         public Task<TwoWaySnapshot> ReadReviewAsync(string id, CancellationToken ct) => real.ReadReviewAsync(id, ct);
         public Task SaveReviewAsync(TwoWaySnapshot snapshot, CancellationToken ct) => real.SaveReviewAsync(snapshot, ct);
-        public Task<TwoWaySnapshot?> FindSettlementAsync(string id, CancellationToken ct) => real.FindSettlementAsync(id, ct);
+        public Action? BeforeSettlement { get; set; }
+        public Task<TwoWaySnapshot?> FindSettlementAsync(string id, CancellationToken ct)
+        {
+            var callback = BeforeSettlement;
+            BeforeSettlement = null;
+            callback?.Invoke();
+            return real.FindSettlementAsync(id, ct);
+        }
         public Task SaveSettlementAsync(TwoWaySnapshot snapshot, CancellationToken ct) => real.SaveSettlementAsync(snapshot, ct);
 
         public Task PublishAsync(TwoWaySnapshot settled, CancellationToken ct)

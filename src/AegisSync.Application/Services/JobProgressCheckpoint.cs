@@ -2,11 +2,11 @@ namespace AegisSync.Application;
 
 // Caches the current journal position and execution aggregates for bounded status reads.
 public sealed record JobProgressCheckpoint(
-    int Version, long Position, int TotalActions, int[] Counts, string DestinationRoot,
+    int Version, long Position, int TotalActions, int[] Counts, string[] DestinationRoots,
     JobPhaseCheckpoint Copy, JobPhaseCheckpoint Verify, DateTimeOffset? LastSampleAt, string? JobFolder = null,
     PerformanceHistoryKey? HistoryKey = null, bool UseAdaptiveEta = false)
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
     public int Count(ActionState state) => Counts[(int)state];
 
     public JobExecutionProgressDto ToProgress(DateTimeOffset now, PerformanceHistoryRecord? history = null)
@@ -90,7 +90,11 @@ public sealed record JobProgressCheckpoint(
         counts[(int)ActionState.Approved] = plan.Actions.Count;
         var backlog = MeasureBacklog(plan);
         var phase = new JobPhaseCheckpoint(backlog.Bytes, 0, 0, null, Backlog: backlog, PlannedWork: backlog);
-        return new(CurrentVersion, 0, plan.Actions.Count, counts, plan.RightRoot,
+        var receivers = plan.Actions.Where(PlanExecutionAdmission.IsApprovedWrite)
+            .Select(action => plan.SyncMode == SyncMode.TwoWay ? action.TwoWayReview?.SourceSide : plan.SourceSide)
+            .OfType<EndpointSide>().Distinct()
+            .Select(source => TwoWayOperations.RootFor(plan, source.Opposite())).ToArray();
+        return new(CurrentVersion, 0, plan.Actions.Count, counts, receivers,
             phase, phase, null);
     }
 

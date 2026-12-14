@@ -34,6 +34,10 @@ public interface IJobStore
 
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
 
+    // Includes settlements after the capacity probe. A display listing may silently omit unreadable jobs.
+    Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
+        throw new NotSupportedException("Admission requires complete reservation inspection.");
+
     // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
@@ -86,6 +90,10 @@ public interface IJobStore
         string reportFileName,
         string content,
         CancellationToken cancellationToken = default);
+
+    Task WriteReportAsync(JobHandle job, string reportFileName, RunReport report,
+        IRunReportWriter writer, CancellationToken cancellationToken) =>
+        WriteReportAsync(job, reportFileName, writer.Render(report), cancellationToken);
 
     /// <summary>Open the Markdown for the published completion revision. The caller owns the stream.</summary>
     Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken) =>

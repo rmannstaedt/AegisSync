@@ -277,6 +277,45 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.False(Directory.Exists(root));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacedObjectWithIdenticalMetadataSurvivesCleanup(bool directory)
+    {
+        var path = Path.Combine(_dir.Root, directory ? "failed-submissions" : "test.submit.json");
+        var saved = Path.Combine(_dir.Root, "saved");
+        var cleaner = new FileSystemSetupDataCleaner();
+        var target = new SetupDataResetCleanupTarget("Queue", _dir.Root,
+            SetupDataResetTargetKind.SubmitQueue, SetupDataResetCleanupMode.OwnedArtifactsOnly);
+        if (directory)
+            Directory.CreateDirectory(path);
+        else
+            await File.WriteAllTextAsync(path, "old");
+        var preview = await cleaner.PreviewAsync(target);
+        var created = File.GetCreationTimeUtc(path);
+        var modified = File.GetLastWriteTimeUtc(path);
+        if (directory)
+        {
+            Directory.Move(path, saved);
+            Directory.CreateDirectory(path);
+            Directory.SetCreationTimeUtc(path, created);
+        }
+        else
+        {
+            File.Move(path, saved);
+            await File.WriteAllTextAsync(path, "new");
+            File.SetCreationTimeUtc(path, created);
+            File.SetLastWriteTimeUtc(path, modified);
+        }
+
+        Assert.NotEqual(Assert.Single(preview.Snapshot!).Identity,
+            Assert.Single((await cleaner.PreviewAsync(target)).Snapshot!).Identity);
+        var result = await cleaner.CleanAsync(target, preview);
+        Assert.Equal(SetupDataResetPathStatus.Rejected, result.Status);
+        Assert.Equal(0, result.DeletedEntries);
+        Assert.True(Path.Exists(path));
+    }
+
     [Fact]
     public async Task CleanAsync_AFileAddedAfterConfirmationSurvivesDirectoryCleanup()
     {

@@ -8,29 +8,28 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
     private readonly IFileSystem _fileSystem;
     private readonly WizardWorkspaceOptions _workspace;
     private readonly IClock _clock;
+    private readonly EndpointSpoolAvailability? _availability;
 
     public EndpointManifestImporter(
         IManifestReader reader,
         IManifestWriter writer,
         IFileSystem fileSystem,
         WizardWorkspaceOptions workspace,
-        IClock clock)
+        IClock clock, EndpointSpoolAvailability? availability = null)
     {
         _reader = reader;
         _writer = writer;
         _fileSystem = fileSystem;
         _workspace = workspace;
         _clock = clock;
+        _availability = availability;
     }
 
     public async Task<EndpointManifestImportResult> ImportManifestAsync(
         EndpointManifestResult manifest,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(manifest.ManifestPath);
-
-        var document = await _reader.ReadAsync(manifest.ManifestPath, cancellationToken);
-        ValidateManifest(manifest, document);
+        var document = await ReadVerifiedAsync(manifest, cancellationToken);
 
         var scratch = _workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
@@ -66,12 +65,30 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
             document.Entries.Sum(entry => entry.SizeBytes));
     }
 
+    public async Task<ManifestDocument> ReadVerifiedAsync(EndpointManifestResult manifest, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(manifest.ManifestPath);
+        var spool = _availability is null ? null : _workspace.EndpointJobRoots.GetRequired(manifest.EndpointId);
+        if (spool is not null)
+        {
+            _availability!.RequireAccess(spool);
+            var expected = EndpointJobLayout.CompletedEndpointWorkManifestPath(spool, manifest.OperationId.Value);
+            if (!string.Equals(Path.GetFullPath(manifest.ManifestPath), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Unexpected endpoint manifest location.");
+        }
+        var document = await _reader.ReadAsync(manifest.ManifestPath, ct);
+        if (spool is not null)
+            _availability!.RequireAccess(spool);
+        ValidateManifest(manifest, document);
+        return document;
+    }
+
     private static void ValidateManifest(
         EndpointManifestResult manifest,
         ManifestDocument document)
     {
-        if (document.Header.ObservedRoot is not null && document.Header.RunId != manifest.OperationId.Value)
-            throw new InvalidDataException("The verified root observation belongs to a different endpoint operation.");
+        if (document.Header.RunId != manifest.OperationId.Value)
+            throw new InvalidDataException("The endpoint manifest belongs to a different endpoint operation.");
         if (!string.Equals(document.Header.FolderPairId, manifest.FolderPairId, StringComparison.Ordinal))
         {
             throw new InvalidDataException(

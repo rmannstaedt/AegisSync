@@ -81,6 +81,11 @@ public sealed class OrchestratorControlDelivery(
                 metadata = null;
             }
 
+            // Missing routing evidence is not an acknowledgement from either running endpoint.
+            if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running,
+                PendingCompletion: null, ExecutionDispatchProof: null })
+                return;
+
             if (metadata is null || metadata.Owner != JobOwner.Orchestrator || JobStatuses.IsTerminal(metadata.Status) ||
                 metadata.PendingCompletion is not null ||
                 metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 } proof)

@@ -79,6 +79,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             RightRoot = binding.RightPath,
             EndpointPathRevision = binding.EndpointPathRevision.Length == 0 ? null : binding.EndpointPathRevision,
             JobDefinitionId = binding.JobDefinitionId,
+            ReviewedFolderPairId = binding.FolderPairId,
             CompareMode = _metadata.CompareMode,
             SyncMode = SyncMode.TwoWay,
             GeneratedAt = _metadata.CapturedAt,

@@ -2,12 +2,18 @@
 
 ## Current Objective
 
-Phase 14 implementation is complete. Use 0.95 beta acceptance build `20261214T085350Z-7bcc3530`
-on both machines. [Operator guide](../../docs/AegisSync-Operations.md) ·
-[14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md).
-The local Release suite passed 1,240 tests with seven skips. Both isolated service smokes
-passed separately. Restarting the published Orchestrator console process recovered a malformed
-claim. Installed service lifecycle and FIREBIRD/AEGIS acceptance still require the target hosts.
+[Phase 15B implementation](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md) is complete.
+Use the same 0.96 beta Windows x64 acceptance kit on both machines. Verify the setup against its
+SHA-256 sidecar. Follow the [acceptance checklist](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md#final-user-test-instructions) using the new kit’s build ID and hash.
+The Release build was clean. 1,289 standard tests and six opt-in checks passed. Two interactive
+desktop tests, installed service lifecycle, actual SMB accounts, restart and sustained throughput
+on FIREBIRD and AEGIS still require acceptance. Preserve evidence and drain jobs before replacing roles.
+When a running job loses its dispatch proof, new reservations may be blocked even for unrelated
+work. Preserve the job and endpoint spools until the original evidence is available. See the
+[recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#5-orchestrator-recovery).
+
+[Operator guide](../../docs/AegisSync-Operations.md) ·
+[14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md)
 
 Phase 11 right-to-left implementation is complete. Keep and Mirror, direction-aware staging and
 control, Review, and local CLI execution passed the Release build and the 1,191-test standard
@@ -16,7 +22,7 @@ suite with six opt-in skips. The owner deferred live acceptance. Use the
 
 Phases 12 and 13 implement verified baseline capture, three-way Review, and signed two-way execution.
 Review can approve removal or recreation of a configured root while the saved pair remains in the job.
-Live acceptance on FIREBIRD and AEGIS remains pending. Use the current Phase 14 installer candidate for the
+Live acceptance on FIREBIRD and AEGIS remains pending. Use the current Phase 15B installer candidate for the
 separate-machine checks. [Two-way acceptance instructions](../implementation-plans/completed/2026-12-14-two-way-sync.md#final-user-test-instructions)
 
 The architecture hardening and adaptive progress plan is complete and archived at
@@ -38,7 +44,7 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-The current application version is **0.95 beta** (`0.95.0-beta` package metadata).
+The current application version is **0.96 beta** (`0.96.0-beta` package metadata).
 
 ## Architecture State
 
@@ -159,7 +165,7 @@ no build was required for the documentation edits themselves.
   acceptance remains pending.
 - Two-way sync requires matching Orchestrator and endpoint builds. Actual separate-host storage,
   Recycle Bin behavior under the endpoint account, and process restart acceptance remain pending.
-- The Phase 14A installer candidate and operator guide are available. Live installation, Windows
+- The Phase 15B installer candidate and operator guide are available. Live installation, Windows
   service restart, and removal verification remain pending.
 - Restart running app/service processes after code changes before judging UI behavior; several
   issues during testing were stale-binary observations.

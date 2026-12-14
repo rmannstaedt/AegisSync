@@ -32,6 +32,8 @@ public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore gr
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
+                if (await groups.ReadFailureAsync(child.RunId, ct) is not null)
+                    continue;
                 // A queued child must observe the same command when the Orchestrator claims it.
             }
             targets.Add(child.RunId);

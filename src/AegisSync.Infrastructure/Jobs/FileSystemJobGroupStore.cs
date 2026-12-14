@@ -110,6 +110,57 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         return groups;
     }
 
+    private const string FailureSuffix = ".submission-failure.json";
+    internal const string FailureFolder = ".failed-submissions";
+
+    private string FailurePath(string runId) =>
+        Path.Combine(_root, FailureFolder, EndpointJobLayout.EnsureSafeSegment(runId) + FailureSuffix);
+
+    public async Task RecordFailureAsync(SubmissionFailure failure, CancellationToken ct)
+    {
+        if (await ReadFailureAsync(failure.RunId, ct) is not null)
+            return;
+        // The envelope can be unreadable. Use the committed membership for display metadata.
+        var child = (await ListAsync(ct)).SelectMany(g => g.Children)
+            .FirstOrDefault(c => c.RunId == failure.RunId);
+        await WriteJsonAtomicallyAsync(FailurePath(failure.RunId), failure with
+        {
+            DisplayName = child?.JobName ?? child?.DisplayName,
+            Definition = child?.JobDefinitionName,
+            DefinitionId = child?.JobDefinitionId
+        }, ct);
+    }
+
+    public async Task<SubmissionFailure?> ReadFailureAsync(string runId, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = OpenReadCooperatively(FailurePath(runId));
+            var failure = await JsonSerializer.DeserializeAsync<SubmissionFailure>(stream, Options, ct);
+            if (failure?.RunId != runId || failure.FailedAt == default || string.IsNullOrWhiteSpace(failure.Message))
+                throw new InvalidDataException("Invalid retained submission failure.");
+            return failure;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<IReadOnlyList<SubmissionFailure>> ListFailuresAsync(CancellationToken ct)
+    {
+        var folder = Path.Combine(_root, FailureFolder);
+        var results = new List<SubmissionFailure>();
+        if (Directory.Exists(folder))
+            foreach (var path in Directory.EnumerateFiles(folder, "*" + FailureSuffix))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (await ReadFailureAsync(Path.GetFileName(path)[..^FailureSuffix.Length], ct) is { } failure)
+                    results.Add(failure);
+            }
+        return results;
+    }
+
     private string GroupFolder(string groupId) => Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(groupId));
 
     private static async Task<JobGroupRecord> ReadAsync(string folder, string path, CancellationToken ct)

@@ -364,7 +364,8 @@ public sealed record EndpointExecutionItemStatus(
     string? ActualChecksum = null,
     string? ChecksumAlgorithm = null,
     long? FinalSizeBytes = null,
-    string? Message = null)
+    string? Message = null,
+    string? FailedPayloadPath = null)
 {
     public EndpointExecutionItemStatus Validate()
     {

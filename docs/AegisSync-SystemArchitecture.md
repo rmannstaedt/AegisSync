@@ -149,8 +149,8 @@ schema 3 for this workflow. Existing one-way plans and work continue to use sche
    folder. It publishes the same signed requests to
    `<endpoint-root>\incoming\<operationId>.endpoint-work.json` before execution depends on the
    orchestrator staying online.
-4. Endpoint validates the request schema, signature, endpoint id, operation shape, and path policy.
-5. Endpoint claims the request into `working`.
+4. Endpoint claims the queue file into `working`. This only establishes queue ownership.
+5. Endpoint validates the schema, signature, endpoint ID, operation shape and path policy before payload work.
 6. Endpoint writes batch progress, activity, and per-item state to `working`.
 7. Endpoint performs local work autonomously:
    - source proof and metadata/hash evidence for source-side work, reusing approved preparation
@@ -294,6 +294,11 @@ The source endpoint pins its write path into staging. The receiving endpoint pin
 parents in its own namespace during commit. Deployments can configure staging per receiving endpoint
 and map paths into each process's namespace. Use a consistent UNC address for the same shared storage.
 
+Admission and startup use strict job inspection. The tolerant history listing cannot establish
+that no reservations exist. Incomplete evidence blocks new writing work and triggers a startup
+retry. Preparation, import, deep verification and settlement honor the same monitored spool
+approval as execution. Manifest operation IDs must match their result descriptors.
+
 The admission gate also reconciles destination capacity against reservations in existing dispatch
 proofs. The Orchestrator probes capacity before entering the gate and accounts for runs that may
 have written bytes since the probe. It combines work on the same resolved storage volume and
@@ -311,6 +316,11 @@ Each loop keeps waiting identities ahead of retries and new arrivals, drops vani
 and excludes active identities. A queue file is only a candidate. The claim still checks the
 committed group receipt under the work gate. On a submission directory I/O or access failure
 the worker retries with delays from two to 32 seconds. Observation runs independently.
+Managed two-way observations return pending when an endpoint has no terminal result. Validated
+observations are read directly without creating scratch copies per poll. Large pending runs sample
+the approved routes between full reconciliation passes. Terminal metadata publication releases
+the client's per-run operation registrations.
+
 The in-memory ordering resets on restart. The durable queue, job records and endpoint proofs
 remain authoritative.
 

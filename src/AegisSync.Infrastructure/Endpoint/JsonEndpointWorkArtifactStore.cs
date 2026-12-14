@@ -229,10 +229,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         string path,
         CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path))
-            return null;
-
-        return await ReadItemStateAsync(path, cancellationToken);
+        try { return await ReadItemStateAsync(path, cancellationToken); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     public async Task<IReadOnlyList<EndpointWorkItemState>> ReadItemStatesAsync(
@@ -264,10 +263,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         string path,
         CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(path))
-            return null;
-
-        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        // Access or sharing failures cannot prove that the receiver has no handoff.
+        JsonDocument proof;
+        try { proof = await ReadDocumentAsync(path, cancellationToken); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        using var doc = proof;
         var root = doc.RootElement;
         EnsureSchema(root, "Endpoint source proof");
 
@@ -345,6 +346,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             CompletionMessage = ReadNullableString(root, "completionMessage"),
             SourceProofPath = ReadNullableString(root, "sourceProofPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
+            FailedPayloadPath = ReadNullableString(root, "failedPayloadPath"),
             FinalDestinationPath = ReadNullableString(root, "finalDestinationPath"),
             ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
             ActualChecksum = ReadNullableString(root, "actualChecksum"),
@@ -585,6 +587,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FailureKind = ReadNullableEnum<EndpointFailureKind>(item, "failureKind"),
             Message = ReadNullableString(item, "message"),
             StagedPayloadPath = ReadNullableString(item, "stagedPayloadPath"),
+            FailedPayloadPath = ReadNullableString(item, "failedPayloadPath"),
             DestinationPath = ReadNullableString(item, "destinationPath"),
             ExpectedChecksum = ReadNullableString(item, "expectedChecksum"),
             ActualChecksum = ReadNullableString(item, "actualChecksum"),
@@ -717,6 +720,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         completionMessage = state.CompletionMessage,
         sourceProofPath = state.SourceProofPath,
         stagedPayloadPath = state.StagedPayloadPath,
+        failedPayloadPath = state.FailedPayloadPath,
         finalDestinationPath = state.FinalDestinationPath,
         expectedChecksum = state.ExpectedChecksum,
         actualChecksum = state.ActualChecksum,
@@ -775,6 +779,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         failureKind = item.FailureKind?.ToString(),
         message = item.Message,
         stagedPayloadPath = item.StagedPayloadPath,
+        failedPayloadPath = item.FailedPayloadPath,
         destinationPath = item.DestinationPath,
         expectedChecksum = item.ExpectedChecksum,
         actualChecksum = item.ActualChecksum,

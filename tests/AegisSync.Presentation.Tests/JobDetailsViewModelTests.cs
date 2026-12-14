@@ -51,6 +51,22 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task FailedSubmissionShowsTheReasonWithoutOfferingANonexistentReport()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Failed) with { SubmissionFailure = "Sealed plan unavailable." };
+        client.JobStatuses["run-2"] = Status(JobStatus.Running) with { RunId = "run-2" };
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+        Assert.Equal("Sealed plan unavailable.", vm.ErrorMessage);
+        Assert.False(vm.HasReportFile);
+        Assert.False(vm.CanCancel);
+        await vm.LoadAsync("run-2");
+        Assert.Null(vm.ErrorMessage);
+        Assert.True(vm.CanCancel);
+    }
+
+    [Fact]
     public async Task SelectionChangeDiscardsAStatusResponseThatArrivesAfterCancellation()
     {
         var client = new FakeOrchestratorControlClient();
@@ -899,6 +915,26 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task LateVerificationCancelReplyCannotOverwriteTheNextSelection()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeOrchestratorControlClient { CancelTaskResponse = gate };
+        foreach (var id in new[] { "verify-1", "verify-2" })
+            client.WizardTasks.Add(new WizardTaskDto(id, "DeepVerification", "Running", Now, Now, null,
+                new WizardTaskProgressDto("Running", 0, 0, 0, null), null, null, null, null));
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadDeepVerificationAsync("verify-1");
+        var pending = vm.CancelAsync();
+        Assert.False(pending.IsCompleted);
+        await vm.LoadDeepVerificationAsync("verify-2");
+        gate.SetResult();
+        await pending;
+        Assert.Equal("verify-2", vm.DeepVerificationTask?.TaskId);
+        Assert.Equal("Running", vm.DeepVerificationTask?.Status);
+        Assert.Equal(["verify-1"], client.WizardTaskCancelCalls);
+    }
+
+    [Fact]
     public async Task OpenReport_UsesTheDeepVerificationTaskWhenItsResultIsPublished()
     {
         var client = new FakeOrchestratorControlClient();
@@ -947,6 +983,8 @@ public sealed class JobDetailsViewModelTests
         Assert.True(vm.CanCancel);
 
         await vm.PauseAsync();
+        client.JobStatuses["child-1"] = client.JobStatuses["child-1"] with { IsPaused = true };
+        await vm.RefreshAsync();
         await vm.ResumeAsync();
         await vm.CancelAsync();
 
@@ -984,6 +1022,42 @@ public sealed class JobDetailsViewModelTests
         Assert.True(vm.CanPause);
         await vm.PauseAsync();
         Assert.Equal(["run-1"], client.PauseCalls);
+    }
+
+    [Theory]
+    [InlineData("Cancel", false)]
+    [InlineData("Cancel", true)]
+    [InlineData("Pause", false)]
+    [InlineData("Resume", false)]
+    public async Task SelectionDuringSaveInvalidatesControl(string command, bool returnToOriginal)
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running) with { IsPaused = command == "Resume" };
+        client.JobStatuses["run-2"] = client.JobStatuses["run-1"] with { RunId = "run-2" };
+        var saving = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusDelayGates["run-2"] = reading;
+        var vm = new JobDetailsViewModel(client) { BeforeUserActionAsync = _ => saving.Task };
+        await vm.LoadAsync("run-1");
+        var pending = command switch
+        {
+            "Pause" => vm.PauseAsync(),
+            "Resume" => vm.ResumeAsync(),
+            _ => vm.CancelAsync()
+        };
+        Assert.False(pending.IsCompleted);
+        var loading = vm.LoadAsync("run-2");
+        Assert.Null(vm.Status);
+        Assert.False(vm.CanCancel || vm.CanResume || vm.CanPause);
+        reading.SetResult();
+        await loading;
+        if (returnToOriginal)
+            await vm.LoadAsync("run-1");
+        saving.SetResult(true);
+        await pending;
+        Assert.Empty(client.CancelCalls);
+        Assert.Empty(client.PauseCalls);
+        Assert.Empty(client.ResumeCalls);
     }
 
     [Fact]
@@ -1047,7 +1121,11 @@ public sealed class JobDetailsViewModelTests
         vm.RunAgainRequested += (_, runId) => requestedRunId = runId;
 
         await vm.LoadAsync("run-1");
-        vm.RunAgain();
+        vm.BeforeUserActionAsync = _ => Task.FromResult(false);
+        await vm.RunAgainAsync();
+        Assert.Null(requestedRunId);
+        vm.BeforeUserActionAsync = _ => Task.FromResult(true);
+        await vm.RunAgainAsync();
 
         Assert.Equal("run-1", requestedRunId);
     }

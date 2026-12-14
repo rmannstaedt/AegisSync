@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Tests;
 
+// Exercises interrupted Mirror operations against retained endpoint artifacts.
 public sealed class MirrorRecoveryTests
 {
     [Theory]

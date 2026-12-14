@@ -37,19 +37,22 @@ public static class ReportCommand
             var format = pr.GetRequiredValue(formatOption);
 
             JobHandle job;
+            IJobStore selected = jobStore;
             try
             {
                 if (pr.GetValue(jobsRootOption) is { } root)
                 {
                     var store = new FileSystemJobStore(DirectoryPathInput.Normalize(root), clock ?? new SystemClock());
                     job = await store.LoadJobAsync(runId, ct);
+                    selected = new FileSystemJobStore(DirectoryPathInput.Normalize(root), clock ?? new SystemClock(), job.Metadata.Owner);
                 }
                 else
                 {
                     try { job = await jobStore.LoadJobAsync(runId, ct); }
                     catch (Exception ex) when (diagnosticStore is not null && ex is DirectoryNotFoundException or FileNotFoundException)
                     {
-                        job = await diagnosticStore.LoadJobAsync(runId, ct);
+                        selected = diagnosticStore;
+                        job = await selected.LoadJobAsync(runId, ct);
                     }
                 }
             }
@@ -60,12 +63,32 @@ public static class ReportCommand
             }
             if (job.Metadata.CompletionRevision is not null)
             {
-                var name = string.Equals(format, "json", StringComparison.OrdinalIgnoreCase) ? "report.json" : "report.md";
-                var path = Path.Combine(job.JobFolder, "reports", name);
-                Console.WriteLine(await File.ReadAllTextAsync(path, ct));
-                return 0;
+                try
+                {
+                    await using var published = string.Equals(format, "json", StringComparison.OrdinalIgnoreCase)
+                        ? await OpenJsonAsync(job, ct)
+                        : await selected.OpenPublishedMarkdownAsync(runId, ct);
+                    if (published is null)
+                    {
+                        Console.Error.WriteLine("The report does not match the published job completion.");
+                        return 1;
+                    }
+                    using var reader = new StreamReader(published);
+                    var buffer = new char[8192];
+                    int read;
+                    while ((read = await reader.ReadAsync(buffer.AsMemory(), ct)) != 0)
+                        await Console.Out.WriteAsync(buffer.AsMemory(0, read), ct);
+                    Console.WriteLine();
+                    return 0;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    Console.Error.WriteLine($"Could not read published report: {ex.Message}");
+                    return 1;
+                }
             }
 
+            Console.Error.WriteLine("Interim report. No final completion has been published.");
             var report = await reportBuilder.BuildAsync(job, ct);
             var rendered = format.ToLowerInvariant() switch
             {
@@ -76,5 +99,26 @@ public static class ReportCommand
             return 0;
         });
         return cmd;
+    }
+
+    private static async Task<Stream?> OpenJsonAsync(JobHandle job, CancellationToken ct)
+    {
+        var stream = new FileStream(Path.Combine(job.JobFolder, "reports", "report.json"),
+            FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 4096, useAsync: true);
+        try
+        {
+            if (await PublishedRunReport.ReadAsync(stream, job.Metadata, ct) is not null)
+            {
+                stream.Position = 0;
+                return stream;
+            }
+        }
+        catch
+        {
+            await stream.DisposeAsync();
+            throw;
+        }
+        await stream.DisposeAsync();
+        return null;
     }
 }

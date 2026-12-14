@@ -69,6 +69,30 @@ public sealed class TwoWayBaselineTests : IDisposable
             store.ReadCurrentAsync(first.Metadata.Binding, TestContext.Current.CancellationToken));
     }
 
+    [Theory]
+    [InlineData(CompareMode.Fast, EndpointSide.Left)]
+    [InlineData(CompareMode.Fast, EndpointSide.Right)]
+    [InlineData(CompareMode.Checksum, EndpointSide.Left)]
+    [InlineData(CompareMode.Checksum, EndpointSide.Right)]
+    public async Task ReplacedPresentRootCannotAuthorizeDeletion(CompareMode mode, EndpointSide side)
+    {
+        var (store, review, original) = Fixture();
+        var pair = new FolderPair { Id = original.Id, LeftPath = original.LeftPath, RightPath = original.RightPath,
+            SyncMode = SyncMode.TwoWay, CompareMode = mode };
+        var ct = TestContext.Current.CancellationToken;
+        var left = Document(pair, EndpointSide.Left, File("shared", 'A'));
+        var right = Document(pair, EndpointSide.Right, File("shared", 'A'));
+        await store.PublishAsync(Snapshot(pair, left, right, mode, null), ct);
+        var empty = Document(pair, side);
+        var replacement = empty with { Header = empty.Header with
+        {
+            ObservedRoot = empty.Header.ObservedRoot! with { DirectoryIdentity = "new-id" }
+        } };
+        await Assert.ThrowsAsync<InvalidDataException>(() => review.PrepareAsync(pair, "definition",
+            side == EndpointSide.Left ? replacement : left, side == EndpointSide.Right ? replacement : right, null, ct));
+        Assert.False((await review.PrepareAsync(pair, "definition", left, right, null, ct)).TwoWayReview!.IsInitialComparison);
+    }
+
     [Fact]
     public async Task UpgradeToChecksumRestartsComparisonAndReplacedVolumeBlocks()
     {

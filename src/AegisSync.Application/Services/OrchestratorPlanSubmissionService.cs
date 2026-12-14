@@ -33,7 +33,8 @@ public sealed class OrchestratorPlanSubmissionService
         DestinationStagingRoots? stagingRoots = null,
         TwoWayReviewService? twoWayReview = null,
         TwoWayRunVerification? twoWayVerification = null,
-        IJobPauseController? control = null)
+        IJobPauseController? control = null,
+        IJobOperationCache? operations = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -46,7 +47,7 @@ public sealed class OrchestratorPlanSubmissionService
         _twoWayReview = twoWayReview;
         _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard(), endpointPaths);
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
-            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, control);
+            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder(), twoWayVerification, control, operations);
     }
 
     public async Task<OrchestratorPlanSubmissionResult> ProcessAsync(
@@ -91,6 +92,10 @@ public sealed class OrchestratorPlanSubmissionService
         if (admission is not null && admission.Code != "suspicious-plan")
             return OrchestratorPlanSubmissionResult.Failure(request.RunId, admission.Message);
 
+        if (plan.SyncMode.IsOneWay() && (plan.Actions.Any(MirrorActions.IsApproved) ||
+            plan.ReviewedDeletePolicy == DeletePolicy.Delete) && string.IsNullOrWhiteSpace(request.GroupId))
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, "Mirror requires committed saved-job Review admission.");
+
         plan = plan with { RunIdCandidate = request.RunId };
         if (admission is not null)
         {
@@ -99,14 +104,24 @@ public sealed class OrchestratorPlanSubmissionService
         }
 
         var observedAt = _clock.UtcNow;
-        var reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
-        var schedule = _destinationSpaceScheduler.ScheduleEndpointBatches([plan]);
-        var storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
-        if (PlanExecutionAdmission.ReservesPaths(plan))
-            storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
-        if (_fileSystem is not null)
-            storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _stagingRoots,
-                endpointExecution: true);
+        SyncPlan reservationPlan;
+        DestinationSpaceScheduleResult schedule;
+        PlanAdmissionRejection? storage;
+        try
+        {
+            reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
+            schedule = _destinationSpaceScheduler.ScheduleEndpointBatches([plan]);
+            storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
+            if (PlanExecutionAdmission.ReservesPaths(plan))
+                storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
+            if (_fileSystem is not null)
+                storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _stagingRoots,
+                    endpointExecution: true);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or NotSupportedException or OverflowException)
+        {
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, $"Invalid storage evidence: {ex.Message}");
+        }
         if (storage is not null)
         {
             return await FailBeforeExecutionWithJobArtifactAsync(
@@ -290,7 +305,7 @@ public sealed class OrchestratorPlanSubmissionService
             return null;
 
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        foreach (var candidate in await _jobStore.ListJobsAsync(cancellationToken))
+        foreach (var candidate in await _jobStore.InspectReservationsAsync(observedAt, cancellationToken))
         {
             if (candidate.Owner != JobOwner.Orchestrator || candidate.RunId == plan.RunIdCandidate)
                 continue;
@@ -299,13 +314,19 @@ public sealed class OrchestratorPlanSubmissionService
                 continue;
 
             var metadata = await _jobStore.ReadMetadataAsync(candidate.RunId, cancellationToken);
-            if (metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 } proof)
-                continue;
-
+            if (metadata.RunId != candidate.RunId || metadata.Owner != JobOwner.Orchestrator)
+                throw new InvalidDataException("The reservation owner changed during admission.");
+            var proof = metadata.ExecutionDispatchProof;
             if (!JobStatuses.IsTerminal(metadata.Status))
             {
                 var incumbent = await _jobStore.LoadJobAsync(candidate.RunId, cancellationToken);
                 var reservedPlan = incumbent.Plan;
+                if (reservedPlan.RunIdCandidate != candidate.RunId || proof is null ||
+                    PlanExecutionAdmission.CheckRevision(reservedPlan, proof.PlanRevision) is not null ||
+                    !MatchesDispatch(reservedPlan, proof))
+                    throw new InvalidDataException($"Cannot verify active reservations for '{candidate.RunId}'.");
+                if (!PlanExecutionAdmission.ReservesPaths(reservedPlan))
+                    continue;
                 if (proof.PathReservation is { } paths)
                 {
                     var sourceIsLeft = reservedPlan.SourceSide == EndpointSide.Left;
@@ -327,6 +348,9 @@ public sealed class OrchestratorPlanSubmissionService
                 continue;
             }
 
+            // A rejected submission may have a terminal report without ever dispatching.
+            if (proof is null)
+                continue;
             foreach (var reservation in proof.VolumeReservations)
             {
                 var held = heldBytes.GetValueOrDefault(reservation.VolumeKey);
@@ -374,6 +398,23 @@ public sealed class OrchestratorPlanSubmissionService
             VolumeReservations = volumes.Select(volume =>
                 new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()
         }.Validate();
+    }
+
+    internal static bool MatchesDispatch(SyncPlan plan, JobExecutionDispatchProof proof)
+    {
+        if (proof.SourceSide != plan.SourceSide ||
+            (PlanExecutionAdmission.ReservesPaths(plan) && proof.PathReservation is null))
+            return false;
+        if (plan.SyncMode == SyncMode.TwoWay)
+        {
+            if (!proof.EndpointRoutes.SequenceEqual(TwoWayOperations.Routes(plan)))
+                return false;
+        }
+        else if (proof.EndpointRoutes.Count != 0 || !proof.EndpointOperationIds.SequenceEqual(EndpointOperationIds(plan)))
+            return false;
+
+        return proof.VolumeReservations.Sum(volume => volume.Bytes) ==
+            plan.Actions.Where(IsRunnableCopyAction).Sum(action => action.ExpectedSizeBytes ?? 0);
     }
 
     private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)

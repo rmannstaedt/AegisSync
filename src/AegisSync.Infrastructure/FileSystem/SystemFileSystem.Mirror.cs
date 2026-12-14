@@ -29,7 +29,7 @@ public sealed partial class SystemFileSystem
         return new ObservedSyncRoot(
             Path.TrimEndingDirectorySeparator(location.CanonicalPath), $"{location.VolumeKey}/{identity.Volume:X16}",
             kind == MirrorPathKind.Directory,
-            kind == MirrorPathKind.Directory ? $"{identity.IdLow:X16}{identity.IdHigh:X16}" : null);
+            kind == MirrorPathKind.Directory ? identity.DirectoryKey() : null);
     }
 
     public IDisposable PinSyncFile(string path) =>

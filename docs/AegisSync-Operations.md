@@ -4,6 +4,12 @@ Use this guide on the control machine after [installing and pairing the services
 Use disposable folders on FIREBIRD and AEGIS. Run the CLI as an authorized operator. Service
 control and access to protected configuration and logs may require an administrator on each host.
 
+## Repeating a previous run
+
+Select **Run again** in Jobs to prepare a new Review using the current saved job. Use **Review plan**
+for the original snapshot. A change from Mirror to Keep before submission requires a new Review.
+An accepted job retains its original instructions. Free space refers to the receiving volumes.
+
 ## Before a run
 
 1. Compare the `buildId` in the installed `build-info.json` on both hosts. Use one matching kit.
@@ -78,6 +84,11 @@ Reopen Review for the same run and repeat the check. A transfer can restart. Ver
 actions stay complete, the destination checksum agrees and the terminal report matches the run.
 An idle Orchestrator alone cannot establish successful sync.
 
+If recovery reports missing or inconsistent dispatch evidence for a running job, keep the job
+and both endpoint spools intact. Reservations remain held because an endpoint may still be writing.
+Do not resubmit, clear setup or replace the roles. Save the original job metadata and service logs
+for recovery. Only matching original evidence can be used to resume reconciliation.
+
 Record the build ID, installer hash, host, UTC time, service states, command output, run IDs and
 terminal outcome. Keep the following evidence private and preserve it before cleanup.
 
@@ -86,6 +97,7 @@ terminal outcome. Keep the following evidence private and preserve it before cle
 | `%ProgramData%\AegisSync.Acceptance\<Role>\Logs` | Role logs rotate at about 10 MiB. Older logs can expire after 24 hours. Save the relevant time range promptly. |
 | `<JobsRoot>\<runId>\` | `job.json`, reviewed plan, action journal, `current-state.json` and `reports\report.json` and `report.md`. Record the verified baseline generation for two-way jobs. |
 | `<SubmitFolder>\failed-submissions\<runId>\` | Failure record and retained claim when a submission could not safely become a job. |
+| `<JobsRoot>\_groups\.failed-submissions\` | Jobs keeps the failure reason for a run or group child here even after queue cleanup. |
 | Each endpoint spool | `incoming`, `working`, `completed` and `failed` hold requests, progress, proofs, results and any retained failure evidence. |
 
 Avoid sharing private paths, role configurations, credentials or pairing keys. Do not manually
@@ -107,7 +119,9 @@ Clear setup is a separate destructive operation.
    cleanup confirmation command.
 3. Only for deliberate cleanup, open **Settings → Clear setup**. Select the intended areas,
    choose **Refresh preview**, inspect each path and use **Clear selected** if correct.
-   **Jobs includes the two-way baseline store.** Clearing it forces a fresh comparison.
+   **Jobs includes the two-way baseline store and retained submission failures.** Clearing it
+   forces a fresh comparison. Windows checks the volume and file identity of each previewed
+   entry at removal. A same-name replacement or unavailable identity stops removal.
    A changed selection or stale preview requires a new review. Active work or unverifiable
    records block cleanup.
 4. Inspect the cleanup record under `<SubmitFolder>\.aegissync-maintenance\cleanup`.
