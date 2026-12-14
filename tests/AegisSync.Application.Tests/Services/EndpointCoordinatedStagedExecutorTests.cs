@@ -26,7 +26,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             RunId = original.RunId,
             JobFolder = original.JobFolder,
             Metadata = original.Metadata,
-            Plan = original.Plan with { LeftEndpointId = ManagedEndpointRoles.DestinationId },
+            Plan = original.Plan with { LeftEndpointId = ManagedEndpointRoles.RightId },
             EventLog = original.EventLog
         };
 

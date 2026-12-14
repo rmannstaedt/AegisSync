@@ -98,21 +98,27 @@ and [mirror recovery design](AegisSync-ResumeRecoveryDesign.md#mirror-removal-re
 
 ### Phase 11 - One-way right-to-left
 
-Status: future work.
+Status: implemented. Live acceptance is pending.
 
-Goal: support the inverse one-way direction with the same safety model.
+Right-to-left treats AEGIS on the right as authoritative and applies approved changes on FIREBIRD.
+It supports Keep, Mirror, destination-local checksum verification, and the same approval and recovery
+workflow as left-to-right. Mixed-direction jobs use each pair's own receiver for capacity and staging.
+See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md).
 
 ### Phase 12 - Baseline state for two-way sync
 
-Status: future work.
+Status: scope proposal awaiting decisions.
 
-Goal: persist verified baseline state required for conflict-aware two-way sync.
+Goal: persist verified baseline state required for conflict-aware two-way sync. See the
+[Phase 12 and 13 scope proposal](../.agents/implementation-plans/active/2026-12-14-two-way-sync.md#decisions-to-approve)
+for initialization and settlement decisions.
 
 ### Phase 13 - Two-way plan generation and execution
 
-Status: future work.
+Status: scope proposal awaiting decisions.
 
-Goal: generate conflict-aware two-way plans and execute only reviewed actions.
+Goal: generate conflict-aware two-way plans and execute only reviewed actions. The same scope proposal
+covers conflicts, deletion policy, and the first release surface.
 
 ### Phase 14 - Operational hardening
 

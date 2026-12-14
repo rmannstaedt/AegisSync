@@ -75,7 +75,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         bool startWithAegisUnavailable = false,
         bool enablePreparationControls = false,
         IHashCalculator? endpointHash = null,
-        int? localControlSelector = null)
+        int? localControlSelector = null,
+        bool usePerEndpointStagingRoots = false)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -86,6 +87,13 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var scratchFolder = Path.Combine(tmp.Root, "scratch");
         var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
         var stagingRoot = Path.Combine(tmp.Root, "staging");
+        var stagingRoots = usePerEndpointStagingRoots
+            ? new DestinationStagingRoots(byEndpoint: new Dictionary<string, string>
+            {
+                [ManagedEndpointRoles.LeftId] = Path.Combine(tmp.Root, "staging-firebird"),
+                [ManagedEndpointRoles.RightId] = Path.Combine(tmp.Root, "staging-aegis")
+            })
+            : new DestinationStagingRoots(stagingRoot);
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         if (startWithAegisUnavailable)
@@ -252,14 +260,14 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 {
                     PollInterval = TimeSpan.FromMilliseconds(10),
                     DeferBatchObservation = true,
-                    DestinationStagingRoot = stagingRoot
+                    StagingRoots = stagingRoots
                 },
                 pauseController, fileSystem: fs), orchestrationClock);
             var reportBuilder = new ReportBuilder(orchestrationClock);
             builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
                 jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
                 destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore,
-                fileSystem: fs, endpointStagingRoot: stagingRoot));
+                fileSystem: fs, stagingRoots: stagingRoots));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
                 jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore));
             builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
@@ -283,7 +291,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.KeyId,
                     pairingKey,
                     endpointWorkArtifactStore,
-                    stagingRoot,
+                    stagingRoots,
                     endpointStartGate,
                     endpointHash,
                     endpointStop.Token),
@@ -294,7 +302,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.KeyId,
                     pairingKey,
                     endpointWorkArtifactStore,
-                    stagingRoot,
+                    stagingRoots,
                     endpointStartGate,
                     endpointHash,
                     endpointStop.Token)
@@ -333,7 +341,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         string keyId,
         string pairingKey,
         JsonEndpointWorkArtifactStore endpointWorkArtifactStore,
-        string stagingRoot,
+        DestinationStagingRoots stagingRoots,
         Task? startGate,
         IHashCalculator? endpointHash,
         CancellationToken cancellationToken)
@@ -357,7 +365,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             endpointWorkArtifactStore,
             new HmacEndpointWorkTrustService(orchestratorId, endpointId, keyId, pairingKey),
             clock,
-            new EndpointWorkServiceOptions { DestinationStagingRoot = stagingRoot });
+            new EndpointWorkServiceOptions { StagingRoots = stagingRoots });
         var runner = new EndpointWorkRunner(endpointWork, TimeSpan.FromMilliseconds(10));
         await Task.Run(
             () => runner.RunAsync(

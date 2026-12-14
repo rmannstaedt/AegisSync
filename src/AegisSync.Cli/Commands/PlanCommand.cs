@@ -20,7 +20,7 @@ public static class PlanCommand
         };
         var modeOption = new Option<string>("--mode", [])
         {
-            Description = "Sync mode: oneway-lr | verify-only.",
+            Description = "Sync mode: oneway-lr | oneway-rl | verify-only.",
             Required = true
         };
         var compareOption = new Option<string>("--compare", [])
@@ -52,7 +52,7 @@ public static class PlanCommand
             var syncMode = ParseSyncMode(modeText);
             if (syncMode is null)
             {
-                Console.Error.WriteLine($"Unknown sync mode '{modeText}'. Use 'oneway-lr' or 'verify-only'.");
+                Console.Error.WriteLine($"Unknown sync mode '{modeText}'. Use 'oneway-lr', 'oneway-rl', or 'verify-only'.");
                 return 1;
             }
             var compareMode = ParseCompareMode(compareText);
@@ -68,7 +68,7 @@ public static class PlanCommand
                 var leftDoc = await manifestReader.ReadAsync(left.FullName, ct);
                 var rightDoc = await manifestReader.ReadAsync(right.FullName, ct);
                 var diff = ManifestComparison.Compare(leftDoc, rightDoc, compareMode.Value);
-                plan = new OneWayLeftToRightPlanGenerator(clock).Generate(
+                plan = new OneWayPlanGenerator(clock).Generate(
                     diff, syncMode.Value, leftDoc.Header.RootPath, rightDoc.Header.RootPath);
             }
             catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException
@@ -97,6 +97,7 @@ public static class PlanCommand
     private static SyncMode? ParseSyncMode(string text) => text.ToLowerInvariant() switch
     {
         "oneway-lr" => SyncMode.OneWayLeftToRight,
+        "oneway-rl" => SyncMode.OneWayRightToLeft,
         "verify-only" => SyncMode.VerifyOnly,
         _ => null
     };

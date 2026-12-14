@@ -2,6 +2,14 @@
 
 ## Current Objective
 
+Phase 11 right-to-left implementation is complete. Keep and Mirror, direction-aware staging and
+control, Review, and local CLI execution passed the Release build and the 1,191-test standard
+suite with six opt-in skips. The owner deferred live acceptance. Use the
+[Phase 11 checklist](../implementation-plans/active/2026-12-13-one-way-right-to-left.md#final-user-test-instructions).
+
+The [Phase 12 and 13 scope](../implementation-plans/active/2026-12-14-two-way-sync.md#decisions-to-approve)
+is ready for owner decisions on baseline setup, partial progress, conflicts, deletion, and release scope.
+
 The architecture hardening and adaptive progress plan is complete and archived at
 `.agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md`.
 Integrated verification passed, and the owner accepted the shared-workstation verification gate.
@@ -21,7 +29,7 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-Current application version: **0.93 beta** (`0.93.0-beta` package metadata).
+Current application version: **0.94 beta** (`0.94.0-beta` package metadata).
 
 ## Architecture State
 
@@ -134,7 +142,8 @@ no build was required for the documentation edits themselves.
 - Full service tests using a temporary output directory can fail characterization tests that expect
   repository-relative files next to normal build output. Treat this as a test-harness/output-location
   caveat unless reproduced in normal output.
-- Delete/quarantine/rename action phases remain future work.
+- Quarantine and rename action phases remain future work. Mirror is implemented and target-storage
+  acceptance remains pending.
 - Two-way sync with baseline state remains future work.
 - Windows service installation/operator documentation remains future work.
 - Restart running app/service processes after code changes before judging UI behavior; several
@@ -142,8 +151,8 @@ no build was required for the documentation edits themselves.
 
 ## Recommended Next Steps
 
-- Run the physical H: two-pair acceptance. Record run IDs, final reports and hashes, along with
-  recovery and adaptive estimates from the cold and repeated runs.
+- Complete phase-specific endpoint restart, target-storage mirror, and separate-machine SMB acceptance.
+  Record run IDs, final reports, hashes, and the receiver's disposal outcome where applicable.
 
 ## Pitfalls
 

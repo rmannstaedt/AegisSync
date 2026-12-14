@@ -23,8 +23,9 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 ```
 
 The orchestrator is not a special endpoint. FIREBIRD and AEGIS both have endpoint services for
-local filesystem work. The orchestrator owns policy, upfront dispatch, observation, reconciliation,
-and reports.
+local filesystem work. FIREBIRD owns the left and AEGIS owns the right. A pair's direction assigns
+the source and destination roles for the run. The orchestrator owns policy, upfront dispatch,
+observation, reconciliation, and reports.
 
 ## User workflow
 
@@ -105,9 +106,9 @@ to Plan review after the UI surfaces the warning before `Run`.
 Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
 not label metadata enumeration as file content being read.
 
-For left-to-right mirror preparation, both endpoints enumerate directory paths as well as file
+For one-way mirror preparation, both endpoints enumerate directory paths as well as file
 metadata. The Orchestrator requires an error-free pair and checks collisions across files and
-directories. Mirror selects checksum comparison and also requests hashes for right-only files.
+directories. Mirror selects checksum comparison and also requests hashes for destination-only files.
 The existing one-way plan supplies copies and overwrites. Mirror adds explicit actions for the
 reviewed differences in the destination tree. [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
 

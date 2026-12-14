@@ -55,7 +55,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     // Check physical parents as well as approved root names. A nested mount or alias can change ownership.
     public static PlanAdmissionRejection? CheckPhysicalWritePaths(
-        IFileSystem fileSystem, IReadOnlyList<SyncPlan> plans, string? endpointStagingRoot = null,
+        IFileSystem fileSystem, IReadOnlyList<SyncPlan> plans, DestinationStagingRoots? stagingRoots = null,
         bool endpointExecution = false)
     {
         var writePlans = plans.Where(HasDestinationWrites).ToArray();
@@ -63,30 +63,31 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
             return null;
 
         var physicalPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var sources = plans.Select(plan => Resolve(plan.LeftRoot)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var sources = plans.Select(plan => Resolve(plan.SourceRoot)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         foreach (var plan in writePlans)
         {
-            var right = Resolve(plan.RightRoot);
-            if (Overlaps(Resolve(plan.LeftRoot), right))
+            var endpointStagingRoot = stagingRoots?.GetConfiguredRoot(plan.DestinationEndpointId);
+            var destination = Resolve(plan.DestinationRoot);
+            if (Overlaps(Resolve(plan.SourceRoot), destination))
                 return Invalid("The physical source and destination roots overlap.");
             var mirror = plan.Actions.Any(MirrorActions.IsApproved);
             if (endpointExecution && mirror)
             {
                 var rootStaging = DestinationVolumeStagingPaths.ResolveStagingRoot(
-                    Path.Combine(plan.RightRoot, ".aegissync-mirror"), endpointStagingRoot, fileSystem);
-                if (Overlaps(right, Resolve(rootStaging)))
+                    Path.Combine(plan.DestinationRoot, ".aegissync-mirror"), endpointStagingRoot, fileSystem);
+                if (Overlaps(destination, Resolve(rootStaging)))
                     return Invalid($"Mirror holding root '{rootStaging}' must be outside the destination tree.");
             }
 
             foreach (var action in plan.Actions.Where(IsApprovedWrite))
             {
-                var target = Path.Combine(plan.RightRoot, action.RelativePath.Value);
+                var target = Path.Combine(plan.DestinationRoot, action.RelativePath.Value);
                 var directory = Path.GetDirectoryName(target)!;
                 var physicalDirectory = Resolve(directory);
                 var physicalTarget = MirrorActions.IsMirrorAction(action) ? Resolve(target) :
                     Path.Combine(physicalDirectory, Path.GetFileName(target));
-                if (!PathAllowlist.Contains(right, physicalDirectory) || !PathAllowlist.Contains(right, physicalTarget) ||
+                if (!PathAllowlist.Contains(destination, physicalDirectory) || !PathAllowlist.Contains(destination, physicalTarget) ||
                     sources.Any(source => Overlaps(source, physicalTarget)))
                     return Invalid($"Destination '{directory}' does not stay within the approved physical destination tree.");
 
@@ -96,7 +97,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                     var physicalStaging = Resolve(staging);
                     if (sources.Any(source => Overlaps(source, physicalStaging)))
                         return Invalid($"Staging root '{staging}' overlaps an authoritative source.");
-                    if (mirror && Overlaps(right, physicalStaging))
+                    if (mirror && Overlaps(destination, physicalStaging))
                         return Invalid($"Mirror holding root '{staging}' must be outside the destination tree.");
                 }
             }
@@ -128,7 +129,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
         if (endpointExecution && CheckManagedBinding(plan) is { } binding)
             return binding;
 
-        if (plan.SyncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
+        if (!plan.SyncMode.IsOneWay() && plan.SyncMode != SyncMode.VerifyOnly)
             return Invalid($"Sync mode '{plan.SyncMode}' cannot be executed.");
         if (!Enum.IsDefined(plan.CompareMode))
             return Invalid($"Compare mode '{plan.CompareMode}' cannot be executed.");
@@ -145,7 +146,8 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
             if (action.RelativePath is null ||
                 action.RelativePath.Value.Split('/').Any(segment => !EndpointJobLayout.IsSafeSegment(segment)))
                 return Invalid($"Action '{action.ActionId}' has an invalid relative path.");
-            if (!Enum.IsDefined(action.Approval) || !Enum.IsDefined(action.Type) || !Enum.IsDefined(action.Reason))
+            if (action.Approval is not (PlanActionApproval.Process or PlanActionApproval.Ignore) ||
+                !Enum.IsDefined(action.Type) || !Enum.IsDefined(action.Reason))
                 return Invalid($"Action '{action.ActionId}' has an unsupported approval, type, or reason.");
             if (action.Approval == PlanActionApproval.Ignore)
                 continue;
@@ -154,16 +156,16 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
             if (!IsApprovedWrite(action))
                 continue;
 
-            if (plan.SyncMode != SyncMode.OneWayLeftToRight)
+            if (!plan.SyncMode.IsOneWay())
                 return Invalid($"Action '{action.ActionId}' requests a destination write in a verify-only plan.");
             if (!writePaths.Add(action.RelativePath))
                 return Invalid($"More than one action targets '{action.RelativePath.Value}'.");
             if (MirrorActions.IsMirrorAction(action))
             {
                 if (!endpointExecution || string.IsNullOrWhiteSpace(plan.JobDefinitionId) || plan.CompareMode != CompareMode.Checksum)
-                    return Invalid("Mirror actions require a reviewed, saved left-to-right endpoint job.");
+                    return Invalid("Mirror actions require a reviewed, saved one-way endpoint job.");
                 if (action.Type == SyncActionType.Delete &&
-                    (action.Reason != ActionReason.MissingLeft || action.ExpectedDestinationSizeBytes is null or < 0 ||
+                    (action.Reason != plan.SourceSide.MissingReason() || action.ExpectedDestinationSizeBytes is null or < 0 ||
                      action.ExpectedDestinationLastModifiedUtc is null ||
                      !MirrorActions.IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm)))
                     return Invalid($"Removal of '{action.RelativePath}' is missing verified destination evidence.");
@@ -193,8 +195,8 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     public static PlanAdmissionRejection? CheckGroupPaths(IReadOnlyList<SyncPlan> plans)
     {
-        var sourceRoots = plans.Select(plan => PathAllowlist.Normalize(plan.LeftRoot)).ToArray();
-        var destinationRoots = plans.Select(plan => PathAllowlist.Normalize(plan.RightRoot)).ToArray();
+        var sourceRoots = plans.Select(plan => PathAllowlist.Normalize(plan.SourceRoot)).ToArray();
+        var destinationRoots = plans.Select(plan => PathAllowlist.Normalize(plan.DestinationRoot)).ToArray();
         var writes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         for (var index = 0; index < plans.Count; index++)
@@ -210,7 +212,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
             foreach (var action in plans[index].Actions.Where(IsApprovedWrite))
             {
-                var target = PathAllowlist.Normalize(Path.Combine(plans[index].RightRoot, action.RelativePath.Value));
+                var target = PathAllowlist.Normalize(Path.Combine(plans[index].DestinationRoot, action.RelativePath.Value));
                 foreach (var source in overlappingSources)
                 {
                     if (Overlaps(sourceRoots[source], target))

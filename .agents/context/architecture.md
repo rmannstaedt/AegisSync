@@ -15,11 +15,9 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 - Orchestrator owns sync policy, safety gates, durable job state, preparation coordination, endpoint
   root routing, upfront signed endpoint-work bucket dispatch, recovery/reconciliation, progress
   aggregation, and reports.
-- Endpoint firebird owns FIREBIRD-local file stats, enumeration, hashing, source proof, optional
-  restricted-path policy, and endpoint-work result/progress artifacts for FIREBIRD roots.
-- Endpoint aegis owns AEGIS-local file stats, enumeration, hashing, destination verification,
-  finalization, optional restricted-path policy, failed payload evidence, and endpoint-work
-  result/progress artifacts for AEGIS roots.
+- FIREBIRD owns left endpoint-local paths and AEGIS owns right endpoint-local paths.
+  The approved direction selects the worker that produces source proof and the worker that verifies
+  and commits the destination. Each endpoint enforces its local policy and writes its own artifacts.
 
 ## Preparation Pipeline State
 

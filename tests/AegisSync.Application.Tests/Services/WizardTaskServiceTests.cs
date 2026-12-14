@@ -19,7 +19,7 @@ public sealed class WizardTaskServiceTests
             CompletedAt: null, Progress: new WizardTaskProgressDto("Hashing", 0, 0, 0, null),
             PlanResult: null, PreflightResult: null, ErrorMessage: null, JobDefinitionName: name));
         var beforeRestart = new PreparationControlLedger(store, clock);
-        beforeRestart.Register(taskId, ManagedEndpointRoles.Source, EndpointOperationId.Parse("pending-source"), default);
+        beforeRestart.Register(taskId, ManagedEndpointRoles.Left, EndpointOperationId.Parse("pending-source"), default);
         if (cancellationWasAlreadyRequested)
             beforeRestart.RequestCancellation(taskId);
 

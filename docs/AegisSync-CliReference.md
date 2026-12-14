@@ -103,14 +103,14 @@ manifest or recorded scan error produces exit code `2` and no new diff.
 Generate a sync plan from two manifests.
 
 ```powershell
-aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|verify-only> --compare <fast|checksum> --out <plan.json>
+aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|oneway-rl|verify-only> --compare <fast|checksum> --out <plan.json>
 ```
 
 | Option | Required | Description |
 | --- | --- | --- |
 | `--left` | yes | Left manifest file. |
 | `--right` | yes | Right manifest file. |
-| `--mode` | yes | `oneway-lr` or `verify-only`. |
+| `--mode` | yes | `oneway-lr`, `oneway-rl`, or `verify-only`. |
 | `--compare` | yes | `fast` or `checksum`. |
 | `--out` | yes | Output plan file. |
 
@@ -118,8 +118,10 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|verif
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
 
-`--mode oneway-lr` is copy/update and reports right-only files. Configure a managed mirror
-with **Mirror** on a saved folder pair in the desktop app and approve the removals in Review.
+`--mode oneway-lr` copies from left to right and reports right-only files.
+`--mode oneway-rl` copies from right to left and reports left-only files. Local `execute`
+uses the plan direction. Configure a managed mirror with **Mirror** on a saved desktop pair and
+approve the removals in Review.
 
 ## `profile`
 
@@ -280,7 +282,7 @@ AegisSync.Service --role orchestrator --console `
 | `--orchestrator-id` | no | Identity used when signing endpoint-work requests. |
 | `--pairing-key` | yes | Shared key for endpoint-work signatures. Prefix with `base64:` for base64 input. |
 | `--key-id` | no | Pairing key identifier. |
-| `--destination-staging-root` | no | Optional writable staging root for endpoint-coordinated execution. It must be on the same volume as each destination path; otherwise AegisSync rejects the work. If omitted, AegisSync uses `<destination volume>\.AegisSyncStaging`. Configure the same value on orchestrator and endpoint services. |
+| `--destination-staging-root` | no | Fallback staging root for receiving endpoints without a `destinationStagingRoots` entry. Each service configures that directory in its own namespace. It must share the destination volume. |
 | `--console` | no | Keep the service host attached to the console. |
 
 The orchestrator fails startup when the endpoint root map does not include both `firebird` and
@@ -306,7 +308,7 @@ AegisSync.Service --role endpoint --console `
 | `--pairing-key` | yes | Shared key for endpoint-work signatures. Prefix with `base64:` for base64 input. |
 | `--key-id` | no | Pairing key identifier. |
 | `--allowlist` | no | Repeatable restricted-path root. When configured, endpoint-local source, staged payload, and destination paths must stay inside these roots. Include any destination-volume staging root that endpoint work is allowed to use. |
-| `--destination-staging-root` | no | Optional writable staging root for endpoint-coordinated execution. It must be on the same volume as each destination path; otherwise AegisSync rejects the work. If omitted, AegisSync uses `<destination volume>\.AegisSyncStaging`. Configure the same value on orchestrator and endpoint services. |
+| `--destination-staging-root` | no | Fallback staging root for receiving endpoints without a `destinationStagingRoots` entry. Each service configures that directory in its own namespace. It must share the destination volume. |
 | `--console` | no | Keep the service host attached to the console. |
 
 ## WPF startup
@@ -324,8 +326,12 @@ entitled to open the GUI and configure the distinct FIREBIRD and AEGIS writer ac
 For shared operation, provision local NTFS job, profile, scratch, and submit roots with writer
 access for the Orchestrator account. Each endpoint spool needs its own writer and Orchestrator
 access for signed submissions and control. Restrict proof and result writes to that endpoint.
-Grant AEGIS read access to FIREBIRD source evidence and the Orchestrator read access to both
-endpoints' work and outcomes. Use the actual ACLs and Windows identities of the deployment.
+Grant each receiving endpoint read access to the other endpoint's source evidence in the
+directions you use. The Orchestrator reads both endpoints' work and outcomes. Use the actual
+ACLs and Windows identities of the deployment. Set `destinationStagingRoots` by receiver in
+the service JSON when the destinations use different staging directories. With no override
+AegisSync uses `<destination volume>\.AegisSyncStaging`.
+[Separate-machine configuration example](PROJECT-GUIDE.md#separate-machine-paths-and-staging)
 
 Shared operators can use `aegissync submit --plan <path> --orchestrator-url aegissync://localhost:9444`.
 The Orchestrator account must be able to read the plan file. The file-based submit command

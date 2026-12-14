@@ -18,8 +18,8 @@ public static class EndpointCompletionEvidence
 
     public static bool MatchesIdentity(
         EndpointWorkItemState state, EndpointOperationId operationId, EndpointIdentity endpointId,
-        string runId, string actionId, string relativePath) =>
+        string runId, string actionId, string relativePath, EndpointSide sourceSide) =>
         state.OperationId == operationId && state.EndpointId == endpointId && state.RunId == runId &&
         state.ActionId == actionId && state.RelativePath == relativePath &&
-        state.SourceSide == EndpointSide.Left && state.DestinationSide == EndpointSide.Right;
+        state.SourceSide == sourceSide && state.DestinationSide == sourceSide.Opposite();
 }

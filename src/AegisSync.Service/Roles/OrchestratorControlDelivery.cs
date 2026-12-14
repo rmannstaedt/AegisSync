@@ -5,7 +5,6 @@ public sealed class OrchestratorControlDelivery(
     DurableJobPauseController control,
     IJobStore jobs,
     IEndpointOperatorControlClient endpoints,
-    EndpointCoordinatedStagedExecutorOptions options,
     ILogger<OrchestratorControlDelivery> logger,
     PreparationControlLedger? preparationControl = null,
     WizardTaskService? wizardTasks = null,
@@ -14,7 +13,7 @@ public sealed class OrchestratorControlDelivery(
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var configured = serviceOptions?.EndpointJobRoots.RootsByEndpointId.Keys.Select(EndpointIdentity.Parse) ?? [];
-        return Task.WhenAll(configured.Append(options.SourceEndpointId).Append(options.DestinationEndpointId)
+        return Task.WhenAll(configured.Append(ManagedEndpointRoles.Left).Append(ManagedEndpointRoles.Right)
             .Distinct()
             .Select(endpoint => Task.Run(() => DeliverToEndpointAsync(endpoint, stoppingToken), stoppingToken)));
     }
@@ -24,19 +23,16 @@ public sealed class OrchestratorControlDelivery(
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         do
         {
-            if (endpoint == options.SourceEndpointId)
-                await DeliverSubmittedRunControlsAsync(EndpointSide.Left, endpoint, stoppingToken);
-            if (endpoint == options.DestinationEndpointId)
-                await DeliverSubmittedRunControlsAsync(EndpointSide.Right, endpoint, stoppingToken);
+            if (endpoint == ManagedEndpointRoles.Left || endpoint == ManagedEndpointRoles.Right)
+                await DeliverSubmittedRunControlsAsync(endpoint, stoppingToken);
             await DeliverPreparationCancellationsAsync(endpoint, stoppingToken);
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    private Task DeliverSubmittedRunControlsAsync(EndpointSide side, EndpointIdentity endpoint, CancellationToken ct) =>
-        Parallel.ForEachAsync(control.Pending().Where(intent =>
-                side == EndpointSide.Left ? !intent.SourceAcknowledged : !intent.DestinationAcknowledged),
+    private Task DeliverSubmittedRunControlsAsync(EndpointIdentity endpoint, CancellationToken ct) =>
+        Parallel.ForEachAsync(control.Pending(),
             new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 4 },
-            (intent, token) => DeliverAsync(intent, side, endpoint, token));
+            (intent, token) => DeliverAsync(intent, endpoint, token));
 
     private async Task DeliverPreparationCancellationsAsync(EndpointIdentity endpoint, CancellationToken ct)
     {
@@ -71,7 +67,7 @@ public sealed class OrchestratorControlDelivery(
     }
 
     private async ValueTask DeliverAsync(
-        JobControlIntent intent, EndpointSide side, EndpointIdentity endpoint, CancellationToken cancellationToken)
+        JobControlIntent intent, EndpointIdentity endpoint, CancellationToken cancellationToken)
     {
         try
         {
@@ -86,20 +82,23 @@ public sealed class OrchestratorControlDelivery(
             }
 
             if (metadata is null || metadata.Owner != JobOwner.Orchestrator || JobStatuses.IsTerminal(metadata.Status) ||
-                metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 })
+                metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 } proof)
             {
                 control.Acknowledge(intent);
                 return;
             }
 
-            var operations = side == EndpointSide.Left
+            var isSource = endpoint == ManagedEndpointRoles.ForSide(proof.SourceSide);
+            if (isSource ? intent.SourceAcknowledged : intent.DestinationAcknowledged)
+                return;
+            var operations = isSource
                 ? new[] { EndpointCopyBatchOperations.SourceFor(intent.RunId), EndpointMirrorOperations.SourceFor(intent.RunId) }
                 : new[] { EndpointCopyBatchOperations.DestinationFor(intent.RunId), EndpointMirrorOperations.DestinationFor(intent.RunId) };
             var acknowledged = true;
-            foreach (var operation in operations.Where(operation => metadata.ExecutionDispatchProof.EndpointOperationIds.Contains(operation.Value)))
+            foreach (var operation in operations.Where(operation => proof.EndpointOperationIds.Contains(operation.Value)))
                 acknowledged &= await endpoints.DeliverOperatorControlAsync(intent, operation, endpoint, cancellationToken);
             if (acknowledged)
-                control.Acknowledge(intent, side);
+                control.Acknowledge(intent, isSource ? JobControlEndpointRole.Source : JobControlEndpointRole.Destination);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

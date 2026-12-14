@@ -118,6 +118,8 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/active/">
+    <File Path=".agents/implementation-plans/active/2026-12-14-two-way-sync.md" />
+    <File Path=".agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md" />
     <File Path=".agents/implementation-plans/active/2026-12-13-left-to-right-mirror.md" />
     <File Path=".agents/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md" />
   </Folder>

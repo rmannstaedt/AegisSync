@@ -155,7 +155,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
             RightPath = rightPath ?? "",
             SyncMode = SyncMode,
             CompareMode = CompareMode,
-            DeletePolicy = SelectedFolderPair is null && SyncMode == SyncMode.OneWayLeftToRight
+            DeletePolicy = SelectedFolderPair is null && SyncMode.IsOneWay()
                 ? DeletePolicy.Delete
                 : DeletePolicy.ReportOnly,
             ProfilePath = SelectedProfile?.Path
@@ -2437,7 +2437,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void RebuildTreeRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
         foreach (var planActions in actions
-            .GroupBy(a => new PlanReviewTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
+            .GroupBy(a => new PlanReviewTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot, a.IsRightToLeft))
             .OrderBy(g => g.Key.PlanIndex))
         {
             var root = PlanReviewTreeBuilder.Build(planActions.Key, planActions);
@@ -2453,7 +2453,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
         var contextText = PlanReviewDisplayFormatter.FormatFolderContextText(
             node.PlanKey.LeftRoot,
             node.PlanKey.RightRoot,
-            node.RelativeFolderPath);
+            node.RelativeFolderPath,
+            node.PlanKey.IsRightToLeft);
 
         ReviewRows.Add(new FolderTreeHeaderRowViewModel(
             node.FolderKey,
@@ -2467,7 +2468,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
             node.Depth,
             isExpanded,
             new FolderSummary(node.DirectActions, descendants, node.DescendantFolderCount()),
-            ToggleTreeFolder));
+            ToggleTreeFolder,
+            node.PlanKey.IsRightToLeft));
 
         if (!isExpanded)
             return;
@@ -2605,6 +2607,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     private const double StateProgressSampleSeconds = 1.0;
     private const double StateProgressLongOperationSeconds = 5.0;
 
+    private readonly (long? Size, DateTimeOffset? Modified, string? Checksum, string? Algorithm) _leftMetadata, _rightMetadata;
     private readonly string _fileName;
     private readonly string _parentPath;
     private OperationProgressSample? _stateProgressFirstSample;
@@ -2639,6 +2642,13 @@ public partial class PlanActionReviewViewModel : ObservableObject
         FolderPairDisplayName = identity?.FolderPairDisplayName ?? "Folder pair";
         LeftRoot = identity?.LeftRoot ?? "";
         RightRoot = identity?.RightRoot ?? "";
+        IsRightToLeft = identity?.IsRightToLeft ?? false;
+        // Reports carry metadata for the file being surfaced. Copy and mirror actions use execution roles.
+        var expectedOnRight = Type == "Report" ? !LeftFileExists : IsRightToLeft;
+        var expected = (ExpectedSizeBytes, ExpectedLastModifiedUtc, ExpectedChecksum, ExpectedChecksumAlgorithm);
+        var destination = (ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc,
+            ExpectedDestinationChecksum, ExpectedDestinationChecksumAlgorithm);
+        (_leftMetadata, _rightMetadata) = expectedOnRight ? (destination, expected) : (expected, destination);
         _fileName = GetFileName(action.RelativePath);
         _parentPath = GetParentPath(action.RelativePath);
         Approval = string.IsNullOrWhiteSpace(action.Approval) ? "Process" : action.Approval;
@@ -2663,6 +2673,10 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string FolderPairDisplayName { get; }
     public string LeftRoot { get; }
     public string RightRoot { get; }
+    public bool IsRightToLeft { get; }
+    public string DestinationRoot => IsRightToLeft ? LeftRoot : RightRoot;
+    internal string DestinationSideLabel => IsRightToLeft ? "left" : "right";
+    private string SourceSideLabel => IsRightToLeft ? "right" : "left";
     public string FileName => _fileName;
     public string ParentPath => _parentPath;
     public string LeftFullPath => LeftFileExists ? CombineForDisplay(LeftRoot, RelativePath) : "<not present>";
@@ -2682,26 +2696,18 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightDetail => RightFileExists ? _parentPath : "<not present>";
     public string ReviewFolderPathText => BuildReviewFolderPathText(LeftRoot, ParentPath);
     public string ReviewRightFolderPathText => BuildReviewFolderPathText(RightRoot, ParentPath);
-    public long? LeftSizeBytes => LeftFileExists ? ExpectedSizeBytes : null;
-    public long? RightSizeBytes => !RightFileExists
-        ? null
-        : ExpectedDestinationSizeBytes ?? (!LeftFileExists ? ExpectedSizeBytes : null);
+    public long? LeftSizeBytes => LeftFileExists ? _leftMetadata.Size : null;
+    public long? RightSizeBytes => RightFileExists ? _rightMetadata.Size : null;
     public string LeftSubtext => BuildSideSubtext(LeftDetail, LeftSizeBytes);
     public string RightSubtext => BuildSideSubtext(RightDetail, RightSizeBytes);
     public string LeftSizeText => FormatDisplayBytes(LeftSizeBytes);
     public string RightSizeText => FormatDisplayBytes(RightSizeBytes);
-    public DateTimeOffset? LeftLastModifiedUtc => LeftFileExists ? ExpectedLastModifiedUtc : null;
-    public DateTimeOffset? RightLastModifiedUtc => !RightFileExists
-        ? null
-        : ExpectedDestinationLastModifiedUtc ?? (!LeftFileExists ? ExpectedLastModifiedUtc : null);
-    public string? LeftChecksum => LeftFileExists ? ExpectedChecksum : null;
-    public string? RightChecksum => !RightFileExists
-        ? null
-        : ExpectedDestinationChecksum ?? (!LeftFileExists ? ExpectedChecksum : null);
-    public string? LeftChecksumAlgorithm => LeftFileExists ? ExpectedChecksumAlgorithm : null;
-    public string? RightChecksumAlgorithm => !RightFileExists
-        ? null
-        : ExpectedDestinationChecksumAlgorithm ?? (!LeftFileExists ? ExpectedChecksumAlgorithm : null);
+    public DateTimeOffset? LeftLastModifiedUtc => LeftFileExists ? _leftMetadata.Modified : null;
+    public DateTimeOffset? RightLastModifiedUtc => RightFileExists ? _rightMetadata.Modified : null;
+    public string? LeftChecksum => LeftFileExists ? _leftMetadata.Checksum : null;
+    public string? RightChecksum => RightFileExists ? _rightMetadata.Checksum : null;
+    public string? LeftChecksumAlgorithm => LeftFileExists ? _leftMetadata.Algorithm : null;
+    public string? RightChecksumAlgorithm => RightFileExists ? _rightMetadata.Algorithm : null;
     public string LeftMetadataText => BuildMetadataText(LeftSizeBytes, LeftLastModifiedUtc, LeftChecksum, LeftChecksumAlgorithm);
     public string RightMetadataText => BuildMetadataText(RightSizeBytes, RightLastModifiedUtc, RightChecksum, RightChecksumAlgorithm);
     public string DifferenceText => BuildDifferenceText(includeValues: false);
@@ -2721,8 +2727,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     }
     public string OperationGlyph => Type switch
     {
-        "CopyNew" => "->",
-        "CopyOverwrite" => "->",
+        "CopyNew" or "CopyOverwrite" => IsRightToLeft ? "<-" : "->",
         "Verify" => "OK",
         "Delete" or "RemoveEmptyDirectory" => "×",
         "CreateDirectory" => "+",
@@ -2730,16 +2735,16 @@ public partial class PlanActionReviewViewModel : ObservableObject
     };
     public string OperationLabel => Type switch
     {
-        "CopyNew" => "Copy left to right",
-        "CopyOverwrite" => "Overwrite right from left",
+        "CopyNew" => $"Copy {SourceSideLabel} to {DestinationSideLabel}",
+        "CopyOverwrite" => $"Overwrite {DestinationSideLabel} from {SourceSideLabel}",
         "Verify" => "Verify",
-        "Delete" => "Remove right-only file",
-        "CreateDirectory" => "Create destination folder",
-        "RemoveEmptyDirectory" => "Remove right-only folder if empty",
+        "Delete" => $"Remove {DestinationSideLabel}-only file",
+        "CreateDirectory" => $"Create folder on the {DestinationSideLabel}",
+        "RemoveEmptyDirectory" => $"Remove {DestinationSideLabel}-only folder if empty",
         _ => "Report only"
     };
     public string OperationToolTip =>
-        $"{OperationLabel}. Include keeps this planned action in the submitted job; skip leaves it out.";
+        $"{OperationLabel}. Choose whether to include this action in the run.";
 
     public string BuildHoverInfoText(string containingFolderDisplayName)
     {
@@ -2749,12 +2754,12 @@ public partial class PlanActionReviewViewModel : ObservableObject
             : containingFolderDisplayName;
 
         var sourceMetadata = BuildHoverSideDetails(
-            LeftFileExists,
-            LeftMetadataText,
+            IsRightToLeft ? RightFileExists : LeftFileExists,
+            IsRightToLeft ? RightMetadataText : LeftMetadataText,
             "Source");
         var targetMetadata = BuildHoverSideDetails(
-            RightFileExists,
-            RightMetadataText,
+            IsRightToLeft ? LeftFileExists : RightFileExists,
+            IsRightToLeft ? LeftMetadataText : RightMetadataText,
             "Target");
         var differences = BuildDifferenceText(includeValues: true);
         var differenceBlock = string.IsNullOrWhiteSpace(differences)
@@ -2767,23 +2772,25 @@ public partial class PlanActionReviewViewModel : ObservableObject
             $"Decision: {decision}{Environment.NewLine}" +
             $"Planned action: {OperationLabel}{Environment.NewLine}" +
             $"Reason: {ReasonLabel}{Environment.NewLine}{Environment.NewLine}" +
-            $"Source: {PlannedLeftFullPath}{sourceMetadata}{Environment.NewLine}" +
-            $"Target: {PlannedRightFullPath}{targetMetadata}" +
+            $"Source: {(IsRightToLeft ? PlannedRightFullPath : PlannedLeftFullPath)}{sourceMetadata}{Environment.NewLine}" +
+            $"Target: {(IsRightToLeft ? PlannedLeftFullPath : PlannedRightFullPath)}{targetMetadata}" +
             differenceBlock;
     }
 
     private string BuildReasonHoverInfoText()
     {
+        var left = IsRightToLeft ? "left/destination" : "left/source";
+        var right = IsRightToLeft ? "right/source" : "right/destination";
         var explanation = Reason switch
         {
             "MissingRight" =>
-                "This file exists on the left/source side, but no matching file was found on the right/destination side.",
+                $"This item exists on the {left} side. No matching item was found on the {right} side.",
             "MissingLeft" =>
-                "This file exists on the right/destination side, but no matching file was found on the left/source side.",
+                $"This item exists on the {right} side. No matching item was found on the {left} side.",
             "NewerLeft" =>
-                BuildDifferentReasonExplanation("The left/source side has the newer modified timestamp."),
+                BuildDifferentReasonExplanation($"The {left} side has the newer modified timestamp."),
             "NewerRight" =>
-                BuildDifferentReasonExplanation("The right/destination side has the newer modified timestamp."),
+                BuildDifferentReasonExplanation($"The {right} side has the newer modified timestamp."),
             "SyncConflict" =>
                 "Both sides have changed since the last successful synchronization point.",
             "SizeDiffers" =>
@@ -2802,21 +2809,19 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 $"The compare step classified this file as: {ReasonLabel}."
         };
 
-        var consequence = Reason switch
+        var consequence = (Type, Reason) switch
         {
-            "MissingLeft" when string.Equals(Type, "Report", StringComparison.OrdinalIgnoreCase) =>
-                "In a left-to-right run, AegisSync does not delete destination-only files by default; this is reported for review.",
-            "MissingLeft" when Type == "Delete" =>
-                "Run authorizes removal from the right. AEGIS uses the Recycle Bin when available and permanently deletes files it cannot recycle.",
-            "MissingLeft" when Type == "RemoveEmptyDirectory" =>
-                "Run authorizes removal of this right-only folder once it is empty.",
-            "MissingLeft" =>
-                "AegisSync will not modify the left/source side for this reason.",
-            "SyncConflict" =>
+            ("Delete", _) =>
+                $"Run approves removal from the {DestinationSideLabel}. The destination endpoint uses the Recycle Bin when available and permanently deletes files it cannot recycle.",
+            ("RemoveEmptyDirectory", _) =>
+                $"Run approves removal of this {DestinationSideLabel}-only folder once it is empty.",
+            ("Report", "MissingLeft" or "MissingRight") =>
+                "The run records this difference and keeps the existing file in place.",
+            (_, "SyncConflict") =>
                 "Resolve the conflict before allowing AegisSync to choose a side automatically.",
-            "Unstable" =>
+            (_, "Unstable") =>
                 "Review or rerun the plan after the file stops changing.",
-            "NameConflict" =>
+            (_, "NameConflict") =>
                 "Resolve the name conflict and rebuild the plan before allowing AegisSync to act on this path.",
             _ =>
                 $"Planned action: {OperationLabel}."

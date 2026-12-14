@@ -18,8 +18,8 @@ public class ProfileValidatorTests
             Id = "swapped",
             LeftPath = @"C:\Left",
             RightPath = @"D:\Right",
-            LeftEndpointId = ManagedEndpointRoles.DestinationId,
-            RightEndpointId = ManagedEndpointRoles.SourceId
+            LeftEndpointId = ManagedEndpointRoles.RightId,
+            RightEndpointId = ManagedEndpointRoles.LeftId
         });
 
         Assert.Contains(ProfileValidator.Validate(profile),

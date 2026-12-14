@@ -125,13 +125,15 @@ Presentation owns ViewModels. Executable projects wire dependencies.
 
 Review returns a revision derived from the plan's roots, modes, actions, choices, preconditions,
 and endpoint binding. The managed left side is FIREBIRD and the right side is AEGIS. Plan schema
-2 records the binding, named-job identity when present, and the path-mapping revision. Endpoint
-work schema 2 signs the role-specific paths. The endpoint opens those paths in its own namespace.
+2 records the binding, direction, named-job identity when present, and the path-mapping revision.
+The approved direction determines which endpoint receives source and destination work. Endpoint
+work schema 2 signs those paths and sides. Each endpoint opens the paths in its own namespace.
 The Orchestrator imports endpoint manifests by operation identity and restores the logical plan roots.
 Changing choices creates a new revision. For service submission the Orchestrator validates the
 revision and publishes a sealed plan in its submit folder before publishing the version 2 queue
 record. The worker verifies the snapshot and any approved suspicious-batch findings before
-signing work. It records the plan revision in the job's dispatch proof for recovery.
+signing work. It records the plan revision and authoritative side in the job's dispatch proof for
+recovery and control delivery.
 
 1. Orchestrator validates an approved plan and creates durable job/action state.
 2. Orchestrator groups approved actions into endpoint-owned source and destination work batches,
@@ -260,17 +262,17 @@ Shared reads can proceed when the approved writes are disjoint and stay outside 
 source roots. The reservation survives pause, deferment, and restart and ends at a terminal state.
 
 The Orchestrator completes a report-only run by recording its reviewed entries and publishing the
-final report. The **Keep** policy preserves right-only files and includes them in the report. A folder pair
+final report. The **Keep** policy preserves destination-only files and includes them in the report. A folder pair
 configured for mirror has an exclusive destination tree. The Orchestrator runs the approved copies
-first, checks the mirror actions on FIREBIRD, and then signs and dispatches destination changes to
-AEGIS. File removal uses destination-local checksum and identity verification. Mirror removal
+first, checks the mirror actions on the authoritative endpoint, and then signs and dispatches changes
+to the receiving endpoint. File removal uses destination-local checksum and identity verification. Mirror removal
 does not credit capacity to the copy batch.
 
 Admission also checks each write parent in the Orchestrator's filesystem view and rejects a
 parent that resolves outside the reviewed destination tree or into an authoritative source.
-FIREBIRD pins its write path into staging. AEGIS pins staging and final parents during commit
-in its own namespace. Deployments use direct payload paths and explicit mappings for the
-endpoint views. Use a consistent UNC address for the same shared storage.
+The source endpoint pins its write path into staging. The receiving endpoint pins staging and final
+parents in its own namespace during commit. Deployments can configure staging per receiving endpoint
+and map paths into each process's namespace. Use a consistent UNC address for the same shared storage.
 
 The admission gate also reconciles destination capacity against reservations in existing dispatch
 proofs. The Orchestrator probes capacity before entering the gate and accounts for runs that may

@@ -128,6 +128,35 @@ public sealed class ExecuteCommandTests
     }
 
     [Fact]
+    public async Task PlanAndExecute_RightToLeft_CopiesVerifiedDataToTheLeft()
+    {
+        using var root = new TestDirectory();
+        var (fixture, store, source) = await SeedCopyAsync(root.Path, SyncMode.OneWayRightToLeft);
+        var clock = new FakeClock();
+        var hashes = new StreamingSha256HashCalculator();
+        var scan = new ScanService(new FileSystemReader(), hashes, new JsonlManifestWriter(), clock);
+        var left = Path.Combine(root.Path, "left.jsonl");
+        var right = Path.Combine(root.Path, "right.jsonl");
+        var planPath = Path.Combine(root.Path, "reverse.json");
+        await scan.ScanAsync(new ScanRequest(fixture.LeftRoot, left, ComputeHash: true));
+        await scan.ScanAsync(new ScanRequest(fixture.RightRoot, right, ComputeHash: true));
+
+        var planCommand = PlanCommand.Build(new JsonlManifestReader(), new JsonSyncPlanWriter(), clock);
+        Assert.Equal(0, await planCommand.Parse(["--left", left, "--right", right, "--mode", "oneway-rl",
+            "--compare", "checksum", "--out", planPath]).InvokeAsync());
+        var fs = new SystemFileSystem();
+        var execute = ExecuteCommand.Build(new JsonSyncPlanReader(), store,
+            new LocalSyncExecutor(fs, hashes, clock), new ReportBuilder(clock), new MarkdownReportWriter(),
+            new JsonReportWriter(), new SuspiciousBatchPlanSafetyGuard(), GenerousDestinationSpaceScheduler(), clock, fs);
+        Assert.Equal(0, await execute.Parse(["--plan", planPath]).InvokeAsync());
+
+        var destination = Path.Combine(fixture.LeftRoot, "file.txt");
+        Assert.Equal("source payload", await File.ReadAllTextAsync(source));
+        Assert.Equal((await hashes.ComputeAsync(source)).Hash, (await hashes.ComputeAsync(destination)).Hash);
+        Assert.Equal(JobStatus.Completed, Assert.Single(await store.ListJobsAsync()).Status);
+    }
+
+    [Fact]
     public async Task Execute_CancelledWhileWritingStaging_PublishesCancelledReportAndRemovesItsOwnStage()
     {
         using var root = new TestDirectory();
@@ -168,16 +197,21 @@ public sealed class ExecuteCommandTests
         Assert.True(File.Exists(Path.Combine(job.JobFolder, "reports", "report.json")));
     }
 
-    [Fact]
-    public async Task Execute_RecoversOnlyDiagnosticRunsWhoseWriterHasExited()
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    public async Task Execute_RecoversOnlyDiagnosticRunsWhoseWriterHasExited(SyncMode direction)
     {
         using var root = new TestDirectory();
-        var (plan, store, _) = await SeedCopyAsync(root.Path);
+        var (plan, store, _) = await SeedCopyAsync(root.Path, direction);
         var executor = new LocalSyncExecutor(new SystemFileSystem(), new ThrowingHashCalculator(), new FakeClock());
         var service = new DiagnosticRunService(store, executor, new FakeClock(), new ReportBuilder(new FakeClock()),
             new MarkdownReportWriter(), new JsonReportWriter());
         var action = Assert.Single(plan.Actions);
-        var staged = Path.Combine(plan.RightRoot, StagedPayloadName.GenerateDiagnostic(plan.RunIdCandidate, action.ActionId));
+        var generatedName = StagedPayloadName.GenerateDiagnostic(plan.RunIdCandidate, action.ActionId);
+        var staged = Path.Combine(plan.DestinationRoot, generatedName);
+        var sourceNeighbour = Path.Combine(plan.SourceRoot, generatedName);
+        await File.WriteAllTextAsync(sourceNeighbour, "source-side file");
 
         await using (var lease = await store.TryAcquireRunWriterAsync(plan.RunIdCandidate, CancellationToken.None))
         {
@@ -198,21 +232,28 @@ public sealed class ExecuteCommandTests
         await service.RecoverInterruptedAsync(CancellationToken.None);
         Assert.Equal(JobStatus.Cancelled, (await store.LoadJobAsync(plan.RunIdCandidate)).Metadata.Status);
         Assert.False(File.Exists(staged));
+        Assert.Equal("source-side file", await File.ReadAllTextAsync(sourceNeighbour));
     }
 
-    private static async Task<(SyncPlan Plan, FileSystemJobStore Store, string Source)> SeedCopyAsync(string root)
+    private static async Task<(SyncPlan Plan, FileSystemJobStore Store, string Source)> SeedCopyAsync(
+        string root, SyncMode direction = SyncMode.OneWayLeftToRight)
     {
         var plan = SingleActionPlan("diagnostic-copy") with
         {
             LeftRoot = Directory.CreateDirectory(Path.Combine(root, "left")).FullName,
-            RightRoot = Directory.CreateDirectory(Path.Combine(root, "right")).FullName
+            RightRoot = Directory.CreateDirectory(Path.Combine(root, "right")).FullName,
+            SyncMode = direction
         };
-        var source = Path.Combine(plan.LeftRoot, "file.txt");
+        var source = Path.Combine(plan.SourceRoot, "file.txt");
         await File.WriteAllTextAsync(source, "source payload");
         var metadata = new FileInfo(source);
         plan = plan with
         {
-            Actions = [plan.Actions[0] with { ExpectedSizeBytes = metadata.Length, ExpectedLastModifiedUtc = metadata.LastWriteTimeUtc }]
+            Actions = [plan.Actions[0] with
+            {
+                Reason = direction.DestinationSide().MissingReason(),
+                ExpectedSizeBytes = metadata.Length, ExpectedLastModifiedUtc = metadata.LastWriteTimeUtc
+            }]
         };
         return (plan, new FileSystemJobStore(Path.Combine(root, "jobs"), new FakeClock(), JobOwner.Diagnostic), source);
     }

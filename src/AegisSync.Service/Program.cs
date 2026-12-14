@@ -93,7 +93,7 @@ var scratchFolderOption = new Option<string?>("--scratch-folder", [])
 
 var destinationStagingRootOption = new Option<string?>("--destination-staging-root", [])
 {
-    Description = "Optional destination-volume staging root. Must be on the same volume as each destination path."
+    Description = "Fallback staging root for endpoints without a configured destination-specific root."
 };
 
 var rootCommand = new RootCommand("AegisSync Service Host");
@@ -122,10 +122,13 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
     Console.WriteLine($"[diagnostic] Runtime log: {AegisSync.Service.Logging.DiagnosticLogFile.CurrentPath(diagnosticLogPath)}");
 
     ServiceHostConfig? config;
+    DestinationStagingRoots stagingRoots;
     var configPath = pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath;
     try
     {
         config = ServiceHostConfig.LoadIfExists(configPath);
+        stagingRoots = new DestinationStagingRoots(pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot,
+            config?.DestinationStagingRoots);
     }
     catch (Exception ex)
     {
@@ -155,7 +158,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             endpointWriterPrincipals: config?.EndpointWriterPrincipals,
             profilesFolder: pr.GetValue(profilesFolderOption) ?? config?.ProfilesFolder ?? "",
             scratchFolder: pr.GetValue(scratchFolderOption) ?? config?.ScratchFolder ?? "",
-            destinationStagingRoot: pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot ?? "",
+            stagingRoots: stagingRoots,
             pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
             orchestratorId: pr.GetValue(orchestratorIdOption) ?? config?.OrchestratorId ?? "orchestrator",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
@@ -174,7 +177,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             endpointJobRootAssignments: pr.GetValue(endpointJobRootOption),
             configuredEndpointJobRoots: config?.EndpointJobRoots,
             allowlistRoots: UseConfiguredAllowlist(pr.GetValue(allowlistOption), config),
-            destinationStagingRoot: pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot ?? "",
+            stagingRoots: stagingRoots,
             pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
             orchestratorId: pr.GetValue(orchestratorIdOption) ?? config?.OrchestratorId ?? "orchestrator",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
@@ -200,7 +203,7 @@ static async Task<int> RunOrchestratorAsync(
     IReadOnlyDictionary<string, string>? endpointWriterPrincipals,
     string profilesFolder,
     string scratchFolder,
-    string destinationStagingRoot,
+    DestinationStagingRoots stagingRoots,
     string? pairingKey,
     string orchestratorId,
     string endpointId,
@@ -224,8 +227,6 @@ static async Task<int> RunOrchestratorAsync(
             profilesFolder = DirectoryPathInput.Normalize(profilesFolder);
         if (!string.IsNullOrWhiteSpace(scratchFolder))
             scratchFolder = DirectoryPathInput.Normalize(scratchFolder);
-        if (!string.IsNullOrWhiteSpace(destinationStagingRoot))
-            destinationStagingRoot = DirectoryPathInput.Normalize(destinationStagingRoot);
     }
     catch (ArgumentException ex)
     {
@@ -242,12 +243,10 @@ static async Task<int> RunOrchestratorAsync(
     {
         DeferBatchObservation = true,
         PathNamespaces = endpointPaths,
-        DestinationStagingRoot = string.IsNullOrWhiteSpace(destinationStagingRoot)
-            ? null
-            : destinationStagingRoot
+        StagingRoots = stagingRoots
     };
-    if (!HasEndpointJobRoot(endpointJobRoots, endpointExecutorOptions.SourceEndpointId) ||
-        !HasEndpointJobRoot(endpointJobRoots, endpointExecutorOptions.DestinationEndpointId))
+    if (!HasEndpointJobRoot(endpointJobRoots, ManagedEndpointRoles.Left) ||
+        !HasEndpointJobRoot(endpointJobRoots, ManagedEndpointRoles.Right))
     {
         Console.Error.WriteLine(
             "Endpoint execution is not configured. Provide --endpoint-job-root firebird=<path> " +
@@ -294,7 +293,7 @@ static async Task<int> RunOrchestratorAsync(
     var endpointWorkArtifactStore = new JsonEndpointWorkArtifactStore();
     var endpointWorkTrust = new HmacEndpointWorkTrustService(
         orchestratorId,
-        endpointExecutorOptions.SourceEndpointId.Value,
+        ManagedEndpointRoles.LeftId,
         keyId,
         pairingKey);
     var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
@@ -327,7 +326,7 @@ static async Task<int> RunOrchestratorAsync(
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
-        performanceObservationBuilder, endpointPaths, fs, endpointExecutorOptions.DestinationStagingRoot);
+        performanceObservationBuilder, endpointPaths, fs, stagingRoots);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
         clock, endpointJobRoots, endpointAvailability, endpointPaths);
@@ -480,7 +479,7 @@ static async Task<int> RunEndpointAsync(
     string[]? endpointJobRootAssignments,
     IReadOnlyDictionary<string, string>? configuredEndpointJobRoots,
     string[]? allowlistRoots,
-    string destinationStagingRoot,
+    DestinationStagingRoots stagingRoots,
     string? pairingKey,
     string orchestratorId,
     string endpointId,
@@ -524,8 +523,6 @@ static async Task<int> RunEndpointAsync(
         {
             jobsFolder = DirectoryPathInput.Normalize(jobsFolder!);
         }
-        if (!string.IsNullOrWhiteSpace(destinationStagingRoot))
-            destinationStagingRoot = DirectoryPathInput.Normalize(destinationStagingRoot);
     }
     catch (ArgumentException ex)
     {
@@ -555,7 +552,7 @@ static async Task<int> RunEndpointAsync(
             clock,
             endpoint,
             roots,
-            destinationStagingRoot,
+            stagingRoots,
             pairingKey,
             orchestratorId,
             keyId));
@@ -573,7 +570,7 @@ static EndpointHostedService BuildEndpointHostedService(
     IClock clock,
     LocalEndpointHostInput endpoint,
     string[] allowlistRoots,
-    string destinationStagingRoot,
+    DestinationStagingRoots stagingRoots,
     string pairingKey,
     string orchestratorId,
     string keyId)
@@ -610,12 +607,7 @@ static EndpointHostedService BuildEndpointHostedService(
         endpointWorkArtifactStore,
         endpointWorkTrust,
         clock,
-        new EndpointWorkServiceOptions
-        {
-            DestinationStagingRoot = string.IsNullOrWhiteSpace(destinationStagingRoot)
-                ? null
-                : destinationStagingRoot
-        },
+        new EndpointWorkServiceOptions { StagingRoots = stagingRoots },
         volumeScheduler);
 
     return new EndpointHostedService(
@@ -743,6 +735,7 @@ public sealed class ServiceHostConfig
     public string? ProfilesFolder { get; init; }
     public string? ScratchFolder { get; init; }
     public string? DestinationStagingRoot { get; init; }
+    public Dictionary<string, string>? DestinationStagingRoots { get; init; }
     public PlanSafetyGuardOptions? PlanSafety { get; init; }
     public DestinationSpaceSchedulerOptions? DestinationSpace { get; init; }
 

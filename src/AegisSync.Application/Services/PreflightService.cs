@@ -33,40 +33,40 @@ public sealed class PreflightService
 
         foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
         {
-            if (!string.IsNullOrWhiteSpace(pair.LeftPath))
-            {
-                if (!_fileSystem.DirectoryExists(pair.LeftPath))
-                {
-                    results.Add(new PreflightCheckResult(
-                        PreflightSeverity.Error, "PREFLIGHT_LEFT_MISSING",
-                        "Source folder does not exist.",
-                        Subject: pair.LeftPath));
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(pair.RightPath)) continue;
-
-            if (!_fileSystem.DirectoryExists(pair.RightPath))
+            var source = pair.SourcePath;
+            var destination = pair.DestinationPath;
+            var sourceIsLeft = pair.SyncMode.SourceSide() == EndpointSide.Left;
+            if (!string.IsNullOrWhiteSpace(source) && !_fileSystem.DirectoryExists(source))
             {
                 results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Warning, "PREFLIGHT_RIGHT_MISSING",
+                    PreflightSeverity.Error, sourceIsLeft ? "PREFLIGHT_LEFT_MISSING" : "PREFLIGHT_RIGHT_MISSING",
+                    "Source folder does not exist.",
+                    Subject: source));
+            }
+
+            if (string.IsNullOrWhiteSpace(destination)) continue;
+
+            if (!_fileSystem.DirectoryExists(destination))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Warning, sourceIsLeft ? "PREFLIGHT_RIGHT_MISSING" : "PREFLIGHT_LEFT_MISSING",
                     "Destination folder does not exist. AegisSync will create it when the run starts.",
-                    Subject: pair.RightPath));
+                    Subject: destination));
             }
 
             if (plan is not null &&
-                PathsEqual(pair.RightPath, plan.RightRoot) &&
+                PathsEqual(destination, plan.DestinationRoot) &&
                 DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
             {
-                results.AddRange(RunDestinationSpaceSchedule(pair, plan));
+                results.AddRange(RunDestinationSpaceSchedule([plan], destination));
             }
             else if (destinationCapacityEstimate is not null)
             {
-                results.AddRange(RunDestinationCapacityEstimate(pair, destinationCapacityEstimate));
+                results.AddRange(RunDestinationCapacityEstimate(destination, destinationCapacityEstimate));
             }
             else
             {
-                var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+                var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(destination));
                 if (free is not { } available) continue;
 
                 if (available < DefaultLowFreeSpaceThresholdBytes)
@@ -74,7 +74,7 @@ public sealed class PreflightService
                     results.Add(new PreflightCheckResult(
                         PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
                         $"Destination volume has {FormatBytes(available)} free, below the recommended floor of {FormatBytes(DefaultLowFreeSpaceThresholdBytes)}. You can continue to plan review and deselect actions; the final Run step will still block if the approved actions do not fit.",
-                        Subject: pair.RightPath));
+                        Subject: destination));
                 }
                 else if (available < DefaultLowFreeSpaceThresholdBytes * 2)
                 {
@@ -82,7 +82,7 @@ public sealed class PreflightService
                     results.Add(new PreflightCheckResult(
                         PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
                         $"Destination volume has {FormatBytes(available)} free.",
-                        Subject: pair.RightPath));
+                        Subject: destination));
                 }
             }
         }
@@ -132,11 +132,6 @@ public sealed class PreflightService
         return results;
     }
 
-    private IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
-        FolderPair pair,
-        SyncPlan plan) =>
-        RunDestinationSpaceSchedule([plan], pair.RightPath);
-
     public IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
         IReadOnlyList<SyncPlan> plans,
         string? subject = null,
@@ -172,18 +167,18 @@ public sealed class PreflightService
     }
 
     private IReadOnlyList<PreflightCheckResult> RunDestinationCapacityEstimate(
-        FolderPair pair,
+        string destination,
         DestinationCapacityEstimate estimate)
     {
         var results = new List<PreflightCheckResult>();
-        var available = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+        var available = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(destination));
         if (available is null)
         {
             results.Add(new PreflightCheckResult(
                 PreflightSeverity.Error,
                 "PREFLIGHT_DESTINATION_SPACE_UNKNOWN",
                 "Available destination free space could not be read.",
-                Subject: pair.RightPath));
+                Subject: destination));
             return results;
         }
 
@@ -202,7 +197,7 @@ public sealed class PreflightService
             "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
             $"Destination volume has {FormatBytes(available.Value)} free, but {reason} requires " +
             $"{FormatBytes(requiredBytes)} plus a {FormatBytes(DestinationSpaceScheduler.DefaultMinimumFreeBytes)} buffer.",
-            Subject: pair.RightPath));
+            Subject: destination));
         return results;
     }
 

@@ -185,18 +185,25 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Theory]
-    [InlineData(@"C:\Shared\Tree", @"c:\shared\TREE\Originals", @"C:\OtherTarget", "Originals/file.bin", "other.bin")]
-    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"c:\shared\tree", "same.bin", "SAME.BIN")]
-    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"C:\Shared\Tree\Folder", "Folder", "nested.bin")]
+    [InlineData(@"C:\Shared\Tree", @"c:\shared\TREE\Originals", @"C:\OtherTarget", "Originals/file.bin", "other.bin", false)]
+    [InlineData(@"C:\Shared\Tree", @"c:\shared\TREE\Originals", @"C:\OtherTarget", "Originals/file.bin", "other.bin", true)]
+    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"c:\shared\tree", "same.bin", "SAME.BIN", false)]
+    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"C:\Shared\Tree\Folder", "Folder", "nested.bin", false)]
     public async Task SubmitGroup_RejectsCrossPairConflictBeforeStaging(
-        string firstDestination, string secondSource, string secondDestination, string firstPath, string secondPath)
+        string firstDestination, string secondSource, string secondDestination, string firstPath, string secondPath,
+        bool reverseSecond)
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var plans = new[]
         {
             CopyPlan("pair-a", firstPath, 10) with { LeftRoot = @"C:\FirstSource", RightRoot = firstDestination },
-            CopyPlan("pair-b", secondPath, 10) with { LeftRoot = secondSource, RightRoot = secondDestination }
+            CopyPlan("pair-b", secondPath, 10) with
+            {
+                LeftRoot = reverseSecond ? secondDestination : secondSource,
+                RightRoot = reverseSecond ? secondSource : secondDestination,
+                SyncMode = reverseSecond ? SyncMode.OneWayRightToLeft : SyncMode.OneWayLeftToRight
+            }
         };
         var children = new List<SubmitGroupPlanDto>();
         var writer = new JsonSyncPlanWriter();

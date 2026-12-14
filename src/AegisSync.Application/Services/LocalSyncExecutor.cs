@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Executes an approved plan against two local folders.
 //
 // Safety properties honored:
-//   SR-FILE-001: never writes to the left (source) root in OneWayLeftToRight.
+//   SR-FILE-001: writes are scoped to the destination selected by the approved direction.
 //   SR-FILE-002: no deletion path.
 //   SR-FILE-003: source-drift detection skips actions whose pre-execution size/mtime no longer match the plan.
 //   SR-FILE-004: copies go to a .aegissync-part stage, and replacement preserves the checked prior object until completion.
@@ -54,10 +54,7 @@ public sealed class LocalSyncExecutor
     private async Task ExecuteSingleAsync(
         JobHandle job, SyncAction action, Action<ActionState> recordState, CancellationToken ct)
     {
-        var leftRoot = job.Plan.LeftRoot;
-        var rightRoot = job.Plan.RightRoot;
-        var leftPath = CombineUnderRoot(leftRoot, action.RelativePath);
-        var rightPath = CombineUnderRoot(rightRoot, action.RelativePath);
+        var destinationPath = CombineUnderRoot(job.Plan.DestinationRoot, action.RelativePath);
 
         if (action.Approval == PlanActionApproval.Ignore)
         {
@@ -71,11 +68,12 @@ public sealed class LocalSyncExecutor
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
-                await ExecuteCopyAsync(job, action, leftPath, rightPath, recordState, ct);
+                var sourcePath = CombineUnderRoot(job.Plan.SourceRoot, action.RelativePath);
+                await ExecuteCopyAsync(job, action, sourcePath, destinationPath, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
-                await ExecuteVerifyAsync(job, action, rightPath, recordState, ct);
+                await ExecuteVerifyAsync(job, action, destinationPath, recordState, ct);
                 break;
 
             case SyncActionType.Report:
@@ -255,7 +253,7 @@ public sealed class LocalSyncExecutor
             ct.ThrowIfCancellationRequested();
             if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite && interrupted.Contains(action.ActionId))
             {
-                var stagingPath = StagingPath(job, action, CombineUnderRoot(job.Plan.RightRoot, action.RelativePath));
+                var stagingPath = StagingPath(job, action, CombineUnderRoot(job.Plan.DestinationRoot, action.RelativePath));
                 using var stagingParents = _fs.PinPayloadWritePath(stagingPath);
                 TryDelete(stagingPath);
             }

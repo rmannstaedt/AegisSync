@@ -58,7 +58,8 @@ If a folder pair is saved in a named job, it is active for that job. Removing a 
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
-For one-way sync, the UI must make the authoritative side and direction clear.
+For one-way sync, the UI must make the authoritative side and direction clear. Copy arrows,
+side-by-side metadata, and removal labels in Review follow the direction of their folder pair.
 
 ## Prepare-run behaviour
 
@@ -361,9 +362,9 @@ inspection commands.
 
 Deletion requires clear warning and explicit user action/configuration.
 
-For a new left-to-right pair in the desktop app, **Right-only** defaults to **Mirror**.
-Saved pairs load their recorded policy. **Keep** preserves and reports right-only items. **Mirror**
-adds right-only removal rows and displays the pending removals and permanent fallback in Review.
+For a new desktop pair, **Dest. only** defaults to **Mirror**. Saved pairs load their recorded policy.
+**Keep** preserves and reports destination-only items. **Mirror** adds destination-only removal rows
+and displays the side, pending removals, and permanent fallback in Review.
 The user can skip rows and approve the included removals with **Run** in that same Review.
 The execution result distinguishes recycled files, permanent removal and files preserved after a failure.
 

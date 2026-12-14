@@ -1879,6 +1879,46 @@ public sealed class WizardStepViewModelsTests
         JobDefinitionName: "photos");
 
     [Fact]
+    public void PlanReviewStep_RightToLeft_ShowsActualDestinationAndApprovesLeftOnlyRemoval()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new PlanResultDto(
+            "reverse.json", @"D:\Backup", @"H:\Source", "OneWayRightToLeft", "Checksum",
+            TotalActions: 3, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0, TotalCopyBytes: 150,
+            Actions:
+            [
+                new("copy", "new.txt", "CopyNew", "MissingLeft", 100),
+                new("update", "existing.txt", "CopyOverwrite", "NewerRight", 50,
+                    ExpectedDestinationSizeBytes: 25, ExpectedChecksum: "right-hash", ExpectedDestinationChecksum: "left-hash"),
+                new("remove", "extra.txt", "Delete", "MissingRight", null, ExpectedDestinationSizeBytes: 10)
+            ]));
+
+        var copy = vm.Actions.Single(action => action.ActionId == "copy");
+        Assert.False(copy.LeftFileExists);
+        Assert.Equal(100, copy.RightSizeBytes);
+        Assert.Equal("<-", copy.OperationGlyph);
+        Assert.Equal("Copy right to left", copy.OperationLabel);
+        var update = vm.Actions.Single(action => action.ActionId == "update");
+        Assert.Equal(25, update.LeftSizeBytes);
+        Assert.Equal("left-hash", update.LeftChecksum);
+        Assert.Equal("right-hash", update.RightChecksum);
+        Assert.Contains(@"Source: H:\Source\existing.txt", update.BuildHoverInfoText(""));
+        Assert.Contains(@"Target: D:\Backup\existing.txt", update.BuildHoverInfoText(""));
+        var removal = vm.Actions.Single(action => action.ActionId == "remove");
+        Assert.False(removal.RightFileExists);
+        Assert.Equal(10, removal.LeftSizeBytes);
+        Assert.Equal("Remove left-only file", removal.OperationLabel);
+        Assert.Contains("the left side", vm.RunDirectionText);
+        Assert.Contains("FIREBIRD", vm.SafetyWarningText);
+        Assert.Contains(@"D:\ - ", vm.SummaryToolTip);
+        Assert.True(Assert.Single(vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>()).IsRightToLeft);
+
+        removal.IsSkipped = true;
+        Assert.Contains("right to left", vm.RunDirectionText);
+        Assert.DoesNotContain("removals", vm.RunDirectionText);
+    }
+
+    [Fact]
     public void PlanReviewStep_Load_PopulatesActionsAndSummary()
     {
         var vm = new PlanReviewStepViewModel();
@@ -1909,7 +1949,7 @@ public sealed class WizardStepViewModelsTests
         Assert.False(vm.HasNoActions);
         Assert.True(vm.CanAdvance);
         Assert.Contains("left to right", vm.RunDirectionText);
-        Assert.Contains("not a two-way", vm.RunDirectionText);
+        Assert.Contains("one way", vm.RunDirectionText);
     }
 
     [Fact]
@@ -2666,7 +2706,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("->", row.OperationGlyph);
         Assert.Equal("Missing: right", row.ReasonLabel);
         Assert.Contains("exists on the left/source side", row.ReasonHoverInfoText);
-        Assert.Contains("no matching file was found on the right/destination side", row.ReasonHoverInfoText);
+        Assert.Contains("No matching item was found on the right/destination side", row.ReasonHoverInfoText);
         Assert.Contains("Planned action: Copy left to right.", row.ReasonHoverInfoText);
 
         row.IsSkipped = true;
@@ -2700,7 +2740,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("!", row.OperationGlyph);
         Assert.Equal("Report only", row.OperationLabel);
         Assert.Equal("Missing: left", row.ReasonLabel);
-        Assert.Contains("does not delete destination-only files by default", row.ReasonHoverInfoText);
+        Assert.Contains("keeps the existing file in place", row.ReasonHoverInfoText);
     }
 
     [Fact]

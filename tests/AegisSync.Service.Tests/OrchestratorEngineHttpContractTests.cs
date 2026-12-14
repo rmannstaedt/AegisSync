@@ -49,8 +49,10 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.NotEmpty(Directory.EnumerateFiles(host.ScratchFolder, "*.imported.manifest.jsonl"));
     }
 
-    [Fact]
-    public async Task SubmitPreparedRun_WithOnlyRightSideFiles_PublishesReportWithoutEndpointDispatch()
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    public async Task SubmitPreparedRun_WithOnlyDestinationSideFiles_PublishesReportWithoutEndpointDispatch(SyncMode direction)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -61,24 +63,25 @@ public sealed class OrchestratorEngineHttpContractTests
 
         var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportLeft"));
         var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportRight"));
-        var rightOnlyFolder = Path.Combine(right, "right-only");
-        Directory.CreateDirectory(left);
-        Directory.CreateDirectory(rightOnlyFolder);
-        var rightOnlyFile = Path.Combine(rightOnlyFolder, "existing.txt");
+        var sourceRoot = direction.SourceSide() == EndpointSide.Left ? left : right;
+        var destinationRoot = direction.DestinationSide() == EndpointSide.Right ? right : left;
+        var extra = Directory.CreateDirectory(Path.Combine(destinationRoot, "extra")).FullName;
+        Directory.CreateDirectory(sourceRoot);
+        var destinationOnlyFile = Path.Combine(extra, "existing.txt");
         const string content = "Existing destination data";
-        await File.WriteAllTextAsync(rightOnlyFile, content, ct);
-        var lastWrite = File.GetLastWriteTimeUtc(rightOnlyFile);
-        await SaveProfileAsync(client, "report-only", "Report only", left, right);
+        await File.WriteAllTextAsync(destinationOnlyFile, content, ct);
+        var lastWrite = File.GetLastWriteTimeUtc(destinationOnlyFile);
+        await SaveProfileAsync(client, "report-only", "Report only", left, right, direction: direction);
 
         var prepared = await client.PrepareRunAsync(new RunPreparationRequestDto(
             JobName: "Report only",
             FolderPairs: [new RunPreparationFolderPairDto(
-                "pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")],
+                "pair-1", "Pair 1", true, left, right, null, null, direction.ToString(), "Checksum")],
             JobDefinitionName: "report-only"), ct);
         var plan = Assert.Single(prepared.Plans);
         Assert.Equal(1, plan.Report);
         Assert.Equal(0, plan.TotalCopyBytes);
-        Assert.Equal("MissingLeft", Assert.Single(plan.Actions).Reason);
+        Assert.Equal(direction.SourceSide().MissingReason().ToString(), Assert.Single(plan.Actions).Reason);
 
         var submitted = await client.SubmitReviewedAsync(new SubmitDto(plan.PlanPath), ct);
         while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
@@ -99,47 +102,62 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Empty(proof.VolumeReservations);
         Assert.Empty(proof.EndpointOperationIds);
         Assert.False(Directory.Exists(Path.Combine(job.JobFolder, "endpoint-dispatch")));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(left));
-        Assert.Equal(content, await File.ReadAllTextAsync(rightOnlyFile, ct));
-        Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(rightOnlyFile));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(sourceRoot));
+        Assert.Equal(content, await File.ReadAllTextAsync(destinationOnlyFile, ct));
+        Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(destinationOnlyFile));
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
+    [InlineData(SyncMode.OneWayLeftToRight, false, false)]
+    [InlineData(SyncMode.OneWayLeftToRight, true, false)]
+    [InlineData(SyncMode.OneWayLeftToRight, false, true)]
+    [InlineData(SyncMode.OneWayRightToLeft, false, false)]
+    [InlineData(SyncMode.OneWayRightToLeft, true, false)]
+    [InlineData(SyncMode.OneWayRightToLeft, false, true)]
     public async Task Mirror_RequiresReviewedRemovalsAndPreservesADestinationFileChangedAfterReview(
-        bool changeDestination, bool emptySource)
+        SyncMode direction, bool changeDestination, bool emptySource)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
         var ct = timeout.Token;
         await using var host = await OrchestratorHttpHostFixture.StartAsync(
-            startEndpointRunners: true, orchestrationClock: new SystemClock());
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
         var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "MirrorLeft"));
         var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "MirrorRight"));
-        Directory.CreateDirectory(left);
-        var extra = Directory.CreateDirectory(Path.Combine(right, "extra", "nested")).FullName;
+        var sourceRoot = direction.SourceSide() == EndpointSide.Left ? left : right;
+        var destinationRoot = direction.DestinationSide() == EndpointSide.Right ? right : left;
+        Directory.CreateDirectory(sourceRoot);
+        var extra = Directory.CreateDirectory(Path.Combine(destinationRoot, "extra", "nested")).FullName;
         var destination = Path.Combine(extra, $"AegisSync-Mirror-Test-{Guid.NewGuid():N}.txt");
         await File.WriteAllTextAsync(destination, "reviewed", ct);
         var lastWrite = File.GetLastWriteTimeUtc(destination);
         if (!emptySource)
         {
-            Directory.CreateDirectory(Path.Combine(left, "empty-folder"));
-            await File.WriteAllTextAsync(Path.Combine(left, "copy.txt"), "authoritative", ct);
+            Directory.CreateDirectory(Path.Combine(sourceRoot, "empty-folder"));
+            await File.WriteAllTextAsync(Path.Combine(sourceRoot, "copy.txt"), "authoritative", ct);
+            await File.WriteAllTextAsync(Path.Combine(sourceRoot, "update.txt"), "updated", ct);
+            await File.WriteAllTextAsync(Path.Combine(destinationRoot, "update.txt"), "old", ct);
         }
-        await SaveProfileAsync(client, "mirror", "Mirror", left, right, "Delete");
+        await SaveProfileAsync(client, "mirror", "Mirror", left, right, "Delete", direction);
 
-        var preparation = await client.PrepareRunAsync(new RunPreparationRequestDto(
-            "Mirror", [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast", "Delete")],
-            JobDefinitionName: "mirror"), ct);
+        var request = new RunPreparationRequestDto(
+            "Mirror", [new("pair-1", "Pair 1", true, left, right, null, null, direction.ToString(), "Fast", "Delete")],
+            JobDefinitionName: "mirror");
+        var opposite = direction == SyncMode.OneWayLeftToRight ? SyncMode.OneWayRightToLeft : SyncMode.OneWayLeftToRight;
+        var mismatch = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartRunPreparationTaskAsync(
+            request with { FolderPairs = [request.FolderPairs[0] with { SyncMode = opposite.ToString() }] }, ct));
+        Assert.Contains("folder-pair-definition-mismatch", mismatch.Message);
+
+        var preparation = await client.PrepareRunAsync(request, ct);
         var review = Assert.Single(preparation.Plans);
         Assert.Equal("Checksum", review.CompareMode);
         Assert.Equal(0, review.Report);
         Assert.Equal(emptySource ? 0 : 1, review.CopyNew);
-        Assert.Single(review.Actions, action => action.Type == "Delete");
+        Assert.Equal(emptySource ? 0 : 1, review.CopyOverwrite);
+        Assert.Equal(direction.SourceSide().MissingReason().ToString(),
+            Assert.Single(review.Actions, action => action.Type == "Delete").Reason);
         Assert.Equal(emptySource ? 0 : 1, review.Actions.Count(action => action.Type == "CreateDirectory"));
         Assert.Equal(2, review.Actions.Count(action => action.Type == "RemoveEmptyDirectory"));
         var plan = await new JsonSyncPlanReader().ReadAsync(review.PlanPath, ct);
@@ -162,6 +180,11 @@ public sealed class OrchestratorEngineHttpContractTests
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
 
         var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
+        var job = await host.JobStore.LoadJobAsync(submitted.RunId, ct);
+        var dispatch = Assert.IsType<JobExecutionDispatchProof>(job.Metadata.ExecutionDispatchProof);
+        Assert.Equal(direction.SourceSide(), dispatch.SourceSide);
+        Assert.Equal(ManagedEndpointRoles.ForSide(direction.SourceSide()).Value, Assert.Single(report.Topology!.SourceEndpointIds));
+        Assert.Equal(ManagedEndpointRoles.ForSide(direction.DestinationSide()).Value, Assert.Single(report.Topology.DestinationEndpointIds));
         var removal = Assert.Single(report.Actions, action => action.Type == SyncActionType.Delete);
         if (changeDestination)
         {
@@ -176,7 +199,10 @@ public sealed class OrchestratorEngineHttpContractTests
             Assert.Equal(ActionState.Finalized, removal.FinalState);
             Assert.True(removal.Message?.Contains("Recycle Bin", StringComparison.OrdinalIgnoreCase) == true, removal.Message);
             Assert.NotNull(removal.MirrorHoldingPath);
-            Assert.False(Directory.Exists(Path.Combine(right, "extra")));
+            Assert.StartsWith(Path.GetFullPath(Path.Combine(host.JobsRoot, "..",
+                $"staging-{ManagedEndpointRoles.ForSide(direction.DestinationSide()).Value}")) + Path.DirectorySeparatorChar,
+                removal.MirrorHoldingPath, StringComparison.OrdinalIgnoreCase);
+            Assert.False(Directory.Exists(Path.Combine(destinationRoot, "extra")));
             TestContext.Current.TestOutputHelper?.WriteLine(
                 removal.Message!.StartsWith("Moved to the Recycle Bin.", StringComparison.Ordinal)
                     ? "The Windows shell recycled the reviewed test file."
@@ -189,9 +215,11 @@ public sealed class OrchestratorEngineHttpContractTests
         }
         else
         {
-            Assert.Equal("authoritative", await File.ReadAllTextAsync(Path.Combine(left, "copy.txt"), ct));
-            Assert.Equal("authoritative", await File.ReadAllTextAsync(Path.Combine(right, "copy.txt"), ct));
-            Assert.True(Directory.Exists(Path.Combine(right, "empty-folder")));
+            Assert.Equal("authoritative", await File.ReadAllTextAsync(Path.Combine(sourceRoot, "copy.txt"), ct));
+            Assert.Equal("authoritative", await File.ReadAllTextAsync(Path.Combine(destinationRoot, "copy.txt"), ct));
+            Assert.Equal("updated", await File.ReadAllTextAsync(Path.Combine(sourceRoot, "update.txt"), ct));
+            Assert.Equal("updated", await File.ReadAllTextAsync(Path.Combine(destinationRoot, "update.txt"), ct));
+            Assert.True(Directory.Exists(Path.Combine(destinationRoot, "empty-folder")));
         }
     }
 
@@ -1388,7 +1416,8 @@ public sealed class OrchestratorEngineHttpContractTests
         string displayName,
         string left,
         string right,
-        string deletePolicy = "ReportOnly") =>
+        string deletePolicy = "ReportOnly",
+        SyncMode direction = SyncMode.OneWayLeftToRight) =>
         client.SaveProfileAsync(new SaveProfileRequestDto(
             name,
             new ProfileDto(
@@ -1401,7 +1430,7 @@ public sealed class OrchestratorEngineHttpContractTests
                         "pair-1", "Pair 1", true,
                         left, right,
                         null, null,
-                        "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                        direction.ToString(), "Checksum", "ModifiedAndNewFilesOnly",
                         deletePolicy, "LeaveUnresolved")
                 ],
                 Endpoints: [])));

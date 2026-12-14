@@ -30,13 +30,14 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     public async Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request,
         CancellationToken cancellationToken)
     {
-        var source = request.Side == EndpointSide.Left;
+        var source = request.Side == request.SourceSide;
         var work = new EndpointWorkRequest
         {
             OperationId = request.OperationId, RunId = request.RunId, RootPath = request.RootPath,
             OrchestratorId = _orchestratorId, RequestedAt = _clock.UtcNow,
-            SourceEndpointId = ManagedEndpointRoles.Source, DestinationEndpointId = ManagedEndpointRoles.Destination,
-            EndpointId = source ? ManagedEndpointRoles.Source : ManagedEndpointRoles.Destination,
+            SourceEndpointId = ManagedEndpointRoles.ForSide(request.SourceSide),
+            DestinationEndpointId = ManagedEndpointRoles.ForSide(request.SourceSide.Opposite()),
+            EndpointId = ManagedEndpointRoles.ForSide(request.Side),
             OperationKind = source ? EndpointOperationKind.MirrorSourceCheck : EndpointOperationKind.MirrorDestinationApply,
             Items = request.Items
         };
@@ -570,7 +571,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
             if (state is not { Status: EndpointWorkItemStatus.Succeeded }
                 || !EndpointCompletionEvidence.MatchesIdentity(
-                    state, operation.OperationId, operation.TargetEndpointId, operation.RunId, item.ActionId, item.RelativePath.Value)
+                    state, operation.OperationId, operation.TargetEndpointId, operation.RunId, item.ActionId,
+                    item.RelativePath.Value, item.SourceSide)
                 || !EndpointCompletionEvidence.MatchesDestination(
                     item.FinalDestinationPath, item.ExpectedSizeBytes, item.ExpectedChecksum, item.ExpectedChecksumAlgorithm,
                     state.FinalDestinationPath, state.FinalSizeBytes, state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm))

@@ -21,6 +21,12 @@ public sealed class ProfileEditorViewModelTests
             vm.DeletePolicyOptions,
             option => AssertOption(option, "ReportOnly", "Keep"),
             option => AssertOption(option, "Delete", "Mirror"));
+
+        var pair = new EditableFolderPair { DeletePolicy = "Delete" };
+        Assert.Contains("right-only", pair.DeletePolicyToolTip);
+        pair.SyncMode = "OneWayRightToLeft";
+        Assert.Contains("left-only", pair.DeletePolicyToolTip);
+        Assert.Equal("Delete", pair.ToDto().DeletePolicy);
     }
 
     [Fact]

@@ -1,9 +1,9 @@
 namespace AegisSync.Application;
 
-// Checks source evidence on FIREBIRD and applies the exact reviewed destination changes on AEGIS.
+// Checks source evidence or applies the exact reviewed changes on the receiving endpoint.
 internal sealed class EndpointMirrorWork(
     IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts,
-    string? stagingRoot)
+    DestinationStagingRoots stagingRoots)
 {
     private IMirrorFileSystem MirrorFileSystem => fileSystem as IMirrorFileSystem
         ?? throw new NotSupportedException("This endpoint does not support verified mirror filesystem operations.");
@@ -20,7 +20,7 @@ internal sealed class EndpointMirrorWork(
         var expected = item.MirrorAction == SyncActionType.CreateDirectory ? MirrorPathKind.Directory : MirrorPathKind.Missing;
         if (MirrorFileSystem.InspectMirrorPath(path) != expected)
             throw new IOException($"Source path '{path}' changed after review. Prepare the mirror again.");
-        return "FIREBIRD confirmed the reviewed source state.";
+        return "The source endpoint confirmed the reviewed path.";
     }
 
     public async Task<MirrorResult> ApplyAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
@@ -57,7 +57,7 @@ internal sealed class EndpointMirrorWork(
         if (intent is null || MirrorFileSystem.InspectMirrorPath(path) != MirrorPathKind.Missing)
             return null;
         if (item.MirrorAction == SyncActionType.RemoveEmptyDirectory)
-            return new(path, null, "Right-only directory is absent.");
+            return new(path, null, "The destination-only directory is absent.");
         var heldPath = intent.HoldingPath!;
         return intent.Disposition is { } disposition
             ? new(path, heldPath, DisposalMessage(disposition, heldPath))
@@ -79,7 +79,7 @@ internal sealed class EndpointMirrorWork(
         }
         cancellationToken.ThrowIfCancellationRequested();
         MirrorFileSystem.RemoveEmptyMirrorDirectory(path, intent.Identity);
-        return new(path, null, "Removed empty right-only directory.");
+        return new(path, null, "Removed empty destination-only directory.");
     }
 
     private async Task<MirrorResult> RemoveFileAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
@@ -97,11 +97,11 @@ internal sealed class EndpointMirrorWork(
             await VerifyFileAsync(path, new(identity, expected), item, cancellationToken);
             var slot = Guid.NewGuid().ToString("N");
             intent = new EndpointMirrorIntent(request.Authorization!.Signature, item.ActionId, path, identity,
-                HoldingSlot: slot, HoldingPath: HoldingPath(path, request.RunId!, slot));
+                HoldingSlot: slot, HoldingPath: HoldingPath(request, path, slot));
             await WriteIntentAsync(jobsRoot, request, item, intent, cancellationToken);
         }
 
-        var heldPath = HoldingPath(path, request.RunId!, intent.HoldingSlot!);
+        var heldPath = HoldingPath(request, path, intent.HoldingSlot!);
         if (!string.Equals(heldPath, intent.HoldingPath, StringComparison.OrdinalIgnoreCase))
             throw new IOException($"Mirror staging changed after approval. Inspect the original holding path '{intent.HoldingPath}'.");
         if (PathAllowlist.Contains(request.RootPath!, heldPath))
@@ -190,9 +190,10 @@ internal sealed class EndpointMirrorWork(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new JournalUnavailableException(ex); }
     }
 
-    private string HoldingPath(string original, string runId, string slot) => Path.Combine(
-        DestinationVolumeStagingPaths.ResolveStagingRoot(original, stagingRoot, fileSystem),
-        "mirror-removals", runId, slot, Path.GetFileName(original));
+    private string HoldingPath(EndpointWorkRequest request, string original, string slot) => Path.Combine(
+        DestinationVolumeStagingPaths.ResolveStagingRoot(original,
+            stagingRoots.GetConfiguredRoot(request.DestinationEndpointId!.Value), fileSystem),
+        "mirror-removals", request.RunId!, slot, Path.GetFileName(original));
 
     private static string IntentPath(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item) =>
         EndpointJobLayout.EndpointWorkItemStatePath(jobsRoot, request.OperationId.Value, item.ActionId) + ".mirror-intent";

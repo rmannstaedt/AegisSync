@@ -51,7 +51,7 @@ public sealed class DestinationSpaceScheduler
             {
                 actions.Add(new DestinationSpaceAction(
                     ActionId: plans.Count == 1 ? action.ActionId : $"{planIndex + 1}:{action.ActionId}",
-                    DestinationPath: CombineUnderRoot(plan.RightRoot, action.RelativePath),
+                    DestinationPath: CombineUnderRoot(plan.DestinationRoot, action.RelativePath),
                     Type: action.Type,
                     Approval: action.Approval,
                     ExpectedSizeBytes: action.ExpectedSizeBytes,

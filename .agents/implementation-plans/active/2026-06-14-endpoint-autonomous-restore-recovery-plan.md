@@ -153,7 +153,8 @@ Expected successful result:
 - A batch can take longer than five minutes. Leave the Orchestrator running, let both endpoint
   batches finish, and confirm Review says `Run succeeded.` and the two child job folders contain
   final `report.json` and `report.md` files with the correct finalized counts.
-- The Details pane and state column truthfully report recovery/progress, including messages such as `Recovered source endpoint progress; copying is still in progress.`, `Recovered source endpoint state; waiting for destination verification.`, `Recovered destination endpoint progress; waiting for verification or finalization.`, `Recovered destination verification progress.`, and `Recovered destination finalization progress.`
+- The Details pane and state column show the current copy or verification stage. Completed copies say
+  `Copied and verified.` The `Recovered after interruption.` prefix requires recorded interruption evidence.
 
 Expected safety/failure result:
 - Malformed, unsigned, wrong-endpoint, wrong-policy, or path-policy-violating `working` requests still fail closed with durable failure evidence.

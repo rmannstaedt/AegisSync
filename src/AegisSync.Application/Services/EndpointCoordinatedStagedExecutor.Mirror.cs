@@ -8,13 +8,17 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         dispatchPreconditions.Validate();
         var sourceId = EndpointMirrorOperations.SourceFor(job.RunId);
         var destinationId = EndpointMirrorOperations.DestinationFor(job.RunId);
+        var sourceSide = job.Plan.SourceSide;
+        var destinationSide = job.Plan.DestinationSide;
+        var sourceEndpoint = ManagedEndpointRoles.ForSide(sourceSide);
+        var destinationEndpoint = ManagedEndpointRoles.ForSide(destinationSide);
         if (job.Metadata.ExecutionDispatchProof is not { PathReservation: not null } proof ||
             !proof.EndpointOperationIds.Contains(sourceId.Value) || !proof.EndpointOperationIds.Contains(destinationId.Value))
             throw new InvalidOperationException("The reviewed mirror has no durable path reservation and dispatch proof.");
         if (PathAllowlist.Contains(proof.PathReservation.DestinationRoot, job.JobFolder))
             throw new InvalidOperationException("A mirror destination cannot contain its own Orchestrator job artifacts.");
         if (_fileSystem is not null &&
-            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.DestinationStagingRoot,
+            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.StagingRoots,
                 endpointExecution: true) is { } conflict)
             throw new InvalidOperationException(conflict.Message);
 
@@ -35,7 +39,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         var items = actions.Select(action => new EndpointWorkItem
         {
             ActionId = action.ActionId, RelativePath = action.RelativePath.Value, MirrorAction = action.Type,
-            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            SourceSide = sourceSide, DestinationSide = destinationSide,
             ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
             ExpectedDestinationLastModifiedUtc = action.ExpectedDestinationLastModifiedUtc,
             ExpectedChecksum = action.ExpectedDestinationChecksum,
@@ -44,36 +48,39 @@ public sealed partial class EndpointCoordinatedStagedExecutor
 
         RequireRunnable(job.RunId);
         await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
-            sourceId, job.RunId, EndpointSide.Left, _options.PathNamespaces.Resolve(_options.SourceEndpointId, job.Plan.LeftRoot),
+            sourceId, job.RunId, sourceSide, sourceSide, _options.PathNamespaces.Resolve(sourceEndpoint, job.Plan.SourceRoot),
             items), cancellationToken);
         var source = await AwaitTerminalStatusAsync(sourceId, _ => Task.CompletedTask, cancellationToken, job.RunId)
-            ?? throw new EndpointWorkStillRunningException("Waiting for FIREBIRD to check the reviewed mirror paths.");
+            ?? throw new EndpointWorkStillRunningException($"Waiting for {sourceEndpoint.Value} to check the reviewed mirror paths.");
         var sourceRows = IndexResults(source);
         if (source.Status != EndpointExecutionStatus.Succeeded ||
             actions.Any(action => !MatchesResult(action, sourceRows.GetValueOrDefault(action.ActionId))))
         {
             await FailMirrorRowsAsync(job, actions, source.Failure?.Message ??
-                "FIREBIRD could not confirm the reviewed source paths.", cancellationToken);
+                $"{sourceEndpoint.Value} could not confirm the reviewed source paths.", cancellationToken);
             return;
         }
 
         RequireRunnable(job.RunId);
+        var destinationRoot = _options.PathNamespaces.Resolve(destinationEndpoint, job.Plan.DestinationRoot);
         await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
-            destinationId, job.RunId, EndpointSide.Right,
-            _options.PathNamespaces.Resolve(_options.DestinationEndpointId, job.Plan.RightRoot), items), cancellationToken);
+            destinationId, job.RunId, destinationSide, sourceSide, destinationRoot, items), cancellationToken);
         var destination = await AwaitTerminalStatusAsync(destinationId, _ => Task.CompletedTask, cancellationToken, job.RunId)
-            ?? throw new EndpointWorkStillRunningException("Waiting for AEGIS to settle the reviewed mirror changes.");
+            ?? throw new EndpointWorkStillRunningException($"Waiting for {destinationEndpoint.Value} to settle the reviewed mirror changes.");
         var destinationRows = IndexResults(destination);
         foreach (var action in actions)
         {
             var row = destinationRows.GetValueOrDefault(action.ActionId);
-            var succeeded = MatchesResult(action, row) && (action.Type != SyncActionType.Delete ||
+            var target = CombineUnderRoot(destinationRoot, action.RelativePath);
+            var succeeded = MatchesResult(action, row) &&
+                string.Equals(target, row!.FinalDestinationPath, StringComparison.OrdinalIgnoreCase) &&
+                (action.Type != SyncActionType.Delete ||
                 string.Equals(action.ExpectedDestinationChecksum, row?.ActualChecksum, StringComparison.OrdinalIgnoreCase));
             await EmitAsync(job, action, ActionState.Approved, succeeded ? ActionState.Finalized : ActionState.Failed,
                 succeeded
-                    ? row!.Message ?? "AEGIS completed the reviewed mirror action."
-                    : row?.Failure?.Message ?? destination.Failure?.Message ?? "AEGIS did not return matching mirror evidence.",
-                MirrorActions.EventDetails(succeeded ? row!.ActualChecksum : null, row?.StagedPayloadPath), cancellationToken);
+                    ? row!.Message ?? $"{destinationEndpoint.Value} completed the reviewed mirror action."
+                    : row?.Failure?.Message ?? destination.Failure?.Message ?? $"{destinationEndpoint.Value} did not return matching mirror evidence.",
+                MirrorActions.EventDetails(job.Plan, succeeded ? row!.ActualChecksum : null, row?.StagedPayloadPath), cancellationToken);
         }
     }
 
@@ -97,7 +104,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             if (action.Type == SyncActionType.RemoveEmptyDirectory && retainedParents.Contains(action.RelativePath.Value))
                 await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
                     "Kept this folder because an item inside it was skipped in Review.",
-                    MirrorActions.EventDetails(retainedParent: true), cancellationToken);
+                    MirrorActions.EventDetails(job.Plan, retainedParent: true), cancellationToken);
             else
                 changed.Add(action);
         }
@@ -108,7 +115,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         string message, CancellationToken cancellationToken)
     {
         foreach (var action in actions)
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Failed, message, MirrorActions.EventDetails(), cancellationToken);
+            await EmitAsync(job, action, ActionState.Approved, ActionState.Failed, message, MirrorActions.EventDetails(job.Plan), cancellationToken);
     }
 
     private static IReadOnlyDictionary<string, EndpointExecutionItemStatus> IndexResults(EndpointExecutionStatusSnapshot result) =>

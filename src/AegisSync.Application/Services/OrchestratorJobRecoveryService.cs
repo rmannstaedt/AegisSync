@@ -131,12 +131,12 @@ public class OrchestratorJobRecoveryService
             }
             if (metadata.PendingCompletion is null && metadata.ExecutionDispatchProof is { } dispatchProof &&
                 dispatchProof.EndpointOperationIds.Contains(EndpointCopyBatchOperations.SourceFor(runId).Value) &&
-                !_reconciliation.HasTerminalCopyBatchArtifacts(runId, endpointRoots) &&
+                !_reconciliation.HasTerminalCopyBatchArtifacts(runId, dispatchProof.SourceSide, endpointRoots) &&
                 (_executor is not IEndpointPreconditionedStagedPlanExecutor endpoint ||
                  !endpoint.NeedsCopyBatchDelivery(runId)))
             {
                 observingWork = true;
-                observation = await _reconciliation.ReadProgressAsync(runId, endpointRoots, ct);
+                observation = await _reconciliation.ReadProgressAsync(runId, dispatchProof.SourceSide, endpointRoots, ct);
                 var interval = TimeSpan.FromSeconds(Math.Clamp(10 + metadata.PlannedActions / 10_000, 10, 60));
                 if (!_lastProgressObservation.TryGetValue(runId, out var last) || TimeProvider.System.GetElapsedTime(last) >= interval)
                     progressActions = observation.Actions;
@@ -159,8 +159,8 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(runId, RecoveryOutcome.SkippedOwnership, "The run does not have Orchestrator ownership.");
 
         if (observation is null && metadata.PendingCompletion is null &&
-            metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 })
-            observation = await _reconciliation.ReadProgressAsync(runId, endpointRoots, ct);
+            metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 } observedProof)
+            observation = await _reconciliation.ReadProgressAsync(runId, observedProof.SourceSide, endpointRoots, ct);
         if (observation is not null && (observation.Copy is not null || observation.Verify is not null))
             await _jobStore.ObserveEndpointTimingAsync(runId, observation.Copy, observation.Verify, ct);
         if (observingWork && progressActions is not { Count: > 0 })
@@ -284,6 +284,11 @@ public class OrchestratorJobRecoveryService
         try
         {
             proof.Validate();
+            if (proof.SourceSide != job.Plan.SourceSide)
+            {
+                error = "Endpoint dispatch direction does not match the reviewed plan.";
+                return false;
+            }
             var rejection = PlanExecutionAdmission.CheckShape(job.Plan, endpointExecution: true);
             rejection ??= PlanExecutionAdmission.CheckRevision(job.Plan, proof.PlanRevision);
             if (rejection is not null)

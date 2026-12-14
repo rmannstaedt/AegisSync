@@ -38,15 +38,15 @@ and the preparation result. Independently prepared pairs may still advance to re
 
 Deletes, overwrites, replacements, and quarantines must be explicit approved actions.
 
-For a mirror, the reviewed revision binds the exact right-only paths and the destination file size,
+For a mirror, the reviewed revision binds direction, the exact destination-only paths and the destination file size,
 modified timestamp and SHA-256 checksum. Every removal plan exposes its safety findings in Review.
 The same **Run** action approves the included removals and their findings. A missing, incomplete,
-or unreadable source inventory cannot authorize removals. FIREBIRD checks the reviewed source paths
-again before AEGIS receives signed mirror work.
+or unreadable source inventory cannot authorize removals. The source endpoint checks the reviewed source paths
+again before the receiving endpoint receives signed mirror work.
 
-AEGIS pins destination parents, checks the reviewed file, and moves that verified file into an
+The receiving endpoint pins destination parents, checks the reviewed file, and moves that verified file into an
 endpoint-owned holding path on the same volume before disposal. The Recycle Bin can accept eligible
-files under the AEGIS Windows account. The permanent fallback operates on the verified held object.
+files under that endpoint's Windows account. The permanent fallback operates on the verified held object.
 Directory removal uses the filesystem's empty-directory check. It cannot remove unreviewed contents.
 
 ## Verification safety
@@ -82,6 +82,8 @@ Large destination payloads should stage before finalization.
 ### SR-STAGE-002 - Destination-volume staging
 
 Large payloads should stage on the same volume as the final destination.
+In either direction the capacity and write-path checks use the receiving root. A configured
+per-endpoint staging root applies when that endpoint receives the payload.
 
 For independently scheduled source and destination batches, admission reserves the full incoming
 payload demand on each destination volume plus the configured free-space buffer. A batch can

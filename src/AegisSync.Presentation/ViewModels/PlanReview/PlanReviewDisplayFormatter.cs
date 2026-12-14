@@ -44,14 +44,14 @@ internal static class PlanReviewDisplayFormatter
 
         var groups = actions
             .Where(a => a.IsIncluded && IsCopyAction(a))
-            .GroupBy(a => DestinationDriveLabel(a.RightRoot), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(a => DestinationDriveLabel(a.DestinationRoot), StringComparer.OrdinalIgnoreCase)
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => new
             {
                 Destination = g.Key,
                 Count = g.Count(),
                 Bytes = g.Sum(a => a.ExpectedSizeBytes ?? 0L),
-                Roots = g.Select(a => a.RightRoot)
+                Roots = g.Select(a => a.DestinationRoot)
                     .Where(root => !string.IsNullOrWhiteSpace(root))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.OrdinalIgnoreCase)
@@ -88,14 +88,17 @@ internal static class PlanReviewDisplayFormatter
         return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
     }
 
-    public static string FormatFolderContextText(string leftRoot, string rightRoot, string relativeFolderPath)
+    public static bool IsRightToLeft(string mode) =>
+        string.Equals(mode, nameof(SyncMode.OneWayRightToLeft), StringComparison.OrdinalIgnoreCase);
+
+    public static string FormatFolderContextText(string leftRoot, string rightRoot, string relativeFolderPath, bool isRightToLeft)
     {
         var left = CombineForDisplay(leftRoot, relativeFolderPath);
         var right = CombineForDisplay(rightRoot, relativeFolderPath);
 
         return string.IsNullOrWhiteSpace(right)
             ? left
-            : $"{left} -> {right}";
+            : $"{left} {(isRightToLeft ? "<-" : "->")} {right}";
     }
 
     public static string FormatReviewFolderPathText(string leftRoot, string relativeFolderPath)

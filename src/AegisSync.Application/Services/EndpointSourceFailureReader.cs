@@ -25,9 +25,11 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
         var state = await artifacts.TryReadItemStateAsync(statePath, cancellationToken);
         if (state is not null &&
             EndpointCompletionEvidence.MatchesIdentity(state, operationId, request.SourceEndpointId,
-                request.RunId!, item.ActionId, item.RelativePath) &&
-            string.Equals(state.StagedPayloadPath, item.StagedPayloadPath, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(state.FinalDestinationPath, item.DestinationPath, StringComparison.OrdinalIgnoreCase))
+                request.RunId!, item.ActionId, item.RelativePath, item.SourceSide!.Value) &&
+            string.Equals(state.StagedPayloadPath, item.SourcePathView?.StagedPayloadPath ?? item.StagedPayloadPath,
+                StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(state.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
+                StringComparison.OrdinalIgnoreCase))
         {
             if (state.Status == EndpointWorkItemStatus.Cancelled)
                 return Negative(item, EndpointOperationStatus.Cancelled, EndpointFailureKind.Cancelled,

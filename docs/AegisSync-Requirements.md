@@ -64,24 +64,26 @@ The UI shall present folder pairs clearly enough for review and operator trust.
 
 ### FR-006 - Synchronization modes
 
-The system shall support one-way left-to-right and verification-only modes. Right-to-left and
-two-way modes are future work.
+The system shall support one-way left-to-right, one-way right-to-left, and verification-only modes.
+Two-way synchronization requires the baseline state described in FR-009.
 
 ### FR-007 - Copy left-to-right behavior
 
 One-way left-to-right mode shall treat the left side as authoritative and shall copy/update the
 right side according to the reviewed plan.
 
-### FR-007A - Mirror left-to-right behavior
+### FR-007A - One-way mirror behavior
 
-An explicitly configured left-to-right mirror shall compare file content and directory paths for each
-pair. The plan shall list the right-only files and directories proposed for removal. **Run** in Review
-shall approve the included actions. AEGIS shall use the Recycle Bin when available and permanently
+An explicitly configured one-way mirror shall compare file content and directory paths for each
+pair. The plan shall list the destination-only files and directories proposed for removal. **Run** in Review
+shall approve the included actions. The receiving endpoint shall use the Recycle Bin when available and permanently
 delete approved files when recycling is unavailable. Approved directory removals shall be nonrecursive.
 
 ### FR-008 - One-way right-to-left behavior
 
-Right-to-left mode is future work and shall require the same safety gates as left-to-right mode.
+Right-to-left mode shall treat the right side as authoritative and apply reviewed changes only
+to the left. It shall enforce the same approval, path, capacity, checksum, and recovery rules as
+left-to-right. **Keep** shall report left-only items. **Mirror** shall propose their removal in Review.
 
 ### FR-009 - Two-way baseline requirement
 

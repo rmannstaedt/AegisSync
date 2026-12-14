@@ -3,7 +3,7 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-Current application version: **0.93 beta**. Package and assembly metadata are maintained in
+Current application version: **0.94 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
@@ -38,10 +38,10 @@ In a managed run, you choose the folder pairs and approve the actions. AegisSync
 independent work across available disks, so a later pair can finish first. See
 [Choosing what to process](docs/PROJECT-GUIDE.md#choosing-what-to-process).
 
-New left-to-right pairs in the desktop app start with **Mirror**. Choose **Keep** under
-**Right-only** to preserve and report destination extras.
-Review lists what will be removed. Clicking **Run** approves the included actions.
-AEGIS uses its Windows Recycle Bin when possible. [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair)
+One-way pairs can copy left to right or right to left. New desktop pairs start with **Mirror**.
+Choose **Keep** under **Dest. only** to preserve and report destination extras.
+Review lists proposed removals. **Run** approves the included actions, and the receiving endpoint
+uses its Windows Recycle Bin when possible. [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair)
 
 ## Runtime topology
 

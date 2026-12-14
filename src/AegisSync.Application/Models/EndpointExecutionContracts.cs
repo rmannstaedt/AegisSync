@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Describes the reviewed mirror rows for one endpoint in that endpoint's local namespace.
 public sealed record EndpointMirrorBatchRequest(
-    EndpointOperationId OperationId, string RunId, EndpointSide Side, string RootPath,
+    EndpointOperationId OperationId, string RunId, EndpointSide Side, EndpointSide SourceSide, string RootPath,
     IReadOnlyList<EndpointWorkItem> Items);
 
 // Carries the admission proof required before publishing endpoint work.

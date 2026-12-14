@@ -66,9 +66,8 @@ public sealed record EndpointWorkItem
                 ValidateDirection();
                 _ = TopologyIdentifier.Normalize(ActionId, nameof(ActionId));
                 _ = RelativeFilePath.Parse(RelativePath);
-                if (SourceSide != EndpointSide.Left || DestinationSide != EndpointSide.Right ||
-                    MirrorAction is not (SyncActionType.Delete or SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory))
-                    throw new ArgumentException("Mirror items require a valid action and a relative left-to-right path.");
+                if (MirrorAction is not (SyncActionType.Delete or SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory))
+                    throw new ArgumentException("Mirror items require a valid directory or removal action.");
                 if (MirrorAction == SyncActionType.Delete &&
                     (ExpectedDestinationSizeBytes is null or < 0 || ExpectedDestinationLastModifiedUtc is null ||
                      string.IsNullOrWhiteSpace(ExpectedChecksum)))
@@ -215,8 +214,7 @@ public sealed record EndpointWorkRequest
             case EndpointOperationKind.MirrorSourceCheck:
             case EndpointOperationKind.MirrorDestinationApply:
                 ValidateTransferEndpointIds();
-                if (SourceEndpointId != ManagedEndpointRoles.Source || DestinationEndpointId != ManagedEndpointRoles.Destination ||
-                    EndpointId != (OperationKind == EndpointOperationKind.MirrorSourceCheck ? SourceEndpointId : DestinationEndpointId))
+                if (EndpointId != (OperationKind == EndpointOperationKind.MirrorSourceCheck ? SourceEndpointId : DestinationEndpointId))
                     throw new ArgumentException("Mirror work must use the managed source and destination roles.");
                 ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
                 _ = TopologyIdentifier.Normalize(RunId, nameof(RunId));
@@ -226,7 +224,12 @@ public sealed record EndpointWorkRequest
                     Items.Select(item => RelativeFilePath.Parse(item.RelativePath)).Distinct().Count() != Items.Count)
                     throw new ArgumentException("Mirror work requires distinct action IDs and relative paths.");
                 foreach (var item in Items)
+                {
                     item.Validate(OperationKind);
+                    if (SourceEndpointId != ManagedEndpointRoles.ForSide(item.SourceSide!.Value) ||
+                        DestinationEndpointId != ManagedEndpointRoles.ForSide(item.DestinationSide!.Value))
+                        throw new ArgumentException("Mirror items must agree with the managed endpoints and requested direction.");
+                }
                 break;
             case EndpointOperationKind.CancelOperation:
                 break;
