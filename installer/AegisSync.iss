@@ -39,6 +39,9 @@ Source: "{#RepoDir}\installer\roles\Orchestrator.json"; DestDir: "{app}\Roles"; 
 Source: "{#RepoDir}\installer\roles\Firebird.json"; DestDir: "{app}\Roles"; Components: firebird; Flags: ignoreversion
 Source: "{#RepoDir}\installer\roles\Aegis.json"; DestDir: "{app}\Roles"; Components: aegis; Flags: ignoreversion
 Source: "{#RepoDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\AegisSync-Installation-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\AegisSync-User-Manual.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\AegisSync-Administrators-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-AcceptanceInstallation.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-Operations.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-CliReference.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -48,6 +51,9 @@ Source: "{#BuildDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\AegisSync"; Filename: "{app}\Desktop\AegisSync.Presentation.Wpf.exe"; Parameters: "--orchestrator-url aegissync://localhost:51428"; WorkingDir: "{app}\Desktop"; Components: desktop
+Name: "{group}\Installation Guide"; Filename: "{app}\docs\AegisSync-Installation-Guide.pdf"
+Name: "{group}\User Manual"; Filename: "{app}\docs\AegisSync-User-Manual.pdf"
+Name: "{group}\Administrator's Guide"; Filename: "{app}\docs\AegisSync-Administrators-Guide.pdf"
 Name: "{group}\Acceptance installation guide"; Filename: "{app}\docs\AegisSync-AcceptanceInstallation.md"
 Name: "{group}\Operator guide"; Filename: "{app}\docs\AegisSync-Operations.md"
 

@@ -20,6 +20,27 @@ $name = "AegisSync-Acceptance-$version-win-x64-$buildId"
 $build = Join-Path $repo "artifacts\acceptance-installer\$buildId"
 New-Item -ItemType Directory -Path $build | Out-Null
 
+# Pin the reviewed set. Stable installed paths let upgrades replace each guide in place.
+$guideEdition = '0.98-beta'
+$guideHashes = [ordered]@{}
+New-Item -ItemType Directory -Path (Join-Path $build 'docs') | Out-Null
+foreach ($guide in 'Installation-Guide', 'User-Manual', 'Administrators-Guide') {
+    $source = Join-Path $repo "output\pdf\AegisSync-$guideEdition-$guide.pdf"
+    $relative = "docs\AegisSync-$guide.pdf"
+    $staged = Join-Path $build $relative
+    Copy-Item -LiteralPath $source -Destination $staged
+    $stream = [IO.File]::OpenRead($staged)
+    try {
+        $header = New-Object byte[] 5
+        if ($stream.Read($header, 0, $header.Length) -ne 5 -or [Text.Encoding]::ASCII.GetString($header) -cne '%PDF-') {
+            throw "Expected a PDF guide at '$source'."
+        }
+    } finally {
+        $stream.Dispose()
+    }
+    $guideHashes[$relative] = (Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash
+}
+
 $projects = [ordered]@{
     desktop = 'AegisSync.Presentation.Wpf'
     cli = 'AegisSync.Cli'
@@ -48,6 +69,8 @@ foreach ($file in $payload) {
     includesWorkingTreeChanges = $workingChanges.Count -gt 0
     runtime = 'win-x64'
     executableSha256 = $binaryHashes
+    guideEdition = $guideEdition
+    guideSha256 = $guideHashes
 } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $build 'build-info.json') -Encoding UTF8
 
 & $InnoCompiler /Q "/DBuildVersion=$version" "/DRepoDir=$repo" "/DBuildDir=$build" "/DSetupName=$name" (Join-Path $PSScriptRoot 'AegisSync.iss')

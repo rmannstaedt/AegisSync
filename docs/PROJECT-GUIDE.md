@@ -5,8 +5,11 @@ This guide is the practical entry point for the current AegisSync solution.
 The current application version is **0.98 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
-AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
-are available from **About AegisSync → View license** and accompany published builds. [Read the license](../LICENSE).
+The [Community and Professional licenses](../LICENSE) accompany published builds.
+Read both offline under **About AegisSync → View license**. Community covers personal use,
+nonprofit operations, education, evaluation and development. Production use outside those
+permissions requires a paid Professional license. Its base allowance of three endpoints is
+separate from the current build's support for the fixed pair described below.
 
 ## Product purpose
 
@@ -118,7 +121,7 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 
 1. In **Jobs**, set **Sync** to **Synchronise** and save the named job. Use ordinary directories
    within a reachable drive or share on each endpoint. Install matching Orchestrator and endpoint builds.
-   The **Dest. only** column shows **In Review** because removals can occur on either side.
+   The **Removals** column shows **In Review** because removals can occur on either side.
 2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
    on each differing file. Later comparisons propose the changes from either side since the last
    verified run. Fast compares sizes and modification times when only metadata is available.

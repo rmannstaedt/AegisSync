@@ -12,11 +12,37 @@ verifiable synchronization jobs so copied files can be trusted after transfer.
 The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for
 large multi-terabyte file sets where ordinary network-based verification is too slow or unreliable.
 
-## License
+## Guides for 0.98 beta
 
-AegisSync is proprietary software. Individuals may use authorized beta builds for personal,
-noncommercial evaluation. Commercial use and redistribution require written permission from
-Franz Ruben Mannstaedt. [Read the beta evaluation license](LICENSE).
+| I want to… | Printable guide | Editable source |
+| --- | --- | --- |
+| Install and pair the services on two computers | [Installation Guide](output/pdf/AegisSync-0.98-beta-Installation-Guide.pdf) | [Markdown](docs/AegisSync-InstallationGuide.md) |
+| Make a first verified copy and review changes | [User Manual](output/pdf/AegisSync-0.98-beta-User-Manual.pdf) | [Markdown](docs/AegisSync-UserManual.md) |
+| Monitor jobs, investigate failures and recover safely | [Administrator's Guide](output/pdf/AegisSync-0.98-beta-Administrators-Guide.pdf) | [Markdown](docs/AegisSync-AdministratorsGuide.md) |
+
+The guides use the same practice exercise. The [screenshots](docs/screenshots/0.98-beta)
+show the 0.98 beta desktop. Some examples use local folders on H: to demonstrate a run.
+Use your own paths, disposable files and the same complete acceptance kit on both computers.
+Every installer selection includes the three illustrated PDFs, including endpoint-only installs.
+Open them under **Start → AegisSync Acceptance** or in the installation's `docs` folder.
+
+## Licensing
+
+AegisSync is source-available. The Community and Professional terms apply to this **0.98 beta**
+distribution and its three guides. [Read both licenses](LICENSE).
+
+- **Community License 1.0** covers personal use, nonprofit operations, education, evaluation
+  and development at no charge. Prospective employers can inspect, build and test the software.
+  Distributed forks must credit the original author and provide matching source under the same terms.
+- **Professional License 1.0** covers paid production use outside the Community permissions.
+  The base license includes three endpoints. Additional endpoints can be purchased separately.
+  The desktop, CLI and Orchestrator are free. Receiving the software alone grants no Professional rights.
+
+The current build supports the FIREBIRD and AEGIS endpoint pair. [Phase 16](docs/AegisSync-ImplementationPlan.md#phase-16---arbitrary-endpoints-and-endpoint-based-licensing)
+plans support for additional endpoints and license management.
+
+Original project — [AegisSync](https://github.com/rmannstaedt/AegisSync), designed and developed by
+Franz Ruben Mannstaedt. Copyright © 2026 Franz Ruben Mannstaedt.
 
 ## Core idea
 
@@ -38,10 +64,13 @@ In a managed run, you choose the folder pairs and approve the actions. AegisSync
 independent work across available disks, so a later pair can finish first. See
 [Choosing what to process](docs/PROJECT-GUIDE.md#choosing-what-to-process).
 
-One-way pairs can copy left to right or right to left. New desktop pairs start with **Mirror**.
-Choose **Keep** under **Dest. only** to preserve and report destination extras.
-Review lists proposed removals. **Run** approves the included actions, and the receiving endpoint
-uses its Windows Recycle Bin when possible. [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair)
+One-way pairs can copy left to right or right to left. **Removals** shows which side can lose
+files. In Review, skip a proposed removal to keep the item in place or choose the opposite arrow
+to copy it back. **Run** in Review approves all included actions. Approved removals can be permanent
+when the receiving endpoint cannot recycle a file. See [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair).
+
+**Upgrading from an earlier beta?** Check every pair before saving. The desktop editor activates
+all listed pairs. A one-way job that previously only reported extra files can now propose removals.
 
 ## Runtime topology
 
@@ -279,8 +308,9 @@ aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 ```
 
-See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for
-the full command reference.
+See the [User Manual](docs/AegisSync-UserManual.md) for the desktop workflow, the
+[Project Guide](docs/PROJECT-GUIDE.md) for development setups and the
+[CLI Reference](docs/AegisSync-CliReference.md) for commands.
 
 ## Current progress
 

@@ -438,7 +438,8 @@ submission.
 ## Configuration behaviour
 
 The gear is the first control on the status bar. `About AegisSync` is the last item in the gear menu.
-Its `View license` link opens the complete beta evaluation terms inside the dialog for offline access.
+Its `View license` link opens the complete [Community and Professional terms](../LICENSE)
+inside the dialog for offline access.
 
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
 

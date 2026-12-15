@@ -355,3 +355,22 @@ the saved identity and outcome against the signed request before using a row. A 
 missing dispatch evidence keeps its reservations until the original work can be reconciled.
 A pre-job submission failure belongs to the admission history in the jobs store. Clearing the
 queue alone preserves that history. See [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md).
+
+## ADR-024 - Planned endpoint selection and commercial capacity
+
+[Phase 16](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md)
+will let each folder pair select its left and right endpoints from a registry. Each approved
+action must retain its selected identities. ADR-021 through ADR-023 still govern direction,
+Review and publication. The current build continues to use FIREBIRD and AEGIS.
+
+The owner chose endpoint-based licensing. The free desktop, CLI and Orchestrator do not
+consume endpoint capacity. Professional covers three endpoints plus purchased additions.
+Count each reused endpoint once. Personal use, nonprofit operations, education and evaluation
+are free under the Community terms. Distributed forks must credit the original author
+and supply matching source under those terms. The owner adopted both
+[licenses](../../LICENSE) on 2026-12-15. Count mixed-use endpoints once and exempt those
+used solely under Community terms. The choice of shop affects sales only.
+
+The owner confirmed that the terms apply to the current **0.98 beta** distribution and
+its accompanying guides. Keep the beta designation. The guide set covers the current
+two-endpoint build. Phase 16 adds the planned endpoint and license management features.

@@ -7,7 +7,7 @@ control and access to protected configuration and logs may require an administra
 ## Repeating a previous run
 
 Select **Run again** in Jobs to prepare a new Review using the current saved job. Use **Review plan**
-for the original snapshot. A change from Mirror to Keep before submission requires a new Review.
+for the original snapshot. If you change a pair's direction or roots before submission, prepare a new Review.
 An accepted job retains its original instructions. Free space refers to the receiving volumes.
 
 ## Before a run

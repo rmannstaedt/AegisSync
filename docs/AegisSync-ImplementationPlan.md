@@ -87,7 +87,7 @@ Work:
 
 Status: implemented in the managed left-to-right workflow.
 
-The desktop app defaults new left-to-right folder pairs to **Mirror**. Complete endpoint inventories and checksum evidence feed
+Saved left-to-right pairs propose removal of right-only items. Complete endpoint inventories and checksum evidence feed
 explicit right-side file and directory actions into Review. **Run** approves the included actions and
 the associated safety assessment. FIREBIRD checks the reviewed source paths, and AEGIS verifies and
 removes the approved destination items. Recycled files and permanent fallback have distinct outcomes
@@ -139,6 +139,7 @@ and separate-host acceptance remain pending on FIREBIRD and AEGIS.
 
 - [14A](../.agents/implementation-plans/active/2026-12-14-acceptance-installer.md) provides one
   Windows x64 installation set for the desktop, CLI, Orchestrator and endpoint roles.
+  Every selection includes the illustrated installation, user and administrator guides.
 - [14B–D](../.agents/implementation-plans/completed/2026-12-14-operational-hardening.md)
   adds fair turns for queue and observation work, cached health observations, CLI maintenance
   checks, read-only cleanup previews and the [operator guide](AegisSync-Operations.md).
@@ -168,9 +169,33 @@ covers Refresh retries, filtered folders, matching content, and route-specific E
 Implementation and local verification are complete. Attended and separate-machine acceptance
 of these changes are pending.
 
-### Phase 16 - Diagnostics and finished-solution documentation
+### Phase 16 - Arbitrary endpoints and endpoint-based licensing
 
-Status: future work.
+**Status** Planned. [Implementation stages and decisions](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md).
+The current beta still binds FIREBIRD to the left and AEGIS to the right. The
+[Community and Professional licenses](../LICENSE) are in place. Endpoint registration,
+capacity tracking and certificate checks remain planned.
+
+Let operators register any number of named endpoints and choose two per folder pair.
+For example, one job can synchronize A with B and B with C. The same B endpoint counts
+once. Every approved action must retain its exact endpoint identities through restart.
+
+- **16A–B** Characterize current deployments and add secure endpoint registration, generic
+  service installation, retirement and replacement.
+- **16C–D** Bind profiles, Review, verified history, signed work, controls and recovery to
+  the chosen pair. Provide a checked upgrade path for FIREBIRD and AEGIS.
+- **16E** Add endpoint selection and management to the desktop and CLI.
+- **16F–G** Implement offline entitlement checks and endpoint assignments. The Professional
+  base includes three endpoints. Community-only endpoints are exempt. Count a mixed-use
+  endpoint once. The desktop, CLI and Orchestrator are free.
+- **16H** Verify upgrades, multi-host operation and licensing independently of storefront
+  selection. Follow the [acceptance walkthrough](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#final-user-test-instructions).
+
+### Phase 17 - Diagnostics and finished-solution documentation
+
+The [User Manual](AegisSync-UserManual.md), [Installation Guide](AegisSync-InstallationGuide.md)
+and [Administrator's Guide](AegisSync-AdministratorsGuide.md) cover 0.98 beta. Performance
+diagnostics and revisions for the finished solution remain future work.
 
 Goal: add explicit performance diagnostic tooling and complete user/admin documentation for operating
 the finished AegisSync solution.
@@ -190,10 +215,11 @@ Work:
   historical performance history;
 - update `docs/AegisSync-CliReference.md` with command syntax, examples, exit codes, output fields,
   and non-destructive behavior;
-- create complete user documentation for the finished solution, including profiles, folder pairs,
+- revise the User Manual for the finished solution, including profiles, folder pairs,
   review-plan workflow, run execution, progress/ETA semantics, reports, retained runs, setup cleanup,
   deep verification, and diagnostics;
-- create complete admin documentation for the finished solution, including service roles,
+- update the Installation Guide for the final kit, endpoint registration and license management;
+- revise the Administrator's Guide for the finished solution, including service roles,
   orchestrator/endpoint topology, pairing/trust, configuration, job/profile/report/performance-history
   artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;
 - add acceptance tests for command parsing, output shape, and non-destructive benchmark behavior.

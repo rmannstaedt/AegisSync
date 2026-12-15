@@ -27,7 +27,8 @@ Each enabled folder pair maps one left root to one right root.
 
 ### BR-FOLDERPAIR-002 - Folder pairs can be enabled or disabled
 
-Disabled folder pairs are not included in preparation or execution.
+Disabled folder pairs are not included in preparation or execution. In 0.98 beta the desktop
+editor saves every listed pair as enabled. Check older profiles for disabled pairs before saving.
 
 ### BR-FOLDERPAIR-003 - Internal model uses left/right terminology
 

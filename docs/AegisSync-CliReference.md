@@ -128,10 +128,10 @@ Files with matching sizes and comparable hashes require no action.
 Use `verify` to check both trees. Manifest-only drafts have no saved folder-pair binding.
 Prepare a saved one-way job through Review to approve destination-only removals.
 
-`--mode oneway-lr` copies from left to right and reports right-only files.
-`--mode oneway-rl` copies from right to left and reports left-only files. Local `execute`
-uses the plan direction. Configure a managed mirror with **Mirror** on a saved desktop pair and
-approve the removals in Review.
+`--mode oneway-lr` plans copies from left to right and skips right-only files.
+`--mode oneway-rl` plans copies from right to left and skips left-only files. Local `execute`
+uses the plan direction. For a saved desktop job, one-way sync proposes removals on the receiving
+side. In Review, skip those items, copy them back or approve their removal.
 
 ## `profile`
 

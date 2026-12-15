@@ -1,10 +1,10 @@
 # Phase 14A — Windows installation set for acceptance testing
 
 - **Status** Implemented and packaged for acceptance. Installed-service lifecycle and two-host acceptance are pending.
-- **Created and updated** 2026-12-14.
+- **Created** 2026-12-14. **Updated** 2026-12-15.
 - **Owner** Franz Ruben Mannstaedt sets deployment requirements. Codex prepares the implementation and verification.
 - **Next stage** Verify install, service lifecycle, and removal on a disposable Windows installation.
-  Use the same 0.96 beta kit on both hosts.
+  Use the same 0.98 beta kit on both hosts.
 
 ## Goal and scope
 
@@ -50,7 +50,7 @@ Preserve the console entry point, existing local named pipe, endpoint identities
 - Register the selected services with manual startup for the first acceptance build. Start after
   account rights, trusted pairing, and paths are configured. Preserve profiles, jobs, baselines, logs,
   and payload data when upgrading or removing installed binaries. Scope the first artifact to internal
-  Windows x64 acceptance and include the existing beta license, a build identifier and a SHA-256 hash.
+  Windows x64 acceptance and include the root `LICENSE`, a build identifier and a SHA-256 hash.
 
 The target machines' configuration remains an operator input at deployment time. Record an explicit
 decision if implementation requires a new default principal, a trust-policy change, or a cleanup policy
@@ -86,6 +86,8 @@ Windows installation before treating it as verified.
   the binary installation. Verify role-specific configuration before starting a service and handle
   existing registrations explicitly so a repeat install cannot take over an unrelated instance.
 - Inspect the resulting package for the app, CLI, shared service binary, role templates and license.
+  Include the illustrated Installation Guide, User Manual and Administrator's Guide for every role.
+  Check their shortcuts and compare the PDF hashes with the reviewed source files.
   Record the build identity and package SHA-256. Test installation, repair or reinstall, and removal
   in an isolated Windows environment. Check that failed setup and removal leave acceptance data
   available and never touch configured sync roots. Use Windows service credentials through the OS
@@ -116,6 +118,8 @@ and two-host acceptance are pending.
 1. Copy the same kit to both acceptance machines and check its build identifier and SHA-256. Install
    the Orchestrator and desktop app on the control machine, then install each endpoint service on
    its named machine. A host may carry its endpoint and the control components together.
+   On both hosts open the three PDF shortcuts under **Start → AegisSync Acceptance**, check the
+   illustrated pages offline and [verify the installed hashes](../../../docs/AegisSync-AcceptanceInstallation.md#install-the-components).
 2. Configure dedicated acceptance accounts, operator pipe access, test shares, and staging with the
    included setup instructions. Use the same acceptance pairing settings for the intended roles.
    Start both endpoints and the Orchestrator in Windows Services. Open the installed desktop app
@@ -125,7 +129,8 @@ and two-host acceptance are pending.
    Restart the configured roles using Windows Services during the recovery scenarios. Record the
    package hash, service state, run IDs, reports, and baseline generation.
 4. Stop the acceptance services after recording the evidence. Uninstall the test registration and
-   binaries through the documented procedure. Confirm the test profiles, jobs, reports, baselines
+   binaries through the documented procedure. Verify that Setup removed the three PDF shortcuts
+   and installed copies. Confirm the test profiles, jobs, reports, baselines
    and sync data remain available for inspection.
 
 ## Completion log
@@ -154,3 +159,28 @@ and two-host acceptance are pending.
   The Release build completed with zero warnings and errors. The standard suite passed 1,240 tests
   with seven opt-in skips. Verified the installer checksum and the versions and hashes of the desktop,
   CLI and service payloads. Windows service lifecycle and two-host acceptance remain pending.
+- 2026-12-15. Owner resumed installer work for 0.98 beta. The packaging script stages the three
+  reviewed PDFs under stable names, records their edition and SHA-256 values and rejects missing
+  PDFs and invalid headers before publishing. Inno Setup installs all three under `docs` with
+  shortcuts for every selection. The existing registration and service boundaries are unchanged.
+  Checked each missing input and a non-PDF in isolated copies of the build script.
+- 2026-12-15. Ran `dotnet build AegisSync.slnx -c Release -m:1 -nodeReuse:false -p:UseSharedCompilation=false`
+  with zero warnings and errors. The first standard suite had one right-to-left mirror failure.
+  All six `Mirror_RequiresReviewedRemovalsAndPreservesADestinationFileChangedAfterReview` cases
+  passed in isolation. `dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false`
+  then passed all 1,334 standard tests with 11 opt-in skips. The first failure remains unexplained.
+  With `AEGISSYNC_RUN_UI_TESTS=1`, the Release WPF filter for `JobsViewDefinitionTests`,
+  `RunPreparationViewModelSmokeTests` and `AboutWindowTests` passed 8/8. Results are under
+  `artifacts/installer-checks/`.
+- 2026-12-15. Ran `.\installer\build-installer.ps1`. Pre-commit verification build
+  `20261215T224513Z-26262a35` had SHA-256
+  `B49427641370C3CC025221A5908253FF5D40D8D4308B9F5C353E529F6E37AE4B`.
+  Verified the sidecar, three published executable versions and hashes, the embedded and
+  published license copies, and all three role configurations with placeholders and test keys.
+  Confirmed the setup payload contains the exact PDFs, license, manifest, templates and
+  registration script. An isolated Inno fixture used the kit's component, file and icon rules,
+  redirecting installation and shortcuts to temporary folders without system registration.
+  Control, FIREBIRD, AEGIS and custom control plus FIREBIRD passed their file and shortcut checks.
+  For live acceptance use the subsequent build from the clean commit, identified by its own
+  `build-info.json` and SHA-256 sidecar. Actual Windows installation, service lifecycle,
+  uninstall and separate-host acceptance still require disposable targets.
