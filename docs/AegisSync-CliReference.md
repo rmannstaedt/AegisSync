@@ -180,6 +180,9 @@ aegissync execute --plan <plan.json> [--mode local] [--jobs-root <folder>]
 The local engine is useful for development and isolated workflows. Service-owned execution should use
 the orchestrator plus endpoint services.
 
+For a read-only checksum audit, use [`aegissync verify`](#verify). Verification of copied files is
+part of executing a copy action.
+
 The local engine executes the plan it reads when the command starts. Unsupported sync directions,
 copies in a verify-only plan, and overwrites without the planned destination size and timestamp
 fail admission. Physical source and destination overlap also fails admission. On Windows, the

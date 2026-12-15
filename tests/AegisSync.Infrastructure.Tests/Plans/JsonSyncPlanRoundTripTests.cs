@@ -51,6 +51,32 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadAsync_WithVerifyAction_RejectsPlan()
+    {
+        var path = PlanPath();
+        await File.WriteAllTextAsync(path, """
+            {
+                "schemaVersion": "2",
+                "runIdCandidate": "run-1",
+                "leftRoot": "C:\\Left",
+                "rightRoot": "C:\\Right",
+                "leftEndpointId": "firebird",
+                "rightEndpointId": "aegis",
+                "syncMode": "VerifyOnly",
+                "compareMode": "Checksum",
+                "generatedAt": "2025-06-01T12:00:00Z",
+                "actions": [
+                    { "actionId": "act-0001", "relativePath": "a.txt", "type": "Verify", "reason": "Same", "approval": "Process" }
+                ]
+            }
+            """);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains("'type'", error.Message);
+        Assert.Contains("'Verify'", error.Message);
+    }
+
+    [Fact]
     public async Task RoundTrip_PlanWithActions_PreservesAllActionFields()
     {
         var plan = new SyncPlan

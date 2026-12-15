@@ -3,7 +3,7 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-The current application version is **0.97 beta**. Package and assembly metadata are maintained in
+The current application version is **0.98 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and

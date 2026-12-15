@@ -64,18 +64,10 @@ public sealed class LocalSyncExecutor
             return;
         }
 
-        switch (action.Type)
+        if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
         {
-            case SyncActionType.CopyNew:
-            case SyncActionType.CopyOverwrite:
-                var sourcePath = CombineUnderRoot(job.Plan.SourceRoot, action.RelativePath);
-                await ExecuteCopyAsync(job, action, sourcePath, destinationPath, recordState, ct);
-                break;
-
-            case SyncActionType.Verify:
-                await ExecuteVerifyAsync(job, action, destinationPath, recordState, ct);
-                break;
-
+            var sourcePath = CombineUnderRoot(job.Plan.SourceRoot, action.RelativePath);
+            await ExecuteCopyAsync(job, action, sourcePath, destinationPath, recordState, ct);
         }
     }
 
@@ -258,47 +250,6 @@ public sealed class LocalSyncExecutor
 
     private static string StagingPath(JobHandle job, SyncAction action, string destinationPath) =>
         Path.Combine(Path.GetDirectoryName(destinationPath)!, StagedPayloadName.GenerateDiagnostic(job.RunId, action.ActionId));
-
-    private async Task ExecuteVerifyAsync(
-        JobHandle job, SyncAction action, string destinationPath,
-        Action<ActionState> recordState, CancellationToken ct)
-    {
-        if (!_fs.FileExists(destinationPath))
-        {
-            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
-                "Verify target missing.",
-                new() { ["destinationPath"] = destinationPath }, recordState, ct);
-            return;
-        }
-
-        await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.DestinationVerifying,
-            "Hashing destination.",
-            new() { ["destinationPath"] = destinationPath }, recordState, ct);
-
-        var outcome = await _hashCalculator.ComputeAsync(destinationPath, ct);
-
-        if (outcome.Status != FileStatus.Ok)
-        {
-            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Skipped,
-                "Destination changed during verify (unstable).",
-                new() { ["destinationPath"] = destinationPath }, recordState, ct);
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(action.ExpectedChecksum) &&
-            !string.Equals(action.ExpectedChecksum, outcome.Hash, StringComparison.OrdinalIgnoreCase))
-        {
-            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
-                ActionState.DestinationVerificationFailed,
-                $"Hash mismatch: expected {action.ExpectedChecksum}, got {outcome.Hash}.",
-                new() { ["actualHash"] = outcome.Hash ?? "" }, recordState, ct);
-            return;
-        }
-
-        await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalized,
-            $"Verified; hash={outcome.Hash}.",
-            new() { ["actualHash"] = outcome.Hash ?? "" }, recordState, ct);
-    }
 
     private static bool HasDrifted(SyncAction action, FileMetadataSnapshot meta)
     {

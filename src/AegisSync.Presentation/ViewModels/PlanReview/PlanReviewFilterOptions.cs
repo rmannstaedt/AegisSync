@@ -3,50 +3,27 @@ namespace AegisSync.Presentation;
 // Builds the available filters from the active review plans.
 internal static class PlanReviewFilterOptions
 {
-    public static IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } =
+    public const string AllReasons = "All reasons";
+
+    public static IReadOnlyList<PlanActionTypeFilterOption> CreateTypeFilters() =>
     [
-        new("All", "All"),
-        new("CopyNew", "Copy new"),
-        new("CopyOverwrite", "Overwrite"),
-        new("Verify", "Verify"),
-        new("Conflict", "Conflict")
+        new(SyncActionType.CopyNew, "Copy new", "Show files to copy to a missing destination."),
+        new(SyncActionType.CopyOverwrite, "Overwrite", "Show files that will replace an existing copy."),
+        new(SyncActionType.Conflict, "Conflict", "Show differences that still need a decision."),
+        new(SyncActionType.Delete, "Remove file", "Show files scheduled for removal."),
+        new(SyncActionType.CreateDirectory, "Create folder", "Show folders scheduled for creation."),
+        new(SyncActionType.RemoveEmptyDirectory, "Remove folder", "Show folders scheduled for removal once empty."),
+        new(SyncActionType.Skip, "Skip", "Show files and folders marked to be skipped.")
     ];
 
-    public static IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
-    [
-        new("All", "All decisions"),
-        new("Process", "Include (process)"),
-        new("Ignore", "Skip (ignore)")
-    ];
-
-    public static IReadOnlyList<PlanActionTypeFilterOption> WithMirrorActions { get; } =
-    [
-        .. TypeFilters,
-        new("Delete", "Remove file"),
-        new("CreateDirectory", "Create folder"),
-        new("RemoveEmptyDirectory", "Remove folder")
-    ];
-
-    public static IReadOnlyList<PlanActionReasonFilterOption> BuildReasonFilters(
-        IEnumerable<PlanActionReviewViewModel> actions)
-    {
-        var filters = new List<PlanActionReasonFilterOption>
-        {
-            new("All", "All reasons")
-        };
-
-        filters.AddRange(actions
-            .Select(a => a.Reason)
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(ReasonSortKey)
-            .ThenBy(reason => reason, StringComparer.OrdinalIgnoreCase)
-            .Select(reason => new PlanActionReasonFilterOption(
-                reason,
-                PlanActionReviewViewModel.ToReasonLabel(reason))));
-
-        return filters;
-    }
+    public static IEnumerable<string> BuildReasonFilters(IEnumerable<PlanActionReviewViewModel> actions) =>
+        actions.Select(action => (Label: action.ReasonLabel, action.Reason))
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Label))
+            .DistinctBy(entry => entry.Label, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(entry => ReasonSortKey(entry.Reason))
+            .ThenBy(entry => entry.Label, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => entry.Label)
+            .Prepend(AllReasons);
 
     private static int ReasonSortKey(string reason) => reason switch
     {

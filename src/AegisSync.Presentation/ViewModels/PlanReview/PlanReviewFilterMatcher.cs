@@ -18,17 +18,11 @@ internal static class PlanReviewFilterMatcher
                 a.ParentPath.Contains(needle, StringComparison.OrdinalIgnoreCase));
         }
 
-        if (!IsAll(criteria.TypeFilter))
-            query = query.Where(a => string.Equals(a.Type, criteria.TypeFilter, StringComparison.OrdinalIgnoreCase));
-        if (!IsAll(criteria.ApprovalFilter))
-            query = query.Where(a => string.Equals(a.Approval, criteria.ApprovalFilter, StringComparison.OrdinalIgnoreCase));
-        if (!IsAll(criteria.ReasonFilter))
-            query = query.Where(a => string.Equals(a.Reason, criteria.ReasonFilter, StringComparison.OrdinalIgnoreCase));
+        if (criteria.Types.Count > 0)
+            query = query.Where(action => criteria.Types.Contains(action.IsSkipped ? nameof(SyncActionType.Skip) : action.Type));
+        if (!string.IsNullOrWhiteSpace(criteria.ReasonFilter) && criteria.ReasonFilter != PlanReviewFilterOptions.AllReasons)
+            query = query.Where(a => string.Equals(a.ReasonLabel, criteria.ReasonFilter, StringComparison.OrdinalIgnoreCase));
 
         return query.ToArray();
     }
-
-    private static bool IsAll(string? value) =>
-        string.IsNullOrWhiteSpace(value) ||
-        string.Equals(value, "All", StringComparison.OrdinalIgnoreCase);
 }

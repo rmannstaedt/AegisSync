@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -16,6 +15,8 @@ namespace AegisSync.Presentation.Wpf.Views;
 public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
+    private readonly ReviewActionHover _reviewActionHover;
+    private ContextMenu? _reviewClickMenu;
     private readonly ProgressPollCadence _progressCadence = new();
     private JobDetailsViewModel? _subscribedRunDetails;
     private NewJobWizardViewModel? _subscribedWizard;
@@ -24,6 +25,20 @@ public partial class NewJobView : UserControl
     public NewJobView()
     {
         InitializeComponent();
+        _reviewActionHover = new(ReviewActionHoverPopup, ReviewActionHoverChoices, BuildReviewHoverChoices);
+        PlanReviewGrid.SelectionChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, PlanReviewGrid))
+                _reviewActionHover.Close();
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _reviewActionHover.IsOpen)
+            {
+                _reviewActionHover.Close();
+                e.Handled = true;
+            }
+        };
         _runProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _runProgressTimer.Tick += OnRunProgressTimerTick;
         AddHandler(
@@ -33,11 +48,17 @@ public partial class NewJobView : UserControl
 
         DataContextChanged += (_, _) =>
         {
+            _reviewActionHover.Close();
             CancelPoll();
             SubscribeToWizard();
             UpdatePolling();
         };
-        IsVisibleChanged += (_, _) => UpdatePolling();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible)
+                _reviewActionHover.Close();
+            UpdatePolling();
+        };
         Loaded += async (_, _) =>
         {
             SubscribeToWizard();
@@ -47,6 +68,7 @@ public partial class NewJobView : UserControl
         };
         Unloaded += (_, _) =>
         {
+            _reviewActionHover.Close();
             _runProgressTimer.Stop();
             CancelPoll();
             SubscribeToWizard(null);
@@ -192,13 +214,7 @@ public partial class NewJobView : UserControl
 
     private void OnPlanReviewGridLoaded(object sender, RoutedEventArgs e)
     {
-        Dispatcher.BeginInvoke(
-            () =>
-            {
-                PlanReviewViewportContext.UpdateFromVisibleRows(PlanReviewGrid);
-                UpdatePlanReviewScrollCornerMask();
-            },
-            DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(UpdatePlanReviewScrollCornerMask, DispatcherPriority.Loaded);
     }
 
     private void OnPlanReviewGridSizeChanged(object sender, SizeChangedEventArgs e) =>
@@ -206,7 +222,8 @@ public partial class NewJobView : UserControl
 
     private void OnPlanReviewGridScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        PlanReviewViewportContext.UpdateFromVisibleRows(PlanReviewGrid);
+        if (e.HorizontalChange != 0 || e.VerticalChange != 0)
+            _reviewActionHover.Close();
         UpdatePlanReviewScrollCornerMask();
     }
 
@@ -230,6 +247,7 @@ public partial class NewJobView : UserControl
             return;
         }
 
+        _reviewActionHover.Close();
         if (FindVisualAncestor<ButtonBase>(source) is not
             {
                 DataContext: SyncPlanRowViewModel clickedRow,
@@ -275,8 +293,42 @@ public partial class NewJobView : UserControl
         OpenReviewActionMenu(vm, button, clickedRow);
     }
 
+    private void OnReviewActionMenuMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (_reviewClickMenu?.IsOpen != true && sender is Button button)
+            _reviewActionHover.EnterAnchor(button);
+    }
+
+    private void OnReviewActionMenuMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is Button button)
+            _reviewActionHover.LeaveAnchor(button);
+    }
+
+    private IReadOnlyList<Button> BuildReviewHoverChoices(Button button)
+    {
+        if (DataContext is not NewJobWizardViewModel vm || button.DataContext is not SyncPlanRowViewModel row)
+            return [];
+
+        var targetRows = GetTargetReviewRows(row);
+        var itemStyle = (Style)FindResource("ReviewDirectionHoverItemStyle");
+        return vm.GetReviewActionOptions(targetRows).Select(option =>
+        {
+            var item = new Button { Style = itemStyle, Content = option, IsEnabled = option.IsEnabled };
+            AutomationProperties.SetName(item, option.Label);
+            item.Click += async (_, _) =>
+            {
+                _reviewActionHover.Close();
+                if (ReferenceEquals(DataContext, vm))
+                    await vm.ApplyReviewActionAsync(targetRows, option.Choice);
+            };
+            return item;
+        }).ToArray();
+    }
+
     private void OpenReviewActionMenu(NewJobWizardViewModel vm, ButtonBase button, SyncPlanRowViewModel clickedRow)
     {
+        _reviewActionHover.Close();
         if (!vm.CanChangeReviewActions)
             return;
 
@@ -291,31 +343,17 @@ public partial class NewJobView : UserControl
             PlacementTarget = button,
             Placement = PlacementMode.Bottom
         };
+        var itemTemplate = (DataTemplate)FindResource("ReviewDirectionChoiceTemplate");
         foreach (var option in options)
         {
             var item = new MenuItem
             {
                 Style = (Style)FindResource("ReviewDirectionMenuItemStyle"),
                 IsEnabled = option.IsEnabled,
-                ToolTip = option.Label
+                Header = option,
+                HeaderTemplate = itemTemplate
             };
-            var icon = new System.Windows.Shapes.Path
-            {
-                Width = 24,
-                Height = 12,
-                Stretch = Stretch.Uniform,
-                Data = option.Choice switch
-                {
-                    ReviewActionChoice.LeftToRight => Geometry.Parse("M 0 4 L 15 4 L 15 0 L 24 6 L 15 12 L 15 8 L 0 8 Z"),
-                    ReviewActionChoice.RightToLeft => Geometry.Parse("M 24 4 L 9 4 L 9 0 L 0 6 L 9 12 L 9 8 L 24 8 Z"),
-                    ReviewActionChoice.TwoWay => (Geometry)FindResource("ReviewTwoWayArrow"),
-                    _ => throw new ArgumentOutOfRangeException(nameof(option))
-                }
-            };
-            icon.SetBinding(System.Windows.Shapes.Path.FillProperty, new Binding(nameof(MenuItem.Foreground)) { Source = item });
-            item.Header = icon;
             AutomationProperties.SetName(item, option.Label);
-            ToolTipService.SetShowOnDisabled(item, true);
             item.Click += async (_, _) =>
             {
                 if (ReferenceEquals(DataContext, vm))
@@ -325,8 +363,11 @@ public partial class NewJobView : UserControl
         }
 
         button.ContextMenu = menu;
+        _reviewClickMenu = menu;
         menu.Closed += (_, _) =>
         {
+            if (ReferenceEquals(_reviewClickMenu, menu))
+                _reviewClickMenu = null;
             if (ReferenceEquals(button.ContextMenu, menu))
                 button.ContextMenu = null;
         };

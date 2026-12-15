@@ -195,10 +195,7 @@ public sealed class LocalSyncExecutorIntegrationTests : IDisposable
         File.WriteAllBytes(srcPath, bytes);
         var destPath = Path.Combine(RightRoot, "a.txt");
         File.WriteAllBytes(destPath, bytes); // already synced
-        var info = new FileInfo(srcPath);
-
-        // Plan generated against an already-synced state would have no actions for "Same"
-        // files; a Verify action exercises the no-op path for a file that exists on both sides.
+        // A plan for an already-synced pair has no actions.
         var plan = new SyncPlan
         {
             RunIdCandidate = "exec-noop",
@@ -207,19 +204,7 @@ public sealed class LocalSyncExecutorIntegrationTests : IDisposable
             SyncMode = SyncMode.OneWayLeftToRight,
             CompareMode = CompareMode.Checksum,
             GeneratedAt = DateTimeOffset.UtcNow,
-            Actions =
-            [
-                new SyncAction
-                {
-                    ActionId = "act-0001",
-                    RelativePath = RelativeFilePath.Parse("a.txt"),
-                    Type = SyncActionType.Verify,
-                    Reason = ActionReason.Same,
-                    ExpectedSizeBytes = info.Length,
-                    ExpectedLastModifiedUtc = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
-                    ExpectedChecksum = ExpectedSha(bytes)
-                }
-            ]
+            Actions = []
         };
 
         await CreateJobAndRunPlanAsync(plan);

@@ -80,12 +80,12 @@ The review must answer:
 
 Accepted design decisions:
 
-- Review is side-by-side: left item, planned action, right item, and reason.
+- Review uses four fixed columns called **Left path**, **Action**, **Right path**, and **State**.
 - Each copy arrow points toward the destination. A combined review can show both directions.
   Mirror removal labels name the destination side affected by that action.
 - Supported review modes are **Grouped by folder** and **Folder tree**.
-- Folder tree is preferred for large trees because current left/right folder-path headers keep
-  context visible.
+- Folder tree is preferred for large trees. Each folder pair shows both folder names in its root
+  row, with the full paths available on hover.
 - Grouped by folder uses collapsible folder rows with file rows beneath the owning folder.
 - Folder ownership must be explicit. The UI must not rely on indentation alone for the user to
   infer which folder owns a file.
