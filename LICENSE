@@ -1,18 +1,345 @@
-AegisSync Proprietary Beta Evaluation License
+AegisSync licenses
+15 December 2026
 
-Copyright (c) 2026 Franz Ruben Mannstaedt.
+This copy of AegisSync is offered under the Community License 1.0
+below. It covers personal use, nonprofit operations, education,
+evaluation and development as described in section 2. Sections 3
+and 4 set out the conditions for sharing copies and forks.
 
-These terms cover the AegisSync source code, compiled software, and
-accompanying materials owned by Franz Ruben Mannstaedt.
+For professional or commercial production use outside those
+permissions, the Professional License 1.0 in the second part of
+this file requires an accepted order, acceptance of its terms and
+payment of the agreed fee. Receiving this file alone grants no
+Professional rights.
 
-If you are an individual and obtain an unmodified AegisSync beta build
-from Franz Ruben Mannstaedt or a source he authorizes, you may install
-and run that build on devices you control solely for personal,
-noncommercial evaluation.
 
-Commercial use, use for work or on behalf of an organization, production
-use, modification, resale, redistribution, and sublicensing require
-prior written permission from Franz Ruben Mannstaedt, except as permitted
-by applicable law. All other rights are reserved.
+AegisSync Community License 1.0
+===============================
 
-Third-party components are governed by their own license terms.
+Copyright (c) 2026 Franz Ruben Mannstaedt
+
+1. Who and what this license covers
+
+"You" means the individual or organization using or distributing
+AegisSync. If you accept for an organization, you must have
+authority to do so. "Software" means the AegisSync source code,
+executables, services, installer and documentation expressly
+distributed under this license. "Licensors" means Franz Ruben
+Mannstaedt and each contributor with respect to the material they
+have the right to license.
+
+By exercising permissions that depend on this license, you agree
+to its terms. Each Licensor grants you a worldwide,
+non-exclusive, royalty-free license for the life of the
+applicable copyright, subject to the terms below. You may obtain,
+inspect, copy, build, install, run, test and modify the Software
+for the purposes in section 2. You may share it under sections 3
+and 4.
+
+2. Free uses
+
+These permissions cover any number of endpoints, Orchestrators,
+users, jobs and folder pairs. They include scheduled and
+unattended operation. There is no purchase, license registration
+or trial deadline. Technical pairing of endpoints is still
+required for managed jobs.
+
+- Personal use. You may synchronize your own and your
+  household's files for private, noncommercial purposes,
+  including routine backups and continuous use.
+- Nonprofit operations. An organization established and operated
+  for nonprofit purposes that does not distribute profits to
+  owners or members may use the Software in its own operations,
+  including production systems. Employing staff or receiving
+  donations or grants does not disqualify it. This permission
+  does not extend to an affiliated for-profit business.
+- Education. Anyone may use the Software for teaching, study,
+  training, demonstrations and coursework. An institution's
+  routine administration is covered only if it independently
+  qualifies.
+- Evaluation and development. Anyone, including a business or
+  prospective employer, may inspect, compile, demonstrate, test,
+  benchmark and experiment with the Software, including when
+  assessing a job applicant's work or conducting a proof of
+  concept. You may develop and test community modifications. Your
+  organization must not depend on the evaluation for its
+  day-to-day operations, working copies or recovery of
+  operational data.
+
+Your employees and contractors may act for you within your
+permitted use. They receive no independent right to use the
+Software for other customers. A freelancer may evaluate AegisSync
+for free. Using it to synchronize client work as part of that
+business requires a Professional License. A qualifying nonprofit
+may run the same workflow for its own operations for free.
+
+3. Sharing the Software and forks
+
+You may distribute the original Software and versions you modify,
+including public source forks and compiled builds, without
+charge. The following conditions apply whenever you give another
+person or organization a copy, including through a public
+repository.
+
+1. Provide this license in full. Retain all applicable
+   copyright, attribution, license and third-party notices.
+   License your modifications to the Software and derivative
+   works based on it to every recipient under this same Community
+   License 1.0. Impose no additional restrictions on the rights
+   it grants.
+2. Provide the complete corresponding source of the version
+   distributed, including your changes and the scripts,
+   dependency information and instructions needed to build and
+   install it. Supply it with the copy or through a clearly
+   identified, free download accessible to every recipient for as
+   long as you offer that version. A moving link to a different
+   version is insufficient. Identify separately available build
+   tools and dependencies. Exclude credentials, private signing
+   keys, customer certificates and personal data. A recipient
+   must be able to produce a working community build without your
+   private signing keys.
+3. Give the credit in section 4. Identify modified files or
+   provide a change record describing what changed, who made the
+   changes and when. Distinguish your release and its maintainer
+   from official AegisSync releases.
+
+Private changes used only within the same individual or legal
+entity do not require publication. You may supply source directly
+to recipients. You need not publish it to the whole world unless
+you distribute to the public. These requirements apply to the
+Software and its derivatives. They do not change the license of
+independent programs distributed alongside it or of files you
+synchronize.
+
+4. Attribution and identity
+
+For each distribution, include the following credit in the main
+README for source code, in the accompanying notices for binaries
+and in the About dialog of any graphical version. Include a
+working link or the printed address wherever the credit appears.
+
+    Original project - AegisSync, designed and developed by Franz
+    Ruben Mannstaedt.
+    Copyright (c) 2026 Franz Ruben Mannstaedt.
+    https://github.com/rmannstaedt/AegisSync
+
+For a modified distribution, use a distinguishable name and
+clearly mark it as an unofficial fork based on AegisSync. You may
+identify the original project and add your own credits. You may
+not imply endorsement, certification or support by the original
+author or pass off another person's work as your own. No branding
+rights beyond truthful identification are granted.
+
+5. Reserved uses and ownership
+
+Commercial or professional production use outside section 2
+requires a separate Professional License covering that use.
+Charging for copies, selling a derivative, incorporating the
+Software into a commercial product or offering synchronization as
+a hosted or managed service to others requires separate written
+permission from the relevant rights holders. Giving credit alone
+does not grant those rights.
+
+Each Licensor retains ownership of their contributions.
+Third-party components remain subject to their own terms. No
+rights in your files pass to the Licensors. All rights outside
+the permissions above are reserved, subject to applicable law.
+
+6. Safeguards, warranty and liability
+
+Synchronization can overwrite or permanently delete data. Keep
+independent, tested backups, check the selected endpoints and
+review proposed actions before approval.
+
+To the extent permitted by law, the Software is supplied as is,
+without warranties of fitness, availability, accuracy or freedom
+from defects. The Licensors undertake no obligation to provide
+maintenance, support or future releases under this license. To
+the extent permitted by law, they exclude liability for loss of
+data, profit or business and for indirect or consequential
+damage. These exclusions do not apply to fraud, intentional
+misconduct, gross negligence, death or personal injury, or
+liability that cannot lawfully be excluded.
+
+7. Termination and applicable rights
+
+You may stop using the Software at any time. If you materially
+breach these terms and fail to correct the breach within 30 days
+after written notice specifying it, your permissions under this
+license end. Stop the affected use and distribution and remove
+copies you have no other right to keep. Compliant recipients
+retain their own licenses. Termination does not affect your data,
+accrued claims, ownership, warranty and liability provisions or
+independent rights.
+
+Danish law governs this license, subject to any mandatory
+protections applicable to you. Nothing here limits rights that
+cannot be waived, including applicable rights concerning backup
+copies, study, testing, interoperability and consumer remedies.
+If any provision cannot be enforced, the remaining provisions
+continue to the extent permitted by law.
+
+
+AegisSync Professional License 1.0
+==================================
+
+Copyright (c) 2026 Franz Ruben Mannstaedt
+
+1. Parties and grant
+
+Franz Ruben Mannstaedt ("Licensor") grants the individual or
+single legal entity identified in the accepted order ("you") a
+worldwide, non-exclusive license to install, copy for internal
+deployment and backup, and run the covered AegisSync software and
+documentation ("Software") in your business, professional and
+production operations. This includes routine, scheduled and
+unattended synchronization of your work, including client files
+you handle in your own business. The grant takes effect on
+acceptance of these terms and payment of the agreed fee. An
+individual accepting for an organization must have authority to
+do so.
+
+The order identifies the license holder, covered releases, term
+and purchased endpoint capacity. Keep the order confirmation and
+the corresponding license certificate. The certificate records
+the entitlement. A replacement certificate for the same
+entitlement supersedes the earlier one without adding their
+capacities together. If a certificate is incorrect, request a
+correction from the Licensor using the contact details on the
+order.
+
+2. What the base license includes
+
+The Professional base license covers three production endpoints.
+Each additional endpoint purchase increases your capacity by one.
+You may purchase multiple additional endpoints at once.
+Additional capacity requires a base license and follows its
+version coverage and term unless the order expressly provides
+otherwise.
+
+The desktop application, command-line interface and Orchestrator
+are free. You may install as many of those components as needed.
+If a control machine also runs an endpoint, only that endpoint
+counts. The license imposes no limits on users, jobs, folder
+pairs, drives, data volumes, synchronization directions or
+frequency.
+
+3. Counting endpoints
+
+An endpoint is one independently provisioned AegisSync endpoint
+service instance that does local synchronization work on a
+physical or virtual machine. Count each instance assigned to
+production under this Professional License once across the
+license holder's entire deployment.
+
+Endpoints used solely within the scope of the Community License are outside this count.
+An endpoint used under both licenses counts once.
+
+- A service used in several jobs, on either side of different
+  pairs, or by several authorized Orchestrators counts once.
+  Renaming it, updating it or changing its account leaves the
+  count unchanged. Drives, network shares and attached storage
+  without their own endpoint service add nothing to the count.
+- Two independently provisioned endpoint instances count twice
+  even on the same host. A live clone is a separate instance even
+  if it copied the identity of the original. Do not share an
+  endpoint identity between independent instances.
+- A temporarily stopped, offline, paused or standby production
+  endpoint still counts. An uninstalled backup image or an
+  installer stored for recovery does not count.
+- You may reassign capacity without charge once the old endpoint
+  has been withdrawn from production and its outstanding work has
+  been settled or placed in safe recovery. Prevent the retired
+  instance from resuming production independently. A failed
+  machine need not be online to retire it. A replacement requires
+  its own trusted setup before new work starts.
+
+For example, two computers with one endpoint each use two of the
+three included endpoints. The same two endpoints can handle any
+number of folder pairs. Four endpoints require the base license
+plus one additional endpoint. A deployment of 250 requires the
+base license plus 247. Adding another Orchestrator creates no
+additional allowance.
+
+4. Authorized users and limits
+
+Your personnel and contractors may operate the Software on your
+behalf under your control. You are responsible for their
+compliance. Separate affiliates, subsidiaries and clients need
+their own rights for their own operations. You may have a
+contractor administer your installation without granting them an
+independent license to serve other customers.
+
+This license covers official releases supplied or authorized by
+the Licensor. It grants no right to sell or redistribute copies,
+sublicense the Software, distribute a commercial derivative,
+embed it in another commercial product, or offer it as a hosted
+or managed synchronization service for third parties. Those
+activities require a separate written agreement. Retain all
+applicable copyright, attribution, license and third-party
+notices.
+
+You may separately exercise the rights granted by the Community
+License for material released under it, including its provisions
+on modifications, attribution and source distribution. This
+purchase does not extend production rights to third-party forks
+or transfer rights in anyone else's contributions. Neither
+license changes the ownership of your data. Third-party
+components remain subject to their own terms. All other rights
+are reserved, subject to applicable law.
+
+5. Duration, updates and administration
+
+Unless the accepted order expressly specifies a different term,
+the license is perpetual for the purchased major version,
+including maintenance and minor releases made available for that
+version. Future major versions, individually commissioned
+features and dedicated technical support require separate
+arrangements unless included in the order. The Licensor makes no
+promise of a particular release schedule under this agreement.
+
+Keep a current record of production endpoint assignments. Before
+adding an endpoint beyond your capacity, buy additional capacity
+or retire an existing assignment. Technical access alone does not
+confer a right to use additional endpoints. If a license check
+fails, you may inspect reports, preserve evidence and safely
+complete or recover previously authorized work. This permission
+does not authorize new production work outside your entitlement.
+
+6. Data safety, warranty and liability
+
+Synchronization can overwrite or permanently delete files.
+Maintain independent, tested backups, use appropriate access
+controls, verify endpoint mappings and review proposed actions
+before approval. Test recovery procedures before depending on
+them in production.
+
+Except for express commitments in the accepted order and rights
+provided by applicable law, the Software is supplied as is. To
+the extent permitted by law, the Licensor disclaims implied
+warranties of fitness and uninterrupted or error-free operation
+and excludes liability for loss of data, profits or business and
+for indirect or consequential damage. The Licensor's total
+liability for other claims under this license is limited to the
+fees paid for the affected license and its additional endpoints.
+These exclusions and limits do not apply to fraud, intentional
+misconduct, gross negligence, death or personal injury, or
+liability that cannot lawfully be excluded or limited.
+
+7. Termination and applicable rights
+
+You may terminate your license by giving written notice and
+ceasing the licensed use. The Licensor may terminate for a
+material breach that remains uncorrected 30 days after written
+notice specifying the breach. On expiry or termination, stop new
+Professional use, safely settle outstanding work and remove
+copies you have no other right to keep. Preserve your files and
+records. Accrued obligations, ownership, warranty and liability
+provisions and independently granted rights survive.
+
+Danish law governs this license, subject to mandatory protections
+applicable to you. Nothing here limits rights that cannot be
+waived, including applicable rights concerning backup copies,
+study, testing, interoperability, lawful transfer and consumer
+remedies. If any provision cannot be enforced, the remaining
+provisions continue to the extent permitted by law.

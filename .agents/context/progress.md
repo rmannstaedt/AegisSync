@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-14
+Updated: 2026-12-15
 
 ## Current state
 
@@ -11,6 +11,16 @@ UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
 The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
+
+The [User Manual](../../docs/AegisSync-UserManual.md), [Installation Guide](../../docs/AegisSync-InstallationGuide.md)
+and [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) cover this beta.
+The illustrated edition uses [screenshots](../../docs/screenshots/0.98-beta) of the WPF views
+with practice data. Its local copy exercise used isolated console roles.
+The [README](../../README.md#guides-for-098-beta) links the corresponding PDFs. The current
+[licenses](../../LICENSE) apply to the beta and accompanying guides. The 0.98 beta installer
+ships the three PDFs and their shortcuts for every role. Local placement checks covered
+the three presets and a custom selection. Installed Windows services and separate hosts
+still need acceptance.
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
@@ -75,11 +85,11 @@ Implemented for the current product surface:
   service registration under dedicated accounts. Installed-service lifecycle and separate-host
   acceptance remain pending. [Phase 14A plan](../implementation-plans/active/2026-12-14-acceptance-installer.md)
 - [Phases 12 and 13](../implementation-plans/completed/2026-12-14-two-way-sync.md) implement **Synchronise**
-  with per-side baselines, three-way Review, directional choices, Rescan, and verified settlement.
+  with per-side baselines, three-way Review, directional choices, Refresh, and verified settlement.
   The Release build, 1,215 standard tests, and both opt-in isolated service smoke tests passed.
   The two-way store lives under the Orchestrator's Jobs root. Separate-host acceptance remains pending.
 - [Phase 11 right-to-left](../implementation-plans/active/2026-12-13-one-way-right-to-left.md) is implemented.
-  Jobs can use either one-way direction with Keep or Mirror. Each pair's receiver determines staging,
+  Both one-way directions now propose removals in Review. Each pair's receiver determines staging,
   capacity, verification, and finalization. The Release build and 1,191 standard tests passed, with six
   opt-in skips. The owner deferred live Phase 11 and remaining Mirror/recovery acceptance.
 
@@ -173,9 +183,14 @@ Implemented for the current product surface:
 - Design, requirements, architecture, UI behavior, standards, decisions, progress, and handoff
   context were refreshed to match the implementation contract above.
 - The performance evaluation design now distinguishes the implemented Review-plan progress/history
-  slice from deferred Phase 16 diagnostics and finished-solution user/admin documentation.
+  slice from deferred Phase 17 diagnostics and finished-solution user/admin documentation.
 
 ## Known future work
+
+[Phase 16](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md)
+is planned. It covers arbitrary endpoint registration, pair selection and commercial capacity.
+The [Community and Professional licenses](../../LICENSE) are in place. The current build
+still uses the fixed pair. Storefront selection is independent of Phase 16.
 
 - Backlog test for a 500,000-action run. Measure time to open Review and peak WPF memory.
   With WPF closed, measure Orchestrator peak memory and the time from the final verified action
@@ -184,7 +199,7 @@ Implemented for the current product surface:
 - live checks of the latest acceptance installer and service lifecycle
 - advanced bucket-weighted ETA, richer anomaly dashboarding, and benchmark/performance diagnostic
   commands. Benchmark commands and complete finished-solution user/admin documentation are deferred
-  to Phase 16 in `docs/AegisSync-ImplementationPlan.md`;
+  to Phase 17 in `docs/AegisSync-ImplementationPlan.md`;
 - possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
   Run details screen.
 

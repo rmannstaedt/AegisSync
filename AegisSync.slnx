@@ -14,6 +14,9 @@
 
   <Folder Name="/Project Guidance/docs/">
     <File Path="docs/PROJECT-GUIDE.md" />
+    <File Path="docs/AegisSync-InstallationGuide.md" />
+    <File Path="docs/AegisSync-UserManual.md" />
+    <File Path="docs/AegisSync-AdministratorsGuide.md" />
     <File Path="docs/AegisSync-AcceptanceInstallation.md" />
     <File Path="docs/AegisSync-Operations.md" />
     <File Path="docs/AegisSync-CliReference.md" />
@@ -29,6 +32,11 @@
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
+  </Folder>
+  <Folder Name="/Project Guidance/Illustrated guides/">
+    <File Path="output/pdf/AegisSync-0.98-beta-Installation-Guide.pdf" />
+    <File Path="output/pdf/AegisSync-0.98-beta-User-Manual.pdf" />
+    <File Path="output/pdf/AegisSync-0.98-beta-Administrators-Guide.pdf" />
   </Folder>
   
   <Folder Name="/Project Guidance/.agents/" />
@@ -120,6 +128,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/active/">
+    <File Path=".agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md" />
     <File Path=".agents/implementation-plans/active/2026-12-14-acceptance-installer.md" />
     <File Path=".agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md" />
     <File Path=".agents/implementation-plans/active/2026-12-13-left-to-right-mirror.md" />

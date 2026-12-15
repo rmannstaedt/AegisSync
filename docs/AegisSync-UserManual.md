@@ -1,0 +1,230 @@
+# AegisSync User Manual
+
+**0.98 beta** | Windows x64 | 15 December 2026
+
+Use this manual at the control computer to set up a job, decide which files should change and check the result. For a first run, start with two empty practice folders and a copy of one small file.
+
+## Make your first verified copy
+
+The desktop app controls work done by Windows services. Ask your administrator for two disposable folders the services can reach. The examples below use the shares from the Installation Guide. Substitute the actual paths you were given.
+
+> **Two buttons say Run.** In Jobs, Run prepares a plan. In Review, Run authorizes the included changes, including overwrites and removals. You can inspect a plan and close it without approving it.
+
+### Try it with one file
+
+1. Open **AegisSync** from Start on the control computer. Wait for the Orchestrator to connect. If it is recovering or disconnected, wait or ask the administrator to check the services.
+2. Put a copy of `hello.txt` in the left practice folder. Leave the right folder empty. Keep the original somewhere outside both trees.
+3. In **Jobs**, choose **Add job**. Enter `Practice copy` as the job name. Fill the first row using the values below and select **OK**.
+
+| Field | Practice setting |
+| --- | --- |
+| Left | `\\FIREBIRD\SyncData\Left` |
+| Sync mode | Left to right |
+| Right | `\\AEGIS\SyncData\Right` |
+| Compare | Checksum |
+
+![A new Practice copy job with a green arrow pointing right, Checksum selected and Right-only under Removals.](screenshots/0.98-beta/job-editor.png)
+
+**Right-only** means a future run could remove files found only on the right. Check that the right folder is empty for this exercise. After saving, select **Practice copy** in **Named jobs**.
+
+Keep an independent, tested backup before using real data. Synchronization can reproduce a mistake on another computer.
+
+## Check the plan before you run
+
+### In Jobs, prepare the comparison
+
+Select **Run** beside **Selected job**. Your paths should match the ones you saved. This practice run uses local folders on H: in place of the two network shares. You can use the shares from the previous page.
+
+![The Run button next to Selected job prepares Review for the saved pair.](screenshots/0.98-beta/selected-job.png)
+
+### In Review, approve the copy
+
+Wait for **Preparation complete**. Expect one new copy to the right, no overwrite and no removal. If you see anything else, close Review and check both paths.
+
+![Review shows hello.txt missing on the right. The arrow points right and the total is one new copy.](screenshots/0.98-beta/review-first-copy.png)
+
+Choose **Run** at the bottom right. Follow **State** until the run finishes. Open the copy on the right and check the report for one finalized file and zero failures. Run the job again from Jobs. With neither file changed, expect no copy. Close Review without approving another run.
+
+## Set up a reusable job
+
+A job saves instructions. A run records one attempt to carry them out. A folder pair connects a left folder on FIREBIRD with a right folder on AEGIS. Those are the two fixed service identities in this beta. The computer names in your paths may differ.
+
+### Decide which side should win
+
+| Sync mode | What the next Review proposes |
+| --- | --- |
+| **Left to right** | Make the right match the left. A right-only file is a proposed removal. A newer file on the right can be overwritten. |
+| **Right to left** | Make the left match the right. A left-only file is a proposed removal. A newer file on the left can be overwritten. |
+| **Synchronise** | Compare both sides with their last verified record. Resolve differences on first use and any later conflicts. |
+
+**Removals** tells you which side can lose items. It is read-only. This version has no saved Keep option for one-way jobs. To preserve an extra file, skip its removal for this run or copy it back in Review.
+
+### Change a definition
+
+![Select the named job before choosing Edit, Copy or Delete. Add job creates a new definition.](screenshots/0.98-beta/named-jobs.png)
+
+- Choose **Edit** for the selected job, or edit the folder pairs directly in Jobs. Use **Add** for another pair and **Remove** to exclude one from future runs. Removing a definition row changes the job instructions only.
+- Use paths visible to the Orchestrator. For network storage, use the exact share names supplied by your administrator. Drag a row by its handle to reorder the display. Pairs can finish in a different order.
+- Use **OK** in the editor or **Save** for inline edits. **Reload** retrieves saved settings. If a colleague saved first, record your changes, reload and reconcile them.
+- **Copy** starts a separate definition. Check the name and roots before saving. **Delete** removes the selected job definition after confirmation and discards its unsaved edits.
+
+> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. Saving in the editor activates every listed pair, including a formerly disabled pair. Check the entire list before saving.
+
+## Choose a comparison
+
+Comparison finds possible work. Verification checks the content actually transferred. Choosing a faster comparison leaves the copy verification step in place.
+
+| Choice | How to use it |
+| --- | --- |
+| **Fast** | Compares size and modification time when only metadata is available. Suitable when those values reliably reflect changes. Identical size and time can hide a content change. |
+| **Checksum** | Compares content when needed. One-way comparison hashes same-size counterparts and obtains evidence for removals. Two-way Checksum captures the full file inventory. |
+| **Run with deep verify** | In Jobs, prepares this run using Checksum for every enabled pair. It leaves the saved comparison options unchanged and still takes you to Review. |
+
+Files with matching sizes and matching content hashes need no copy just because their times differ. Missing files and different sizes can establish a difference without reading both files in full.
+
+### Read the preparation result
+
+1. Check **Preflight checks** for a wrong path, unavailable storage or a configuration problem. A blocking error must be resolved before proceeding.
+2. During **Build plan**, the services list files and folders, then hash content where required. Scanning many small files and hashing a few large files can take different amounts of time.
+3. Expand **Details** to read warnings. Compare the number of prepared pairs with the number you expected. A failed pair can be omitted from an otherwise reviewable job. A two-way problem can block the whole run.
+4. If a pair is missing, restore access or correct the job, save and **Refresh**. Only proceed with a partial plan if you intend to run just the pairs shown.
+
+> **A deep comparison can lead to changes.** Close Review before approval if you only wanted to inspect differences. For a separate, read-only checksum audit, ask the administrator about the CLI verify command.
+
+## Read and change the plan
+
+Read across a row from **Left path** through **Action** to **Right path**. Before approval, **State** explains why the change was proposed. Hover over the action and paths for detail. Check the folder pair heading whenever similar filenames appear in several pairs.
+
+| Choice | Effect |
+| --- | --- |
+| **Left to right** | Use the left version and change the right. If the left version is absent, the result can be a removal on the right. |
+| **Right to left** | Use the right version and change the left. If the right version is absent, the result can be a removal on the left. |
+| **Two-way sync** | Ask AegisSync to compare the selected items with verified history. It can return an unresolved conflict. |
+| **Skip** | Use the short horizontal bar beside the action where available. Leave the item alone for this run. Check the skipped count. |
+
+### Apply a decision
+
+1. Select the file row. To select several, use Ctrl or Shift. Click an action icon on a selected row and choose a direction. Hover over a choice to read its name.
+2. Wait for Review to update. Read the resulting action, especially where the chosen side is empty. The saved direction still applies to other items.
+3. Use **Filter**, reason and type controls to find items. With no types checked, all types are shown. Use **Clear filters** before checking the totals and approving.
+
+> **A folder choice includes hidden descendants.** If a filter shows only `draft.txt` under `Album`, selecting the folder also affects `final.txt`. Select just the file row to limit the change.
+
+### After editing files outside the app
+
+Choose **Refresh**. Review keeps compatible choices for the same items. New differences receive the saved defaults, even inside a previously skipped folder. Recheck new rows, direction changes and removals. Repeat a choice if an outage prevented it from being applied.
+
+## Keep a file that would be removed
+
+After the practice copy, leave `hello.txt` alone. Put a small file called `extra.txt` in the right folder only. In Jobs, select **Practice copy** and choose **Run** to prepare a new plan.
+
+### Read the warning
+
+![The red cross on extra.txt and the Remove=1 total show that approval would delete the right-hand file.](screenshots/0.98-beta/review-removal.png)
+
+**Stop here before pressing Run.** The folder arrow gives the default direction. The file row tells you what will happen to this particular file. The short bar next to the cross skips the removal for this run.
+
+### Copy the file back instead
+
+Click the red cross on the **extra.txt** row. Choose **Right to left**. Wait for the plan to update.
+
+![The cross has changed to a left arrow. The copy will come from the right, where extra.txt exists.](screenshots/0.98-beta/review-copy-back.png)
+
+Check for one new copy and no removals. Choose **Run** only if you want to make that copy. Confirm that both folders now contain `extra.txt`. The saved job still runs left to right.
+
+## Resolve two-way differences
+
+A **baseline** records both sides after a verified run. It distinguishes a new file from one deleted on the other side. Keep backups for the actual contents.
+
+### Establish the first baseline
+
+Select **Synchronise**, save the job and choose **Run**. Decide which side should supply each difference. If the trees match, approve the baseline run when offered. It records the starting point without copying files. Switching from Fast to Checksum may require a fresh comparison.
+
+![The question marks on notes.txt show an unresolved conflict. Run stays disabled.](screenshots/0.98-beta/review-conflict.png)
+
+### Work through a conflict
+
+Suppose `notes.txt` matched at the last successful run. You edited the left copy while a colleague edited the right copy.
+
+1. Copy both versions outside the synchronized trees. Compare their contents in an editor.
+2. Choose the arrow pointing from the version you want to keep. To combine both, merge the changes yourself, save on one side and choose **Refresh**.
+3. Check which file will be overwritten. Resolve every conflict. The double arrow can leave a conflict open.
+
+### When one side disappears
+
+| Situation | What to check |
+| --- | --- |
+| A tracked file was deleted | To restore it, copy from the surviving side toward the missing side. Choosing the missing version can delete the survivor. |
+| A file was deleted on one side and edited on the other | Inspect the surviving content and explicitly choose restoration or removal. |
+| A whole folder is gone | On reachable storage, Review can propose removal of the counterpart root and its contents. Restoring a child keeps the folders it needs. The saved pair remains. |
+| A drive or share is offline | Restore access and refresh. Never approve a mass removal to work around an outage. |
+
+A rename can appear as an addition and a removal. Check both paths. A failed or cancelled run leaves the previous verified baseline in place.
+
+## Approve and follow a run
+
+Before pressing **Run** in Review, clear the filters. Check the receiving side for each pair, the number of new files and overwrites, every removal, skipped pairs and the total data size.
+
+> **Deletion can be permanent.** The receiving service tries its own Windows account's Recycle Bin. If it cannot recycle an approved file, it can permanently delete it. Empty directories are removed directly. Never rely on your desktop Recycle Bin as a backup.
+
+A safety warning may flag many overwrites, a large data volume or a wave of new files with the same extension. If you cannot explain the pattern, close Review, check the source and consult the administrator. Pressing **Run** approves the included work and the displayed safety findings.
+
+### During execution
+
+| What you see | What is happening |
+| --- | --- |
+| Waiting or copying | A worker is waiting for resources or writing a temporary file on the receiving volume. |
+| Verifying | The receiver checks the temporary file against the expected checksum. A finished copy bar alone cannot establish success. |
+| Finalizing | The receiver checks that the target still matches the approved plan and puts the verified file into place. |
+| Skipped, failed or cancelled | Inspect the reason and the report. An intentional skip differs from a safety failure. |
+
+Expand progress details to see copying and verification separately. The time estimate can change as different drives and file sizes come into play. A completion sound can also signal failure or cancellation. Read the final status.
+
+### If you need to stop
+
+Use **Pause** and wait for confirmation. **Resume** continues the same run. An interrupted file may start again. **Cancel** asks the workers to stop and leaves completed changes in place. Allow control requests to settle. Closing the desktop window leaves the services responsible for accepted work.
+
+## Check the result
+
+![The practice run shows Copy and Verify complete, Done on the file row and Run succeeded below the grid.](screenshots/0.98-beta/copy-complete.png)
+
+**Why does the right side still say “`<not present>`”?** The grid keeps the plan as it was before the copy. Read **State** for the outcome. Confirm the file on the receiving side and use the report for the final evidence.
+
+Return to **Jobs**, select the job and find the run by start time and **Run id**. Select **Review plan** to inspect what that run actually approved. **Run again** prepares a fresh plan from the current saved definition.
+
+![Run details shows one finalized action and zero failures. More opens the report options.](screenshots/0.98-beta/run-details.png)
+
+### Read the report
+
+1. For a single run, choose **More** and **Open report**. For a grouped run, use **Open report** on each folder-pair row. A folder link can require additional permissions.
+2. Check terminal status, finalized files, skipped items, failures and verification mismatches. Compare the counts with the plan. A completed run can include intentional skips.
+3. For removals, check whether the item was recycled, permanently removed or preserved. For two-way work, check the baseline generation. Keep the run ID with the report.
+
+## Recover after a problem
+
+Pause new submissions while you identify the affected job. Note its **Run id**, the last visible **State** and which side was receiving the change. Preserve the surviving files and the original report.
+
+| Symptom | Next step |
+| --- | --- |
+| Connection lost after Run | Reconnect and look for the original run. Ask the administrator to check acceptance before submitting again. |
+| Destination changed or checksum failed | Preserve both versions and the report. Have the administrator inspect the failed payload. Prepare a fresh plan only after the original run settles. |
+| A file was removed by mistake | Stop further runs. Give the administrator the original path, holding path, receiving side and run ID. A recycled file restores to the holding path first. A permanent removal needs a backup. |
+| No progress after a restart | Reopen the same run. Record the last State and time. A reachable exchange folder alone cannot prove a worker is running. |
+
+> **Leave Clear setup alone during recovery.** It can remove history needed to investigate the run. Send only redacted details to anyone outside your administration team.
+
+### Find the version and license
+
+Use the gear menu to open **Runtime details** or **About AegisSync**. Record the version when reporting a problem. Choose **View license** to read the Community and Professional terms offline.
+
+![About AegisSync shows the desktop version and the View license link.](screenshots/0.98-beta/about.png)
+
+The beta label identifies the software version. Community includes qualifying personal, nonprofit, educational, evaluation and development use. Other professional production use requires a Professional grant.
+
+---
+
+Original project - [AegisSync](https://github.com/rmannstaedt/AegisSync), designed and developed by Franz Ruben Mannstaedt. Copyright (c) 2026 Franz Ruben Mannstaedt.
+
+This guide accompanies AegisSync under the [Community and Professional licenses](../LICENSE). The full terms govern use and distribution.
+
+[Installation Guide](AegisSync-InstallationGuide.md) | [Administrator's Guide](AegisSync-AdministratorsGuide.md)

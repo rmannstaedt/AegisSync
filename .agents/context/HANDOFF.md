@@ -2,6 +2,44 @@
 
 ## Current Objective
 
+### 2026-12-15 · 0.98 beta acceptance kit and licensing
+
+The owner resumed [installer work](../implementation-plans/active/2026-12-14-acceptance-installer.md).
+Use a complete 0.98 beta kit built from the committed revision for both hosts. Check the
+setup SHA-256 sidecar, matching build IDs and `includesWorkingTreeChanges: false` in
+`build-info.json`. The interrupted build `20261215T204030Z-aaabe598` is unusable.
+Keep the [Phase 16 plan](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md)
+separate from installer acceptance.
+
+The root [LICENSE](../../LICENSE) contains the adopted Community and Professional 1.0 terms.
+See [ADR-024](decisions.md#adr-024---planned-endpoint-selection-and-commercial-capacity).
+Professional includes three endpoints plus paid additions. Count mixed use once and exempt
+Community-only use. Payhip clarification or a different shop affects sales only.
+The running design still binds FIREBIRD and AEGIS. No Phase 16 code has been implemented.
+The owner confirmed the new terms for the 0.98 beta distribution and its three guides.
+See the [guide index](../../README.md#guides-for-098-beta) for the Markdown sources and PDFs.
+Update both formats together. The guides describe the fixed pair and current acceptance kit.
+Phase 17 still covers diagnostics and revisions for the finished solution.
+
+The illustrated edition has 34 pages and [14 WPF captures](../../docs/screenshots/0.98-beta).
+The sample copy used isolated console roles and disposable local storage on H:.
+The sample source and destination SHA-256 digests matched. The removal and reverse copy
+screens show Review choices only. Service configuration checks accepted all three examples
+with a temporary test key and rejected their placeholders. All three PDFs install under
+`docs` with shortcuts in the AegisSync Acceptance group for every component selection.
+The [verification procedure](../../docs/AegisSync-AcceptanceInstallation.md#install-the-components)
+checks each PDF against its recorded hash. Installed-service and two-host acceptance remain pending.
+
+**Verification** · `dotnet build AegisSync.slnx -c Release --artifacts-path artifacts/license-verification -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity quiet`
+passed with zero warnings and errors. The isolated Release WPF test run filtered to
+`FullyQualifiedName~AboutWindowTests` passed (1/1). Checked the Domain NuGet package,
+16 build copies of LICENSE, document links, solution entries and `git diff --check`.
+The subsequent installer verification passed 1,334 standard tests on rerun after one
+right-to-left mirror failure. All six related cases passed separately. The isolated WPF
+check passed seven opt-in cases and the About test. See the Phase 14A log for scope.
+
+### Prior acceptance history
+
 [Phase 15B implementation](../implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md) is complete.
 The earlier Phase 15B acceptance uses v0.96 beta Windows x64 build `20261214T152402Z-05417054` on both machines.
 It contains Review Refresh and per-item direction overrides after `3af51f5c`. Verify the setup against its
@@ -25,14 +63,16 @@ work. Preserve the job and endpoint spools until the original evidence is availa
 [Operator guide](../../docs/AegisSync-Operations.md) ·
 [14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md)
 
-Phase 11 right-to-left implementation is complete. Keep and Mirror, direction-aware staging and
+Phase 11 right-to-left implementation is complete. Its original Keep and Mirror choices have
+since been replaced in the desktop by a read-only Removals column and per-run decisions.
+At the time, Keep and Mirror, direction-aware staging and
 control, Review, and local CLI execution passed the Release build and the 1,191-test standard
 suite with six opt-in skips. The owner deferred live acceptance. Use the
 [Phase 11 checklist](../implementation-plans/active/2026-12-13-one-way-right-to-left.md#final-user-test-instructions).
 
 Phases 12 and 13 implement verified baseline capture, three-way Review, and signed two-way execution.
 Review can approve removal or recreation of a configured root while the saved pair remains in the job.
-Live acceptance on FIREBIRD and AEGIS remains pending. Use the current Phase 15B installer candidate for the
+Live acceptance on FIREBIRD and AEGIS remains pending. Use the 0.98 beta installer candidate for the
 separate-machine checks. [Two-way acceptance instructions](../implementation-plans/completed/2026-12-14-two-way-sync.md#final-user-test-instructions)
 
 The architecture hardening and adaptive progress plan is complete and archived at
@@ -175,12 +215,21 @@ no build was required for the documentation edits themselves.
   acceptance remains pending.
 - Two-way sync requires matching Orchestrator and endpoint builds. Actual separate-host storage,
   Recycle Bin behavior under the endpoint account, and process restart acceptance remain pending.
-- The Phase 15B installer candidate and operator guide are available. Live installation, Windows
+- The 0.98 beta installer candidate and illustrated guides are available. Live installation, Windows
   service restart, and removal verification remain pending.
 - Restart running app/service processes after code changes before judging UI behavior; several
   issues during testing were stale-binary observations.
 
 ## Recommended Next Steps
+
+- Read [AGENTS.md](../../AGENTS.md), the [project guide](../../docs/PROJECT-GUIDE.md) and
+  [Phase 16 references](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#assumptions-and-related-material).
+  Review the [remaining decisions](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#open-questions)
+  together for the requested scope. When implementation is requested, use `plan-runner`
+  starting with 16A, which characterizes the existing fixed pair. Preserve approved endpoint
+  identities through restart and keep commercial capacity separate from endpoint authorization.
+
+### Installer acceptance
 
 - Verify the Windows installation set for the desktop app, Orchestrator, and endpoint roles on a
   disposable Windows installation.
