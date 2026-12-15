@@ -177,7 +177,8 @@ public sealed class EndpointExecutionContractTests
             "SubmitDestinationVerifyFinalizeAsync",
             "SubmitDestinationVerifyFinalizeBatchAsync",
             "SubmitSourcePushAsync",
-            "SubmitSourceTransferBatchAsync"
+            "SubmitSourceTransferBatchAsync",
+            "TryResumeMirrorObservationAsync"
         ], methodNames);
         Assert.DoesNotContain(methodNames, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
     }

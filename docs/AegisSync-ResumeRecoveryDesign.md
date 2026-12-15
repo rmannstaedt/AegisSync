@@ -95,6 +95,17 @@ Approved mirror operations have durable source and destination operation IDs. Th
 that binds the signed request, action, original destination path and filesystem identity before it
 moves a file to a same-volume holding path or removes an empty directory.
 
+For a one-way mirror, the Orchestrator checks physical write paths before dispatch. If a directory
+disappears during Windows path resolution, the resolver uses the nearest surviving physical ancestor
+and preserves the missing suffix. An unreadable directory does not count as a confirmed removal.
+
+Once the receiving endpoint owns the batch, the Orchestrator follows the same operation through
+completion, including after a restart. It matches the pending rows against the saved signed request
+and checks for publication in the receiving endpoint's queue or results. A saved request alone
+does not prove publication. Observation does not repeat the source check or reapprove paths that
+the receiver is removing. A missing target alone cannot prove success. The result must match the
+reviewed action and destination, including the reviewed checksum for a file removal.
+
 If the receiving endpoint restarts after moving a file, it can recover the held object by identity and checksum and
 complete its disposal. A recorded disposal is reused during recovery. If the file is absent and the
 disposition could not be recorded, the outcome needs inspection. If another item appears at the original
