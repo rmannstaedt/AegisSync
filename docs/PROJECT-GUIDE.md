@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-The current application version is **0.97 beta**. Package and assembly metadata are maintained in
+The current application version is **0.98 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms

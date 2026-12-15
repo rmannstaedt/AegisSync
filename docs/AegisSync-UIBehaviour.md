@@ -162,10 +162,11 @@ three filters. Approval and execution use the full Review plan, including action
 
 ### UI-PLAN-004 — Safe action editing only
 
-Before submission, select files or folders and click an action icon on one of the selected
-rows. The menu shows only the **Left to right**, **Right to left**, and **Two-way sync** icons.
-Their labels appear on hover and are available to assistive technology. The menu applies the
-choice to the selection across pairs. The saved direction supplies the defaults for other rows.
+Before submission, select files or folders and hover over or click an action icon on one of the
+selected rows. Both menus show the **Left to right**, **Right to left**, and **Two-way sync** arrows
+with their labels. The hover menu leaves keyboard focus in place. Click the action icon or activate
+it with the keyboard to open the keyboard-navigable menu. Choose an arrow to apply it to the
+selection across pairs. The saved direction supplies the defaults for other rows.
 The separate **–** button skips an item where available. Either direction chooses which side
 supplies the result, and **Two-way sync** uses the baseline comparison. Selecting a folder
 applies the direction or Skip to its contents, including nested items hidden by a filter. A later

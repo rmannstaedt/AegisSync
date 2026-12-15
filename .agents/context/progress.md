@@ -10,7 +10,7 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-The current application version is **0.97 beta** (`0.97.0-beta` package metadata).
+The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart

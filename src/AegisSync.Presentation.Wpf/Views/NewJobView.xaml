@@ -62,6 +62,25 @@
         </Style>
         <Geometry x:Key="ReviewTwoWayArrow">M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z</Geometry>
         <Geometry x:Key="ReviewTwoWayChevron">M 5 3 L 9 3 L 14 8 L 9 13 L 5 13 L 10 8 Z M 16 3 L 20 3 L 25 8 L 20 13 L 16 13 L 21 8 Z</Geometry>
+        <DataTemplate x:Key="ReviewDirectionChoiceTemplate" DataType="{x:Type p:ReviewActionOption}">
+            <StackPanel Orientation="Horizontal">
+                <Path x:Name="ChoiceArrow" Width="24" Height="12" Margin="0,0,8,0"
+                      VerticalAlignment="Center" Stretch="Uniform" Fill="#00A83B"
+                      Data="{StaticResource ReviewTwoWayArrow}" />
+                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Choice}" Value="{x:Static p:ReviewActionChoice.LeftToRight}">
+                    <Setter TargetName="ChoiceArrow" Property="Data" Value="M 0 4 L 15 4 L 15 0 L 24 6 L 15 12 L 15 8 L 0 8 Z" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Choice}" Value="{x:Static p:ReviewActionChoice.RightToLeft}">
+                    <Setter TargetName="ChoiceArrow" Property="Data" Value="M 24 4 L 9 4 L 9 0 L 0 6 L 9 12 L 9 8 L 24 8 Z" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsEnabled}" Value="False">
+                    <Setter TargetName="ChoiceArrow" Property="Fill" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <Style x:Key="ReviewDirectionMenuStyle" TargetType="ContextMenu">
             <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.MenuBrushKey}}" />
             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}" />
@@ -94,16 +113,41 @@
             </Setter>
         </Style>
         <Style x:Key="ReviewDirectionMenuItemStyle" TargetType="MenuItem">
-            <Setter Property="Foreground" Value="#00A83B" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.MenuTextBrushKey}}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="HitArea" Width="40" Height="26" Background="Transparent">
-                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
+                        <Border x:Name="HitArea" MinHeight="26" Padding="8,2" Background="Transparent">
+                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="HitArea" Property="Background"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ReviewDirectionHoverItemStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.MenuTextBrushKey}}" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="ContentTemplate" Value="{StaticResource ReviewDirectionChoiceTemplate}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="HitArea" MinHeight="26" Padding="8,2" Background="Transparent">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="HitArea" Property="Background"
                                         Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
                                 <Setter Property="Foreground"
@@ -328,6 +372,13 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <Popup x:Name="ReviewActionHoverPopup" Placement="Bottom" StaysOpen="True">
+            <Border Background="{DynamicResource {x:Static SystemColors.MenuBrushKey}}"
+                    BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                    BorderThickness="1" Padding="2" SnapsToDevicePixels="True">
+                <StackPanel x:Name="ReviewActionHoverChoices" />
+            </Border>
+        </Popup>
 
         <TextBlock Grid.Row="0"
                    Text="{Binding PageTitle}"
@@ -1526,16 +1577,16 @@
                                         <Grid>
                                             <StackPanel x:Name="ActionPanel"
                                                         Orientation="Horizontal"
-                                                        HorizontalAlignment="Center"
-                                                        ToolTip="{Binding OperationToolTip}">
+                                                        HorizontalAlignment="Center">
                                                 <Button x:Name="ReviewActionMenuButton"
                                                         Tag="ReviewActionMenu"
                                                         Width="40" Height="24" Padding="0"
                                                         IsEnabled="{Binding DataContext.CanChangeReviewActions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         AutomationProperties.AutomationId="NewJob.ReviewActionMenu"
                                                         AutomationProperties.Name="{Binding OperationToolTip}"
-                                                        Click="OnReviewActionMenuClick"
-                                                        ToolTip="{Binding OperationToolTip}">
+                                                        MouseEnter="OnReviewActionMenuMouseEnter"
+                                                        MouseLeave="OnReviewActionMenuMouseLeave"
+                                                        Click="OnReviewActionMenuClick">
                                                         <Grid Width="30"
                                                               Height="16"
                                                               SnapsToDevicePixels="True"

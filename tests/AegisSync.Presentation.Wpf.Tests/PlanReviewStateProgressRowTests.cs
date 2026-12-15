@@ -161,7 +161,7 @@ public sealed class PlanReviewStateProgressRowTests
     }
 
     [Fact]
-    public void TwoWayRowActionMenuShowsOnlyTheThreeKeyboardTargetableArrowIcons()
+    public void ClickingAnActionIconOpensTheThreeLabeledArrowsWithKeyboardNavigation()
     {
         RunOnStaThread(() =>
         {
@@ -209,17 +209,85 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.True(popup.IsOpen);
                 PumpDispatcher();
                 var items = popup.Items.Cast<MenuItem>().ToArray();
-                Assert.Equal(["Left to right", "Right to left", "Two-way sync"],
-                    items.Select(item => Assert.IsType<string>(item.ToolTip)).ToArray());
+                string[] labels = ["Left to right", "Right to left", "Two-way sync"];
+                Assert.Equal(labels, items.Select(AutomationProperties.GetName).ToArray());
                 Assert.All(items, item =>
                 {
-                    Assert.IsType<System.Windows.Shapes.Path>(item.Header);
-                    Assert.Equal(item.ToolTip, AutomationProperties.GetName(item));
+                    var label = Assert.IsType<ReviewActionOption>(item.Header).Label;
+                    Assert.Contains(VisualDescendants(item).OfType<TextBlock>(), text => text.Text == label);
+                    Assert.Single(VisualDescendants(item).OfType<System.Windows.Shapes.Path>());
                     Assert.True(item.IsEnabled);
                 });
-                Assert.Equal(items.Select(item => item.Header), VisualDescendants(popup).OfType<System.Windows.Shapes.Shape>());
                 Assert.Equal(KeyboardNavigationMode.Cycle, KeyboardNavigation.GetDirectionalNavigation(popup));
                 popup.IsOpen = false;
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void HoverShowsLabeledActionsWithoutChangingSelectionAndChoiceAppliesToSelectedRows()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "OneWayLeftToRight", "Checksum", 3, 3, 0, 3, 30,
+                [
+                    new("first", "first.txt", "CopyNew", "MissingRight", 10, Approval: "Ignore"),
+                    new("second", "second.txt", "CopyNew", "MissingRight", 10, Approval: "Ignore"),
+                    new("other", "other.txt", "CopyNew", "MissingRight", 10, Approval: "Ignore")
+                ]));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var popup = Assert.IsType<Popup>(view.FindName("ReviewActionHoverPopup"));
+            var choices = Assert.IsType<StackPanel>(view.FindName("ReviewActionHoverChoices"));
+            var window = new Window { Content = view, Width = 1000, Height = 750, ShowInTaskbar = false };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+                var rows = wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>().ToArray();
+                var first = Assert.Single(rows, row => row.Action.ActionId == "first");
+                var second = Assert.Single(rows, row => row.Action.ActionId == "second");
+                grid.SelectedItems.Add(first);
+                grid.SelectedItems.Add(second);
+                var button = FindActionMenuButton(GetGeneratedRow(grid, first));
+                var focusedElement = Keyboard.FocusedElement;
+
+                RaiseMouseEvent(button, Mouse.MouseEnterEvent);
+                PumpDispatcherFor(TimeSpan.FromMilliseconds(500));
+
+                Assert.True(popup.IsOpen);
+                Assert.True(popup.StaysOpen);
+                Assert.Same(button, popup.PlacementTarget);
+                Assert.Same(focusedElement, Keyboard.FocusedElement);
+                Assert.Equal(new[] { first, second }, grid.SelectedItems.OfType<FileSyncRowViewModel>());
+                Assert.All(wizard.PlanReviewStep.Actions, action => Assert.True(action.IsSkipped));
+                var items = choices.Children.OfType<Button>().ToArray();
+                Assert.Equal(["Left to right", "Right to left", "Two-way sync"],
+                    items.Select(AutomationProperties.GetName).ToArray());
+
+                RaiseMouseEvent(button, Mouse.MouseLeaveEvent);
+                RaiseMouseEvent(popup.Child, Mouse.MouseEnterEvent);
+                PumpDispatcherFor(TimeSpan.FromMilliseconds(350));
+                Assert.True(popup.IsOpen);
+
+                RaiseMouseEvent(popup.Child, Mouse.MouseLeaveEvent);
+                PumpDispatcherFor(TimeSpan.FromMilliseconds(350));
+                Assert.False(popup.IsOpen);
+
+                RaiseMouseEvent(button, Mouse.MouseEnterEvent);
+                PumpDispatcherFor(TimeSpan.FromMilliseconds(500));
+                Assert.True(popup.IsOpen);
+                Assert.IsType<Button>(choices.Children[0]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.False(popup.IsOpen);
+                Assert.Equal(["first", "second"],
+                    wizard.PlanReviewStep.Actions.Where(action => action.IsIncluded).Select(action => action.ActionId).ToArray());
             }
             finally
             {
@@ -351,7 +419,7 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.Equal("<not present>", FindElement<TextBlock>(row, "RightFolderNameText").Text);
                 Assert.True(FindElement<System.Windows.Shapes.Path>(row, "DirectionArrow").IsVisible);
                 Assert.False(FindElement<TextBlock>(row, "OperationSymbol").IsVisible);
-                Assert.Contains("Create folder on the right", Assert.IsType<string>(FindActionMenuButton(row).ToolTip));
+                Assert.Contains("Create folder on the right", AutomationProperties.GetName(FindActionMenuButton(row)));
             }
             finally
             {
@@ -564,5 +632,18 @@ public sealed class PlanReviewStateProgressRowTests
             DispatcherPriority.Background,
             new Action(() => frame.Continue = false));
         Dispatcher.PushFrame(frame);
+    }
+
+    private static void RaiseMouseEvent(UIElement element, RoutedEvent routedEvent) =>
+        element.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = routedEvent });
+
+    private static void PumpDispatcherFor(TimeSpan duration)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = duration };
+        timer.Tick += (_, _) => frame.Continue = false;
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+        timer.Stop();
     }
 }
