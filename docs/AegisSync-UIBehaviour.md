@@ -155,11 +155,10 @@ should be shown in human-readable units such as KB, MB, or GB.
 
 ### UI-PLAN-003 — Plan actions can be filtered and counted
 
-The UI should allow filtering by action type, folder/location scope, reason, approval/status,
-conflict state, and error state. Filtering by internal folder-pair identity may be available in
-diagnostics or advanced details, but it should not be the primary way a user reviews the plan.
-The UI should show counts and byte totals for the current visible action set. Filters control
-display. Approval and execution use the full Review plan, including actions hidden by a filter.
+Review can filter by text, reason, and action type. **Reason** lists the distinct displayed reasons
+from the full plan. The **Type** checkboxes show any selected types, including **Skip** for actions
+marked to be skipped. With no types checked, all types are shown. **Clear filters** resets all
+three filters. Approval and execution use the full Review plan, including actions hidden by a filter.
 
 ### UI-PLAN-004 — Safe action editing only
 
@@ -205,10 +204,11 @@ Use explicit language such as “rename incoming file” or “copy incoming as 
 ### UI-PLAN-007 — Folder context remains visible in large reviews
 
 Combined plan review should offer folder-structured modes that keep file ownership clear without
-making internal folder-pair IDs the primary navigation. The UI should support grouped folder review,
-and Folder tree review. Folder tree views should show current left/right folder paths with folder
-icons, use natural plural text for folder statistics, keep file sizes on the owning side, and show
-missing files or folders explicitly as `<not present>`.
+making internal folder-pair IDs the primary navigation. The Review columns are **Left path**,
+**Action**, **Right path**, and **State**. Folder-pair rows show the left and right folder names
+in their respective columns, with the full paths in the row tooltip. Folder tree views use natural
+plural text for folder statistics, keep file sizes on the owning side, and mark missing files or
+folders as `<not present>`.
 
 ### UI-PLAN-008 — Plan review supports keyboard and large-window inspection
 
@@ -223,7 +223,7 @@ exact glyph pixels.
 ### UI-PLAN-009 — Folder ownership is explicit
 
 Plan review must not rely on indentation alone to show which folder owns a file. Grouped and tree
-views should keep the owning folder path visible through folder rows, current folder headers,
+views should keep the owning folder path accessible through folder rows,
 details text, or explanatory hover text. Missing files and folders should be shown explicitly as
 `<not present>`.
 

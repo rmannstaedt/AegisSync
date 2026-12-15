@@ -6,17 +6,9 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
-// Preserves visible folder context while the review grid scrolls or changes selection.
+// Handles keyboard navigation through the review grid, including its visible rows.
 internal static class PlanReviewViewportContext
 {
-    public static void UpdateFromVisibleRows(DataGrid grid)
-    {
-        if (grid.DataContext is not PlanReviewStepViewModel viewModel)
-            return;
-
-        viewModel.SetViewportReviewRow(FindFirstVisibleReviewRow(grid));
-    }
-
     public static bool HandleReviewGridKeyDown(DataGrid grid, KeyEventArgs e)
     {
         if (grid.DataContext is not PlanReviewStepViewModel viewModel)
@@ -34,7 +26,7 @@ internal static class PlanReviewViewportContext
         };
     }
 
-    public static SyncPlanRowViewModel? FindFirstVisibleReviewRow(DataGrid grid)
+    private static SyncPlanRowViewModel? FindFirstVisibleReviewRow(DataGrid grid)
     {
         grid.UpdateLayout();
 

@@ -20,6 +20,107 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class PlanReviewStateProgressRowTests
 {
     [Fact]
+    public void ReviewColumnLabelsStayFixedAndFolderPairRowsShowBothRoots()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.LoadCombined([Pair(0, "A"), Pair(1, "B")]);
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            string[] headings = ["Left path", "Action", "Right path", "State"];
+
+            ArrangeReviewAndReadGridTop(view, grid);
+
+            Assert.Equal(headings, grid.Columns.Select(column => Assert.IsType<string>(column.Header)).ToArray());
+            var renderedHeadings = VisualDescendants(grid).OfType<DataGridColumnHeader>()
+                .Where(header => header.Column is not null).OrderBy(header => header.Column!.DisplayIndex).ToArray();
+            Assert.Equal(headings, renderedHeadings.Select(header => Assert.IsType<string>(header.Content)).ToArray());
+
+            var pairRows = wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>()
+                .Where(row => row.Depth == 0).ToArray();
+            Assert.Collection(pairRows, row => AssertPairRow(row, "A"), row => AssertPairRow(row, "B"));
+
+            wizard.PlanReviewStep.FilterText = "B.txt";
+            ArrangeReviewAndReadGridTop(view, grid);
+
+            Assert.Equal(headings, grid.Columns.Select(column => Assert.IsType<string>(column.Header)).ToArray());
+            AssertPairRow(Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>()), "B");
+
+            void AssertPairRow(FolderTreeHeaderRowViewModel pairRow, string suffix)
+            {
+                var row = GetGeneratedRow(grid, pairRow);
+                var left = FindElement<TextBlock>(row, "TreeFolderNameText");
+                var right = FindElement<TextBlock>(row, "RightFolderNameText");
+                Assert.Equal($"Left-{suffix}", pairRow.LeftFolderPresenceText);
+                Assert.EndsWith(suffix, left.Text);
+                Assert.Equal($"Right-{suffix}", right.Text);
+                Assert.Equal(Visibility.Visible, FindElement<Grid>(row, "RightFolderPanel").Visibility);
+            }
+
+            static SyncPlanReviewSource Pair(int index, string suffix) =>
+                new(index, $"pair-{suffix}", $"Pair {suffix}", new PlanResultDto(
+                    $@"C:\Jobs\plan-{suffix}.json", $@"C:\Left-{suffix}", $@"D:\Right-{suffix}",
+                    "OneWayLeftToRight", "Checksum", 1, 1, 0, 0, 10,
+                    [new("copy", $"{suffix}.txt", "CopyNew", "MissingRight", 10)]));
+        });
+    }
+
+    [Fact]
+    public void ReviewFiltersDisplayTooltipsAndClearTheirBoundSelections()
+    {
+        RunOnStaThread(() =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
+                "OneWayLeftToRight", "Checksum", 2, 1, 1, 0, 20,
+                [new("copy", "new.txt", "CopyNew", "MissingRight", 10),
+                 new("skip", "old.txt", "CopyOverwrite", "NewerLeft", 10, Approval: "Ignore")]));
+            var view = new NewJobView { DataContext = wizard, FontSize = 14 };
+            ArrangeReviewAndReadGridTop(view, Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid")));
+
+            var clear = Assert.Single(VisualDescendants(view).OfType<Button>(), button => Equals(button.Content, "Clear filters"));
+            var text = Assert.Single(VisualDescendants(view).OfType<TextBox>(),
+                control => AutomationProperties.GetName(control) == "Filter by text");
+            var reason = Assert.Single(VisualDescendants(view).OfType<ComboBox>(),
+                control => AutomationProperties.GetName(control) == "Filter by reason");
+            var checkboxes = VisualDescendants(view).OfType<CheckBox>()
+                .Where(control => control.DataContext is PlanActionTypeFilterOption).ToArray();
+            Assert.Equal(wizard.PlanReviewStep.TypeFilters.Count, checkboxes.Length);
+            Assert.True(clear.TranslatePoint(new Point(), view).X < text.TranslatePoint(new Point(), view).X);
+            Assert.True(text.TranslatePoint(new Point(), view).X < reason.TranslatePoint(new Point(), view).X);
+            Assert.All(checkboxes, checkbox =>
+            {
+                Assert.False(string.IsNullOrWhiteSpace(Assert.IsType<string>(checkbox.ToolTip)));
+                Assert.True(reason.TranslatePoint(new Point(reason.ActualWidth, 0), view).X < checkbox.TranslatePoint(new Point(), view).X);
+                Assert.InRange(Math.Abs(CenterY(reason) - CenterY(checkbox)), 0, 1);
+                var glyph = checkbox.Template.FindName("checkBoxBorder", checkbox) as FrameworkElement
+                    ?? VisualDescendants(checkbox).OfType<BulletDecorator>().SingleOrDefault()?.Bullet as FrameworkElement;
+                Assert.NotNull(glyph);
+                var caption = Assert.Single(VisualDescendants(checkbox).OfType<TextBlock>(),
+                    label => Equals(label.Text, checkbox.Content));
+                Assert.InRange(Math.Abs(CenterY(glyph) - CenterY(caption)), 0, 1);
+            });
+            var skip = Assert.Single(checkboxes, checkbox => Equals(checkbox.Content, "Skip"));
+
+            skip.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+            reason.SetCurrentValue(Selector.SelectedItemProperty, "Newer: left");
+            PumpDispatcher();
+            Assert.Equal("skip", Assert.Single(wizard.PlanReviewStep.FilteredActions).ActionId);
+            clear.Command.Execute(null);
+            PumpDispatcher();
+            Assert.All(checkboxes, checkbox => Assert.Equal(false, checkbox.IsChecked));
+            Assert.Equal("All reasons", reason.SelectedItem);
+            Assert.Equal(2, wizard.PlanReviewStep.FilteredActions.Count);
+
+            double CenterY(FrameworkElement element) =>
+                element.TranslatePoint(new Point(0, element.ActualHeight / 2), view).Y;
+        });
+    }
+
+    [Fact]
     public void ReviewFooterCentersTheLiveSummaryAboveTheRunMessage()
     {
         RunOnStaThread(() =>
@@ -27,7 +128,7 @@ public sealed class PlanReviewStateProgressRowTests
             using var client = new HttpOrchestratorControlClient(new HttpClient());
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
-                "OneWayLeftToRight", "Checksum", 2, 1, 0, 0, 0, 10,
+                "OneWayLeftToRight", "Checksum", 2, 1, 0, 0, 10,
                 [
                     new("copy", "new.txt", "CopyNew", "MissingRight", 10),
                     new("delete", "extra.txt", "Delete", "MissingLeft", null, ExpectedDestinationSizeBytes: 10)
@@ -67,7 +168,7 @@ public sealed class PlanReviewStateProgressRowTests
             using var client = new HttpOrchestratorControlClient(new HttpClient());
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
-                "TwoWay", "Checksum", 1, 0, 0, 0, 0, 0,
+                "TwoWay", "Checksum", 1, 0, 0, 0, 0,
                 [new("act", "file.txt", "Conflict", "SyncConflict", 10, ExpectedDestinationSizeBytes: 12,
                     NeedsResolution: true, TwoWayChoice: nameof(TwoWayChoice.TwoWay))]));
             wizard.PlanReviewStep.SelectedReviewRow = null;
@@ -150,7 +251,7 @@ public sealed class PlanReviewStateProgressRowTests
                     ReviewedSourceSide: "Right", TwoWayChoice: nameof(TwoWayChoice.RightToLeft)), false, -1)
             };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
-                "TwoWay", "Checksum", cases.Length, 1, 4, 0, 0, 50, cases.Select(item => item.Action).ToArray(),
+                "TwoWay", "Checksum", cases.Length, 1, 4, 0, 50, cases.Select(item => item.Action).ToArray(),
                 AllowsSkip: hasOneWayDefault));
             var view = new NewJobView { DataContext = wizard };
             var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
@@ -188,7 +289,7 @@ public sealed class PlanReviewStateProgressRowTests
             using var client = new HttpOrchestratorControlClient(new HttpClient());
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left", @"D:\Right",
-                "TwoWay", "Checksum", 2, 0, 2, 0, 0, 20,
+                "TwoWay", "Checksum", 2, 0, 2, 0, 20,
                 [
                     new("left", "album/first.txt", "CopyOverwrite", "HashDiffers", 10, ReviewedSourceSide: "Left"),
                     new("right", "album/second.txt", "CopyOverwrite", "HashDiffers", 10, ReviewedSourceSide: "Right")
@@ -227,7 +328,7 @@ public sealed class PlanReviewStateProgressRowTests
             var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
             const string folderName = "Corelli - Geminiani - Vivaldi - Concerto Grosso";
             wizard.PlanReviewStep.Load(new PlanResultDto(@"C:\Jobs\plan.json", @"C:\Left-B", @"D:\Right-B",
-                "TwoWay", "Checksum", 2, 1, 0, 0, 0, 10,
+                "TwoWay", "Checksum", 2, 1, 0, 0, 10,
                 [
                     new("create", folderName, "CreateDirectory", "MissingRight", null,
                         ReviewedSourceSide: "Left", IsTwoWayDirectory: true),
@@ -276,7 +377,6 @@ public sealed class PlanReviewStateProgressRowTests
                 TotalActions: 1,
                 CopyNew: 1,
                 CopyOverwrite: 0,
-                Verify: 0,
                 Skipped: 0,
                 TotalCopyBytes: 200,
                 Actions: [new PlanActionDto("act-0001", "example.bin", "CopyNew", "MissingRight", 200)]));

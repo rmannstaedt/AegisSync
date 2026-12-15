@@ -200,7 +200,6 @@ public sealed class MainWindowViewModelTests
             TotalActions: 1,
             CopyNew: 1,
             CopyOverwrite: 0,
-            Verify: 0,
             Skipped: 0,
             TotalCopyBytes: 10,
             Actions:

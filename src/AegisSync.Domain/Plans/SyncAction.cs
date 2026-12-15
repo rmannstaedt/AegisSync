@@ -12,8 +12,7 @@ public sealed record SyncAction
     public required ActionReason Reason { get; init; }
     public PlanActionApproval Approval { get; init; } = PlanActionApproval.Process;
 
-    // Snapshot of the source-side file at plan time. For CopyNew / CopyOverwrite /
-    // Verify these describe the expected file. For Report, they describe the file surfaced by comparison.
+    // Expected source file snapshot for copy actions.
     public long? ExpectedSizeBytes { get; init; }
     public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
     public string? ExpectedChecksum { get; init; }

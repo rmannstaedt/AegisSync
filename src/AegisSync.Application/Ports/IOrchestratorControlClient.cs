@@ -387,7 +387,6 @@ public sealed record PlanResultDto(
     int TotalActions,
     int CopyNew,
     int CopyOverwrite,
-    int Verify,
     int Skipped,
     long TotalCopyBytes,
     IReadOnlyList<PlanActionDto> Actions,

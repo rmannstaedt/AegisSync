@@ -3,30 +3,11 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:behaviors="clr-namespace:AegisSync.Presentation.Wpf.Behaviors"
              xmlns:converters="clr-namespace:AegisSync.Presentation.Wpf.Converters"
-             xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
-             xmlns:views="clr-namespace:AegisSync.Presentation.Wpf.Views">
+             xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation">
     <UserControl.Resources>
         <converters:FileTypeIconConverter x:Key="FileTypeIconConverter" />
         <converters:AdaptiveFolderSummaryTextConverter x:Key="AdaptiveFolderSummaryTextConverter" />
         <converters:LeadingEllipsisTextConverter x:Key="LeadingEllipsisTextConverter" />
-        <Style x:Key="FilterClearButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="22" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Foreground" Value="#24292F" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#EEF6FF" />
-                    <Setter Property="Foreground" Value="#0969DA" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
         <!-- Visibility-by-step converter pattern: each per-step panel binds its Visibility
              via a DataTrigger keyed on CurrentStep. -->
         <Style x:Key="StepPanel" TargetType="Border">
@@ -282,6 +263,18 @@
             <Setter Property="Padding" Value="4,2" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
+        <DataTemplate x:Key="PlanReviewPathHeaderTemplate">
+            <StackPanel Orientation="Horizontal">
+                <Image Width="16"
+                       Height="16"
+                       Margin="0,0,6,0"
+                       VerticalAlignment="Center"
+                       Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
+                       SnapsToDevicePixels="True"
+                       RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
         <Style x:Key="PlanReviewCellStyle" TargetType="DataGridCell">
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Background" Value="Transparent" />
@@ -1104,68 +1097,58 @@
                                 </Style.Triggers>
                             </Style>
                         </Grid.Style>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <WrapPanel Grid.Column="0">
-                            <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <Grid Width="220" Margin="0,0,12,4">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" MinHeight="24" VerticalAlignment="Top">
+                                <Button Content="Clear filters" Command="{Binding ClearFiltersCommand}"
+                                        ToolTip="Clear the text, reason, and type filters."
+                                        VerticalAlignment="Center" Margin="0,0,12,0" Padding="8,2" />
+                                <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
                                 <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
-                                         Padding="2,1,24,1" />
-                                <Button Content="X"
-                                        Command="{Binding ClearFilterCommand}"
-                                        HorizontalAlignment="Right"
-                                        ToolTip="Clear filter">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource FilterClearButtonStyle}">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding FilterText}" Value="{x:Null}">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding FilterText}" Value="">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
+                                         AutomationProperties.Name="Filter by text"
+                                         VerticalAlignment="Center" Width="170" Margin="0,0,12,0" Padding="2,1" />
+                                <ComboBox ItemsSource="{Binding ReasonFilters}"
+                                          SelectedItem="{Binding ReasonFilter, Mode=TwoWay}"
+                                          ToolTip="{Binding ReasonFilter}"
+                                          AutomationProperties.Name="Filter by reason"
+                                          VerticalAlignment="Center" Width="160" Margin="0,0,12,0">
+                                    <ComboBox.ItemContainerStyle>
+                                        <Style TargetType="ComboBoxItem">
+                                            <Setter Property="ToolTip" Value="{Binding}" />
                                         </Style>
-                                    </Button.Style>
-                                </Button>
-                            </Grid>
-                            <TextBlock Text="Type:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <ComboBox ItemsSource="{Binding TypeFilters}"
-                                      SelectedValue="{Binding TypeFilter, Mode=TwoWay}"
-                                      SelectedValuePath="Value"
-                                      DisplayMemberPath="Label"
-                                      Width="110" Margin="0,0,12,4" />
-                            <TextBlock Text="Reason:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <ComboBox ItemsSource="{Binding ReasonFilters}"
-                                      SelectedValue="{Binding ReasonFilter, Mode=TwoWay}"
-                                      SelectedValuePath="Value"
-                                      DisplayMemberPath="Label"
-                                      Width="150" Margin="0,0,12,4" />
-                            <TextBlock Text="Decision:" VerticalAlignment="Center" Margin="0,0,4,0">
-                                <TextBlock.ToolTip>
-                                    <TextBlock TextWrapping="Wrap" MaxWidth="360"
-                                               Text="Filter by what AegisSync will do with each planned action. Include keeps the action in the submitted job; Skip leaves it out." />
-                                </TextBlock.ToolTip>
-                            </TextBlock>
-                            <ComboBox ItemsSource="{Binding DecisionFilters}"
-                                      SelectedValue="{Binding ApprovalFilter, Mode=TwoWay}"
-                                      SelectedValuePath="Value"
-                                      DisplayMemberPath="Label"
-                                      Width="130" Margin="0,0,0,4">
-                                <ComboBox.ToolTip>
-                                    <TextBlock TextWrapping="Wrap" MaxWidth="360"
-                                               Text="Include keeps matching actions in the submitted job. Skip shows actions marked to be ignored." />
-                                </ComboBox.ToolTip>
-                            </ComboBox>
-                        </WrapPanel>
+                                    </ComboBox.ItemContainerStyle>
+                                </ComboBox>
+                            </StackPanel>
+                            <ItemsControl Grid.Column="1" ItemsSource="{Binding TypeFilters}"
+                                          ToolTip="Check any types to show them. With none checked, all types are shown."
+                                          AutomationProperties.Name="Filter by action type">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox Content="{Binding Label}" IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                                  ToolTip="{Binding Description}"
+                                                  AutomationProperties.HelpText="{Binding Description}"
+                                                  MinHeight="24" VerticalContentAlignment="Center"
+                                                  Margin="0,0,8,0" Padding="3,0,0,0" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
 
-                        <Grid Grid.Column="1"
-                              Margin="18,0,0,4"
-                              MinWidth="520"
+                        <Grid Grid.Row="1"
+                              Margin="0,4,0,0"
                               VerticalAlignment="Top">
                             <Grid.Style>
                                 <Style TargetType="Grid">
@@ -1311,9 +1294,6 @@
                                   SizeChanged="OnPlanReviewGridSizeChanged"
                                   PreviewKeyDown="OnPlanReviewGridPreviewKeyDown"
                                   ScrollViewer.ScrollChanged="OnPlanReviewGridScrollChanged">
-                            <DataGrid.Resources>
-                                <views:BindingProxy x:Key="PlanReviewBindingProxy" Data="{Binding}" />
-                            </DataGrid.Resources>
                             <DataGrid.Style>
                                 <Style TargetType="DataGrid">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -1325,59 +1305,13 @@
                                 </Style>
                             </DataGrid.Style>
                             <DataGrid.Columns>
-                            <DataGridTemplateColumn Width="2*">
+                            <DataGridTemplateColumn Header="Left path" HeaderTemplate="{StaticResource PlanReviewPathHeaderTemplate}" Width="2*">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewFirstCellStyle}" />
                                 </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.HeaderStyle>
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlanReviewFirstHeaderStyle}" />
                                 </DataGridTemplateColumn.HeaderStyle>
-                                <DataGridTemplateColumn.Header>
-                                    <Grid HorizontalAlignment="Stretch">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Image Width="16"
-                                               Height="16"
-                                               Margin="0,0,6,0"
-                                               VerticalAlignment="Center"
-                                               Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
-                                               SnapsToDevicePixels="True"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor">
-                                            <Image.Style>
-                                                <Style TargetType="Image">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Image.Style>
-                                        </Image>
-                                        <TextBlock x:Name="EmbeddedLeftReviewHeaderText"
-                                                   Grid.Column="1"
-                                                   TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Text>
-                                                <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
-                                                              Mode="OneWay">
-                                                    <Binding Path="Data.LeftReviewHeaderText"
-                                                             Source="{StaticResource PlanReviewBindingProxy}"
-                                                             Mode="OneWay" />
-                                                    <Binding ElementName="EmbeddedLeftReviewHeaderText"
-                                                             Path="ActualWidth"
-                                                             Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
-                                                </MultiBinding>
-                                            </TextBlock.Text>
-                                        </TextBlock>
-                                    </Grid>
-                                </DataGridTemplateColumn.Header>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Grid Margin="2,1"
@@ -1619,14 +1553,6 @@
                                                                   Width="24" Height="12" Stretch="Uniform"
                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                   Fill="#00A83B" Visibility="Collapsed" />
-                                                            <TextBlock x:Name="VerifyGlyph"
-                                                                       Text="OK"
-                                                                       FontSize="11"
-                                                                       FontWeight="Bold"
-                                                                       Foreground="#16833A"
-                                                                       HorizontalAlignment="Center"
-                                                                       VerticalAlignment="Center"
-                                                                       Visibility="Collapsed" />
                                                             <TextBlock x:Name="OperationSymbol"
                                                                        Text="—"
                                                                        FontSize="13"
@@ -1671,10 +1597,6 @@
                                                     </Setter.Value>
                                                 </Setter>
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding Type}" Value="Verify">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
-                                                <Setter TargetName="VerifyGlyph" Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Skip">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
@@ -1703,7 +1625,6 @@
                                             <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="DirectionArrow" Property="Fill" Value="#8C959F" />
-                                                <Setter TargetName="VerifyGlyph" Property="Foreground" Value="#8C959F" />
                                                 <Setter TargetName="OperationSymbol" Property="Foreground" Value="#8C959F" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="MixedDirection">
@@ -1714,58 +1635,12 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Width="2*">
+                            <DataGridTemplateColumn Header="Right path" HeaderTemplate="{StaticResource PlanReviewPathHeaderTemplate}" Width="2*">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}">
                                         <Setter Property="ToolTip" Value="{Binding RightFolderHoverInfoText}" />
                                     </Style>
                                 </DataGridTemplateColumn.CellStyle>
-                                <DataGridTemplateColumn.Header>
-                                    <Grid HorizontalAlignment="Stretch">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Image Width="16"
-                                               Height="16"
-                                               Margin="0,0,6,0"
-                                               VerticalAlignment="Center"
-                                               Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
-                                               SnapsToDevicePixels="True"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor">
-                                            <Image.Style>
-                                                <Style TargetType="Image">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Image.Style>
-                                        </Image>
-                                        <TextBlock x:Name="EmbeddedRightReviewHeaderText"
-                                                   Grid.Column="1"
-                                                   TextTrimming="CharacterEllipsis">
-                                            <TextBlock.Text>
-                                                <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
-                                                              Mode="OneWay">
-                                                    <Binding Path="Data.RightReviewHeaderText"
-                                                             Source="{StaticResource PlanReviewBindingProxy}"
-                                                             Mode="OneWay" />
-                                                    <Binding ElementName="EmbeddedRightReviewHeaderText"
-                                                             Path="ActualWidth"
-                                                             Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
-                                                    <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
-                                                </MultiBinding>
-                                            </TextBlock.Text>
-                                        </TextBlock>
-                                    </Grid>
-                                </DataGridTemplateColumn.Header>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Grid Margin="2,1"

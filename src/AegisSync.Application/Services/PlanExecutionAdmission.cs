@@ -160,8 +160,6 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 continue;
             if (action.Type is SyncActionType.Conflict or SyncActionType.Skip)
                 return Invalid($"Action '{action.ActionId}' needs an executable direction before it can be included.");
-            if (endpointExecution && action.Type == SyncActionType.Verify)
-                return Invalid($"Action '{action.ActionId}' requests standalone verification, which this execution mode does not support.");
             if (!IsApprovedWrite(action))
                 continue;
 

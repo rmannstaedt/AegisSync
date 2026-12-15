@@ -192,13 +192,7 @@ public partial class NewJobView : UserControl
 
     private void OnPlanReviewGridLoaded(object sender, RoutedEventArgs e)
     {
-        Dispatcher.BeginInvoke(
-            () =>
-            {
-                PlanReviewViewportContext.UpdateFromVisibleRows(PlanReviewGrid);
-                UpdatePlanReviewScrollCornerMask();
-            },
-            DispatcherPriority.Loaded);
+        Dispatcher.BeginInvoke(UpdatePlanReviewScrollCornerMask, DispatcherPriority.Loaded);
     }
 
     private void OnPlanReviewGridSizeChanged(object sender, SizeChangedEventArgs e) =>
@@ -206,7 +200,6 @@ public partial class NewJobView : UserControl
 
     private void OnPlanReviewGridScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        PlanReviewViewportContext.UpdateFromVisibleRows(PlanReviewGrid);
         UpdatePlanReviewScrollCornerMask();
     }
 

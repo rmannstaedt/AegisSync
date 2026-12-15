@@ -20,7 +20,6 @@ public static class SyncPlanDtoMapper
             TotalActions: plan.Actions.Count,
             CopyNew: byType.GetValueOrDefault(SyncActionType.CopyNew),
             CopyOverwrite: byType.GetValueOrDefault(SyncActionType.CopyOverwrite),
-            Verify: byType.GetValueOrDefault(SyncActionType.Verify),
             Skipped: plan.Actions.Count(action => action.Approval == PlanActionApproval.Ignore),
             TotalCopyBytes: totalCopyBytes,
             Actions: plan.Actions.Select(a => new PlanActionDto(

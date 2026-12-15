@@ -9,7 +9,6 @@ internal static class PlanReviewDisplayFormatter
         int skippedActionCount,
         int copyNewCount,
         int copyOverwriteCount,
-        int verifyCount,
         long includedBytes,
         int removalCount = 0,
         int directoryCreationCount = 0)
@@ -23,7 +22,6 @@ internal static class PlanReviewDisplayFormatter
         return $"{FormatCount(allCount, "action", "actions")}{decisionText}  ·  " +
             $"Copy new={copyNewCount:N0}  ·  " +
             $"Overwrite={copyOverwriteCount:N0}  ·  " +
-            $"Verify={verifyCount:N0}  ·  " +
             $"{mirrorText}data≈{FormatDisplayBytes(includedBytes)}";
     }
 
@@ -82,8 +80,7 @@ internal static class PlanReviewDisplayFormatter
             return string.IsNullOrWhiteSpace(segment) ? node.RelativeFolderPath : segment;
         }
 
-        var rootName = GetRootFolderName(node.PlanKey.LeftRoot);
-        return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
+        return FormatRootFolderDisplayName(node.PlanKey.LeftRoot);
     }
 
     public static bool IsRightToLeft(string mode) =>
@@ -99,17 +96,10 @@ internal static class PlanReviewDisplayFormatter
             : $"{left} {(isRightToLeft ? "<-" : "->")} {right}";
     }
 
-    public static string FormatReviewFolderPathText(string leftRoot, string relativeFolderPath)
+    public static string FormatRootFolderDisplayName(string root)
     {
-        var rootName = GetRootFolderName(leftRoot);
-        var relative = relativeFolderPath.Replace('/', Path.DirectorySeparatorChar);
-
-        if (string.IsNullOrWhiteSpace(relative))
-            return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
-
-        return string.IsNullOrWhiteSpace(rootName)
-            ? relative
-            : Path.Combine(rootName, relative);
+        var rootName = GetRootFolderName(root);
+        return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
     }
 
     public static string FormatFullFolderPathText(string root, string relativeFolderPath) =>

@@ -105,7 +105,7 @@ public sealed class WizardTasksViewModelTests
             CompletedAt: status is "Succeeded" or "Failed" or "Cancelled" ? createdAt.AddSeconds(1) : null,
             Progress: new WizardTaskProgressDto($"{kind} {status}", 3, 0, 123, @"dir\file.txt"),
             PlanResult: kind == "Plan"
-                ? new PlanResultDto("scratch/plan.json", "L", "R", "OneWayLeftToRight", "Checksum", 0, 0, 0, 0, 0, 0, [])
+                ? new PlanResultDto("scratch/plan.json", "L", "R", "OneWayLeftToRight", "Checksum", 0, 0, 0, 0, 0, [])
                 : null,
             PreflightResult: null,
             ErrorMessage: null);

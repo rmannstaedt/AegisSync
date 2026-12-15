@@ -459,41 +459,24 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
         }
     }
 
-    private async Task ExecuteNonBatchActionAsync(
+    private Task ExecuteNonBatchActionAsync(
         JobHandle job,
         SyncAction action,
         Action<ActionState> recordState,
         CancellationToken cancellationToken)
     {
-        if (action.Approval == PlanActionApproval.Ignore)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.Approved,
-                ActionState.Skipped,
-                "Skipped in the reviewed plan.",
-                new Dictionary<string, string> { ["approval"] = action.Approval.ToString() },
-                recordState,
-                cancellationToken);
-            return;
-        }
+        if (action.Approval != PlanActionApproval.Ignore)
+            throw new InvalidOperationException($"Action type '{action.Type}' cannot be executed outside an endpoint batch.");
 
-        switch (action.Type)
-        {
-            case SyncActionType.Verify:
-                await EmitAndTrackAsync(
-                    job,
-                    action,
-                    ActionState.Approved,
-                    ActionState.Failed,
-                    "Verify actions are not supported in endpoint-coordinated staged mode yet.",
-                    null,
-                    recordState,
-                    cancellationToken);
-                break;
-
-        }
+        return EmitAndTrackAsync(
+            job,
+            action,
+            ActionState.Approved,
+            ActionState.Skipped,
+            "Skipped in the reviewed plan.",
+            new Dictionary<string, string> { ["approval"] = action.Approval.ToString() },
+            recordState,
+            cancellationToken);
     }
 
     private async Task<EndpointExecutionStatusSnapshot?> AwaitTerminalStatusAsync(

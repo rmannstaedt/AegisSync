@@ -45,9 +45,6 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual int Depth => 0;
     public int IndentWidth => Math.Max(0, Depth) * 28;
     public int ExpanderHitWidth => IndentWidth + 23;
-    public virtual string FolderPathLabel => "";
-    public virtual string ReviewFolderPathText => "";
-    public virtual string ReviewRightFolderPathText => "";
     public virtual string FullReviewFolderPathText => "";
     public virtual string FullReviewRightFolderPathText => "";
     public virtual string ContainingFolderDisplayName => "";
@@ -177,7 +174,6 @@ public sealed class FolderSummary
         SkippedActions = allActions.Count(a => a.IsSkipped);
         CopyNew = CountType(allActions, "CopyNew");
         CopyOverwrite = CountType(allActions, "CopyOverwrite");
-        Verify = CountType(allActions, "Verify");
         HasUnresolvedChoices = allActions.Any(action => action.NeedsResolution);
         AllowsSkip = allActions.All(action => action.AllowsSkip);
         UsesLeftSide = allActions.Any(action => HasDirection(action, "Left"));
@@ -202,7 +198,6 @@ public sealed class FolderSummary
     public int SkippedFiles { get; }
     public int CopyNew { get; }
     public int CopyOverwrite { get; }
-    public int Verify { get; }
     public bool HasUnresolvedChoices { get; }
     public bool UsesLeftSide { get; }
     public bool UsesRightSide { get; }
@@ -220,7 +215,7 @@ public sealed class FolderSummary
     public string ToDetailedText() =>
         $"{FormatCount(TotalFiles, "file")} · {DirectFiles:N0} direct · {FormatCount(ChildFolders, "folder")} · " +
         $"{IncludedFiles:N0} included · {SkippedFiles:N0} skipped · Copy new={CopyNew:N0} · " +
-        $"Overwrite={CopyOverwrite:N0} · Verify={Verify:N0} · {FormatDisplayBytes(IncludedBytes)}";
+        $"Overwrite={CopyOverwrite:N0} · {FormatDisplayBytes(IncludedBytes)}";
 
     private static int CountType(IEnumerable<PlanActionReviewViewModel> actions, string type) =>
         actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
@@ -247,13 +242,14 @@ public sealed class FolderSummary
 // Projects folder tree header into a row for WPF binding.
 public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 {
+    private readonly string _rightFolderDisplayName;
+
     public FolderTreeHeaderRowViewModel(
         string folderKey,
         string relativeFolderPath,
         string folderDisplayName,
+        string rightFolderDisplayName,
         string folderContextText,
-        string reviewFolderPathText,
-        string reviewRightFolderPathText,
         string fullReviewFolderPathText,
         string fullReviewRightFolderPathText,
         int depth,
@@ -269,9 +265,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         FolderKey = folderKey;
         RelativeFolderPath = relativeFolderPath;
         FolderDisplayName = folderDisplayName;
+        _rightFolderDisplayName = rightFolderDisplayName;
         FolderContextText = folderContextText;
-        ReviewFolderPathText = reviewFolderPathText;
-        ReviewRightFolderPathText = reviewRightFolderPathText;
         FullReviewFolderPathText = fullReviewFolderPathText;
         FullReviewRightFolderPathText = fullReviewRightFolderPathText;
         Depth = depth;
@@ -297,11 +292,9 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public FolderSummary Summary { get; }
     public IRelayCommand ToggleExpandedCommand { get; }
     public override string RelativePath => RelativeFolderPath;
+    private bool IsPairRoot => RelativeFolderPath.Length == 0;
     public override string FolderDisplayName { get; }
     public override string FolderContextText { get; }
-    public override string FolderPathLabel => FolderContextText;
-    public override string ReviewFolderPathText { get; }
-    public override string ReviewRightFolderPathText { get; }
     public override string FullReviewFolderPathText { get; }
     public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
@@ -333,11 +326,11 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     }
     public override bool IsFolderMissingOnLeft => Action is { LeftFileExists: false };
     public override bool IsFolderMissingOnRight =>
-        Action is { } action ? !action.RightFileExists : Summary.TotalActions > 0 && !Summary.HasRightSideEntries;
-    public override bool ShowRightFolderCell => Action is not null || base.ShowRightFolderCell;
-    public override string RightFolderPresenceText => Action is { RightFileExists: true }
-        ? RelativeFolderPath.Length == 0 ? ReviewRightFolderPathText : FolderDisplayName
-        : Action is not null ? "<not present>" : base.RightFolderPresenceText;
+        Action is { } action ? !action.RightFileExists : !IsPairRoot && Summary.TotalActions > 0 && !Summary.HasRightSideEntries;
+    public override bool ShowRightFolderCell => IsPairRoot || Action is not null || base.ShowRightFolderCell;
+    public override string RightFolderPresenceText => !IsFolderMissingOnRight
+        ? _rightFolderDisplayName
+        : Action is null ? base.RightFolderPresenceText : "<not present>";
     public override string RightFolderHoverInfoText => Action is null ? base.RightFolderHoverInfoText : HoverInfoText;
     public override string TreePrefix => BuildTreePrefix(Depth);
     public override string TreeToggleGlyph => IsExpanded ? "v" : ">";
@@ -368,9 +361,6 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     internal override ReviewTarget Target => ReviewTarget.FromAction(Action);
     public override int Depth { get; }
     public override string ContainingFolderDisplayName { get; }
-    public override string FolderPathLabel => string.IsNullOrWhiteSpace(Action.ParentPath) ? "Root folder" : Action.ParentPath;
-    public override string ReviewFolderPathText => Action.ReviewFolderPathText;
-    public override string ReviewRightFolderPathText => Action.ReviewRightFolderPathText;
     public override string RelativePath => Action.RelativePath;
     public override string Type => Action.Type;
     public override string Reason => Action.Reason;
@@ -518,70 +508,18 @@ public sealed record SyncPlanSummaryViewModel(
     int TotalActions,
     int CopyNew,
     int CopyOverwrite,
-    int Verify,
     int Skipped,
     long TotalCopyBytes)
 {
-    public static SyncPlanSummaryViewModel Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
+    public static SyncPlanSummaryViewModel Empty { get; } = new(0, 0, 0, 0, 0, 0, 0);
 }
 
-// Exposes sync plan action filter state and commands to WPF.
-public partial class SyncPlanActionFilterViewModel : ObservableObject
-{
-    [ObservableProperty]
-    private string? _filterText;
-
-    [ObservableProperty]
-    private string? _typeFilter = "All";
-
-    [ObservableProperty]
-    private string? _approvalFilter = "All";
-
-    [ObservableProperty]
-    private string? _reasonFilter = "All";
-
-    public bool Matches(PlanActionReviewViewModel action)
-    {
-        if (!string.IsNullOrWhiteSpace(FilterText))
-        {
-            var needle = FilterText.Trim();
-            if (!action.RelativePath.Contains(needle, StringComparison.OrdinalIgnoreCase) &&
-                !action.ActionId.Contains(needle, StringComparison.OrdinalIgnoreCase) &&
-                !action.FolderPairDisplayName.Contains(needle, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(TypeFilter) && TypeFilter != "All" &&
-            !string.Equals(action.Type, TypeFilter, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(ApprovalFilter) && ApprovalFilter != "All" &&
-            !string.Equals(action.Approval, ApprovalFilter, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(ReasonFilter) && ReasonFilter != "All" &&
-            !string.Equals(action.Reason, ReasonFilter, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return true;
-    }
-}
-
-// Owns review rows, filter state and approval requests derived from the displayed plans.
+// Owns the unfiltered review actions and approval requests for the displayed plans.
 public partial class SyncPlanReviewViewModel : ObservableObject
 {
     private readonly List<SyncPlanReviewPlanViewModel> _plans = [];
 
     public ObservableCollection<PlanActionReviewViewModel> Actions { get; } = [];
-    public SyncPlanActionFilterViewModel Filters { get; } = new();
 
     [ObservableProperty]
     private SyncPlanSummaryViewModel _summary = SyncPlanSummaryViewModel.Empty;
@@ -674,7 +612,6 @@ public partial class SyncPlanReviewViewModel : ObservableObject
             TotalActions: _plans.Sum(p => p.Plan.TotalActions),
             CopyNew: _plans.Sum(p => p.Plan.CopyNew),
             CopyOverwrite: _plans.Sum(p => p.Plan.CopyOverwrite),
-            Verify: _plans.Sum(p => p.Plan.Verify),
             Skipped: _plans.Sum(p => p.Plan.Skipped),
             TotalCopyBytes: _plans.Sum(p => p.Plan.TotalCopyBytes));
 
@@ -687,10 +624,6 @@ public partial class SyncPlanReviewViewModel : ObservableObject
         _plans.Clear();
         Actions.Clear();
         Summary = SyncPlanSummaryViewModel.Empty;
-        Filters.FilterText = null;
-        Filters.TypeFilter = "All";
-        Filters.ApprovalFilter = "All";
-        Filters.ReasonFilter = "All";
         OnPropertyChanged(nameof(Plans));
         NotifyStateChanged();
     }
