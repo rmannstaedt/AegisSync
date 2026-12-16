@@ -44,12 +44,6 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(SyncMode.TwoWay), "Synchronise")
     ];
 
-    public IReadOnlyList<EditorChoiceOption> CompareModeOptions { get; } =
-    [
-        new(nameof(CompareMode.Fast), "Fast"),
-        new(nameof(CompareMode.Checksum), "Checksum")
-    ];
-
     public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
@@ -443,7 +437,6 @@ public partial class ProfileEditorViewModel : ObservableObject
             DisplayName = $"Pair {nextNumber}",
             IsEnabled = true,
             SyncMode = "OneWayLeftToRight",
-            CompareMode = "Checksum",
             VerificationMode = "ModifiedAndNewFilesOnly",
             ConflictPolicy = "LeaveUnresolved"
         };
@@ -561,7 +554,8 @@ public partial class EditableFolderPair : ObservableObject
     [NotifyPropertyChangedFor(nameof(DeletePolicyToolTip))]
     [NotifyPropertyChangedFor(nameof(RemovalScope))]
     private string _syncMode = "OneWayLeftToRight";
-    [ObservableProperty] private string _compareMode = "Checksum";
+    // Keep the profile contract for other clients. The desktop selects comparison per run.
+    [ObservableProperty] private string _compareMode = "Fast";
     [ObservableProperty] private string _verificationMode = "ModifiedAndNewFilesOnly";
     [ObservableProperty] private string _conflictPolicy = "LeaveUnresolved";
 

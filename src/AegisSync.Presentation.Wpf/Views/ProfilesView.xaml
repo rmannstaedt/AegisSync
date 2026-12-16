@@ -183,7 +183,6 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
                         <DataGridTextColumn Header="Sync mode" Binding="{Binding SyncMode}" Width="160" />
-                        <DataGridTextColumn Header="Compare" Binding="{Binding CompareMode}" Width="100" />
                     </DataGrid.Columns>
                 </DataGrid>
 

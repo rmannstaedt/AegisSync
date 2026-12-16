@@ -89,8 +89,10 @@ Preparation work is endpoint-local where possible:
 The orchestrator aggregates progress and produces the reviewable plan. The UI displays progress and
 results but does not perform preparation I/O.
 
-Fast compares relative path, file size and modified timestamp. Ordinary one-way Fast skips
-preparation hashes. Two-way Fast also gathers evidence for potential mutations as described below.
+The desktop chooses Fast for Run and Checksum for Run with deep verify. The choice applies to
+all enabled pairs through Review and Refresh. The reviewed plan binds the chosen comparison.
+Fast compares relative path, file size and modified timestamp. A one-way mirror still obtains
+checksums for proposed file removals. Two-way Fast gathers evidence for potential mutations.
 
 Ordinary one-way Checksum uses endpoint-local content hashes where the hash can change the generated plan.
 Same-size counterpart files are hashed, including files where only
@@ -121,8 +123,13 @@ complete file and directory tree. Fast classifies from metadata and obtains hash
 files that could be written or removed. Checksum records the full file inventory with digests.
 Review omits files whose current sizes and content hashes match, regardless of modification times.
 The Orchestrator compares with the verified generation for the saved pair, recalculates effects
-after each Review choice, and rejects unresolved or stale plans. The post-run inventories must
-match the approved effects before settlement publishes a generation.
+after each Review choice, and rejects unresolved or stale plans. It records when selection began,
+before any later checksum pass. Each file retains its own size, modification time and available hash.
+
+At completion the endpoints confirm the configured roots and storage identities without enumerating
+their contents. The Orchestrator builds the next baseline from the reviewed inventories and the
+verified effects of approved actions. A late edit to an unrelated file remains visible to the next
+comparison under its chosen comparison mode. The same rule applies to plans with direction overrides.
 
 The Orchestrator can also read the published results of a newer one-way run for the same pair
 and physical roots. For each verified copy, the endpoints observe the volume and directory IDs

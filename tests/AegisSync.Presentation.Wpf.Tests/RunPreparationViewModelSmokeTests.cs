@@ -199,7 +199,7 @@ public sealed class RunPreparationViewModelSmokeTests
     }
 
     [UiFact]
-    public async Task ReversingAnOverwriteReusesBothChecksumsFromTheOriginalReview()
+    public async Task DeepRun_ReversingAnOverwriteReusesBothChecksumsFromTheOriginalReview()
     {
         const string definition = "reverse-checksum";
         const string pair = "pair-1";
@@ -212,10 +212,10 @@ public sealed class RunPreparationViewModelSmokeTests
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
         await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Review directions",
             [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
-                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
+                "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
         var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
         var wizard = new NewJobWizardViewModel(client);
-        await wizard.StartRunFromProfileAsync(summary, ct);
+        await wizard.StartRunFromProfileWithDeepVerifyAsync(summary, ct);
         var initial = Assert.Single(wizard.PlanReviewStep.Actions);
         Assert.NotNull(initial.ExpectedChecksum);
         var endpointResults = CountEndpointResults();

@@ -98,6 +98,12 @@ while another pair is unavailable. New rows use the saved defaults, including ne
 a folder with an earlier direction or Skip choice. If preparation failed while applying a
 direction change, choose that direction again after the folder pair returns to Review.
 
+### Choosing the comparison in Jobs
+
+**Run** uses Fast comparison for all enabled pairs. **Run with deep verify** uses Checksum
+comparison for all enabled pairs. **Refresh** keeps that choice for the current Review.
+Both paths verify every transfer with SHA-256 before finalization.
+
 ### Mirroring a folder pair
 
 1. In **Jobs**, choose the direction for the folder pair. Left-to-right proposes removal of
@@ -126,8 +132,8 @@ on the same volume, outside the mirrored tree. A destination file that changes a
    on each differing file. Later comparisons propose the changes from either side since the last
    verified run. Fast compares sizes and modification times when only metadata is available.
    Matching sizes and content hashes keep a file out of Review in every sync type.
-   Checksum can acquire a fresh baseline when switching from Fast, including through
-   **Run with deep verify**.
+   After a Fast baseline, **Run with deep verify** starts a fresh comparison. When the two
+   copies differ and the previous contents are unknown, choose a direction in Review.
 3. Select one or more files or folders in Review and click an action icon on a selected row.
    The left and right arrows choose the source side. The double arrow uses the normal two-way
    comparison. Folder choices apply to differing descendants. Individual file choices take
@@ -136,7 +142,12 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 4. Inspect the exact effects and press **Run**. Review lists deletions individually. To keep a file
    proposed for deletion, choose the direction from the surviving file to the missing side. The
    plan keeps its parent folders and adds any needed folder creation. If both sides already match,
-   **Run** verifies and records the baseline without changing either tree.
+   **Run** records the reviewed inventories as the baseline without changing either tree.
+
+After a successful run the Orchestrator applies verified changes to the selection inventories.
+It checks the configured roots without scanning both trees again. If someone edits an unrelated
+file while you review or transfer other files, the next comparison uses the original observation
+for that file. Fast can miss an edit that preserves both file size and modification time.
 
 **Refresh** compares the current trees against the last successful baseline after manual changes.
 Review keeps direction choices that still apply to the same items with the same effect. If a folder

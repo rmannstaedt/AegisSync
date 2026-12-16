@@ -293,6 +293,20 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal("default copy", await File.ReadAllTextAsync(Path.Combine(receiver, "default.txt"), ct));
         Assert.Equal("retain and keep its parent", await File.ReadAllTextAsync(Path.Combine(receiver, "keep", "skip.txt"), ct));
         Assert.False(Directory.Exists(Path.Combine(source, "keep")));
+
+        var store = new FileTwoWayBaselineStore(host.JobsRoot);
+        var captured = await store.ReadReviewAsync(plan.TwoWayReview!.SnapshotId, ct);
+        var settled = await store.ReadCurrentAsync(captured.Metadata.Binding, ct);
+        Assert.NotNull(settled);
+        Assert.Equal(report.BaselineGeneration, settled.Metadata.Id);
+        var from = mode.SourceSide() == EndpointSide.Left ? settled.Left : settled.Right;
+        var to = mode.SourceSide() == EndpointSide.Left ? settled.Right : settled.Left;
+        Assert.Equal(["default.txt", "reverse.txt"], from.Entries.Select(e => e.RelativePath.Value).Order());
+        Assert.Equal(["default.txt", "keep/skip.txt", "reverse.txt"], to.Entries.Select(e => e.RelativePath.Value).Order());
+        Assert.Equal("keep", Assert.Single(to.Directories).Value);
+        Assert.Empty(from.Directories);
+        Assert.Equal(to.Entries.Count, to.Footer.TotalFiles);
+        Assert.Equal(to.Directories.Count, to.Footer.TotalDirectories);
     }
 
     [Fact]

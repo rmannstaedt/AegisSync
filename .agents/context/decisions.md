@@ -195,7 +195,11 @@ Implications:
 
 ## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts
 
-Decision: One-way Fast preparation is metadata-only. One-way Checksum preparation and `Run with deep verify` hash
+For named jobs on the desktop, `Run` selects Fast and `Run with deep verify` selects Checksum for
+all enabled pairs. Refresh retains the selection. Neither button changes the saved definition.
+
+One-way Fast uses size and modification time to select copies. Both modes also hash files proposed
+for mirror removal to identify the reviewed content before deletion. One-way Checksum hashes
 same-size counterpart files where the hash can affect whether the generated plan contains a copy or
 no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
 hashed during preparation merely to prove that they differ.
@@ -374,3 +378,13 @@ used solely under Community terms. The choice of shop affects sales only.
 The owner confirmed that the terms apply to the current **0.98 beta** distribution and
 its accompanying guides. Keep the beta designation. The guide set covers the current
 two-endpoint build. Phase 16 adds the planned endpoint and license management features.
+
+## ADR-025 - Derive the two-way baseline from Review and verified outcomes
+
+On 16 December 2026 the owner chose to remove the final full scan for both Fast and Checksum.
+A run verifies the approved operations. Unrelated edits during Review or a transfer belong to
+the next comparison. Preserve the selection start time and per-file metadata through publication.
+Only apply finalized changes backed by the execution journal, including matching SHA-256 evidence
+for copies and file removals. Check both root identities without enumerating their contents.
+Retain the prior generation if evidence is missing or the run fails or is cancelled.
+See [two-way settlement](../../docs/AegisSync-ResumeRecoveryDesign.md#two-way-settlement-and-recovery).

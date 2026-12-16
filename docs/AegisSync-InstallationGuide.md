@@ -1,6 +1,6 @@
 # AegisSync Installation Guide
 
-**0.98 beta** | Windows x64 | 15 December 2026
+**0.98 beta** | Windows x64 | 16 December 2026
 
 Install the Windows x64 acceptance kit on a control computer and two endpoint roles. This example puts the control components and the left endpoint on FIREBIRD, with the right endpoint on AEGIS. Use isolated storage until you have tested your installation and recovery.
 
@@ -281,7 +281,7 @@ Open **About AegisSync** from the gear menu to check the desktop version. Compar
 
 ## Test both transfer directions
 
-Use the disposable folders from the installation example. In the desktop app choose **Jobs**, then **Add job**. Check the two paths, the right arrow and **Checksum** before choosing **OK**.
+Use the disposable folders from the installation example. In the desktop app choose **Jobs**, then **Add job**. Check both paths, the right arrow and **Right-only** under **Removals** before choosing **OK**.
 
 ![The practice pair uses the two SyncData shares. The staging directories stay outside the pair.](screenshots/0.98-beta/job-editor.png)
 

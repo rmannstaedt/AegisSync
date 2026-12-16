@@ -35,7 +35,8 @@ public sealed record TwoWaySnapshotMetadata(
     TwoWayPairBinding Binding,
     CompareMode CompareMode,
     DateTimeOffset CapturedAt,
-    DirectionalReviewDefaults? Defaults = null)
+    DirectionalReviewDefaults? Defaults = null,
+    DateTimeOffset? SelectionStartedAt = null)
 {
     public const int CurrentVersion = 1;
 }

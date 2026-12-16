@@ -11,11 +11,12 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class JobsViewTooltipTests
 {
     private const string RunToolTip =
-        "Prepare a review plan for this job, then run the approved actions through the orchestrator. " +
-        "No files are changed until the plan is approved.";
+        "Compare size and modification time for all enabled pairs. " +
+        "Review changes before approval. Every transfer is verified with SHA-256.";
 
     private const string RunWithDeepVerifyToolTip =
-        "Prepare this job with checksum compare for every enabled folder pair, then show the normal review plan before any files are changed.";
+        "Compare file contents using SHA-256 for all enabled pairs, even when size and time match. " +
+        "Review changes before approval. Every transfer is verified with SHA-256.";
 
     [Fact]
     public void SelectedJobCommandButtons_DescribeTheirActions()

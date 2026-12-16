@@ -32,17 +32,17 @@ public sealed class JobsViewDefinitionTests
 
             Assert.True(await jobs.PrepareEmptyDefinitionForEditingAsync(ct));
             editor.ProfileDisplayName = jobName;
-            SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "Checksum");
+            SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "OneWayLeftToRight");
             await editor.SaveAsync(ct);
             await jobs.RefreshAsync(ct);
             var originalId = jobs.SelectedDefinition!.Id;
             var key = jobs.SelectedDefinition.Key;
-            Assert.Equal([(harness.Left, harness.Right, "Checksum")], DisplayedPairs(jobsView));
+            Assert.Equal([(harness.Left, harness.Right, "OneWayLeftToRight")], DisplayedPairs(jobsView));
 
-            Assert.Single(jobs.InlineDefinitionEditor.FolderPairs).CompareMode = "Fast";
+            Assert.Single(jobs.InlineDefinitionEditor.FolderPairs).SyncMode = "OneWayRightToLeft";
             await jobs.SaveInlineDefinitionAsync(ct);
             var original = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key, ct));
-            Assert.Equal("Fast", Assert.Single(original.FolderPairs).CompareMode);
+            Assert.Equal("OneWayRightToLeft", Assert.Single(original.FolderPairs).SyncMode);
             jobs.RemoveInlineFolderPair();
             await jobs.RunAsync(ct);
             Assert.Contains("Complete the folder-pair edits", jobs.CurrentJobActionErrorMessage);
@@ -51,11 +51,11 @@ public sealed class JobsViewDefinitionTests
             Assert.Null(await client.GetProfileAsync(key, ct));
             Assert.True(await jobs.PrepareEmptyDefinitionForEditingAsync(ct));
             editor.ProfileDisplayName = jobName;
-            var first = (Left: Path.Combine(harness.Left, "A"), Right: Path.Combine(harness.Right, "A"), Compare: "Fast");
-            var second = (Left: Path.Combine(harness.Left, "B"), Right: Path.Combine(harness.Right, "B"), Compare: "Checksum");
-            SetPair(Assert.Single(editor.FolderPairs), first.Left, first.Right, first.Compare);
+            var first = (Left: Path.Combine(harness.Left, "A"), Right: Path.Combine(harness.Right, "A"), Sync: "TwoWay");
+            var second = (Left: Path.Combine(harness.Left, "B"), Right: Path.Combine(harness.Right, "B"), Sync: "OneWayLeftToRight");
+            SetPair(Assert.Single(editor.FolderPairs), first.Left, first.Right, first.Sync);
             editor.AddPair();
-            SetPair(editor.FolderPairs[1], second.Left, second.Right, second.Compare);
+            SetPair(editor.FolderPairs[1], second.Left, second.Right, second.Sync);
             await editor.SaveAsync(ct);
             await jobs.RefreshAsync(ct);
 
@@ -66,7 +66,7 @@ public sealed class JobsViewDefinitionTests
             Assert.True(await jobs.LoadSelectedDefinitionForEditingAsync(ct));
             var dialog = new JobDefinitionEditorView { DataContext = editor };
             Assert.Equal([first, second], DisplayedPairs(dialog));
-            editor.FolderPairs[0].CompareMode = "Checksum";
+            editor.FolderPairs[0].SyncMode = "OneWayRightToLeft";
             dialog.DataContext = null;
 
             Assert.True(await jobs.LoadSelectedDefinitionForEditingAsync(ct));
@@ -76,7 +76,7 @@ public sealed class JobsViewDefinitionTests
 
             var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key, ct));
             Assert.Equal(jobs.SelectedDefinition?.Id, saved.Id);
-            Assert.Equal([first, second], saved.FolderPairs.Select(pair => (pair.LeftPath, pair.RightPath, pair.CompareMode)));
+            Assert.Equal([first, second], saved.FolderPairs.Select(pair => (pair.LeftPath, pair.RightPath, pair.SyncMode)));
         });
     }
 
@@ -96,7 +96,7 @@ public sealed class JobsViewDefinitionTests
             var editor = new ProfileEditorViewModel(client);
             editor.NewProfile();
             editor.ProfileDisplayName = "Close test";
-            SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "Checksum");
+            SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "OneWayLeftToRight");
             await editor.SaveAsync(ct);
             var key = Assert.IsType<string>(editor.ProfileName);
             var original = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key, ct));
@@ -147,7 +147,7 @@ public sealed class JobsViewDefinitionTests
 
             var afterDiscard = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key, ct));
             Assert.Equal(original.Revision, afterDiscard.Revision);
-            Assert.Equal("Checksum", Assert.Single(afterDiscard.FolderPairs).CompareMode);
+            Assert.Equal("OneWayLeftToRight", Assert.Single(afterDiscard.FolderPairs).SyncMode);
 
             var reopened = new JobsListViewModel(client);
             await reopened.RefreshAsync(ct);
@@ -158,7 +158,7 @@ public sealed class JobsViewDefinitionTests
             {
                 reopenedWindow.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                Assert.Single(reopened.InlineDefinitionEditor.FolderPairs).CompareMode = "Fast";
+                Assert.Single(reopened.InlineDefinitionEditor.FolderPairs).SyncMode = "OneWayRightToLeft";
                 prompts.Clear();
                 answer = MessageBoxResult.Yes;
 
@@ -176,7 +176,7 @@ public sealed class JobsViewDefinitionTests
             }
 
             var afterSave = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key, ct));
-            Assert.Equal("Fast", Assert.Single(afterSave.FolderPairs).CompareMode);
+            Assert.Equal("OneWayRightToLeft", Assert.Single(afterSave.FolderPairs).SyncMode);
         });
     }
 
@@ -196,31 +196,33 @@ public sealed class JobsViewDefinitionTests
             ShowActivated = false
         };
 
-    private static void SetPair(EditableFolderPair pair, string left, string right, string compare)
+    private static void SetPair(EditableFolderPair pair, string left, string right, string sync)
     {
         Directory.CreateDirectory(left);
         Directory.CreateDirectory(right);
         pair.LeftPath = left;
         pair.RightPath = right;
-        pair.CompareMode = compare;
+        pair.SyncMode = sync;
     }
 
-    private static (string Left, string Right, string Compare)[] DisplayedPairs(UserControl view)
+    private static (string Left, string Right, string Sync)[] DisplayedPairs(UserControl view)
     {
         var size = new Size(1440, 1000);
         view.Measure(size);
         view.Arrange(new Rect(size));
         view.UpdateLayout();
         var grid = Assert.IsType<DataGrid>(view.FindName("FolderPairsGrid"));
+        Assert.DoesNotContain(grid.Columns, column => Equals(column.Header, "Compare"));
         return grid.Items.Cast<object>().Select(item =>
         {
             var row = Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromItem(item));
             var fields = Descendants<TextBox>(row).ToArray();
             var left = Assert.Single(fields, box => BindingOperations.GetBinding(box, TextBox.TextProperty)?.Path.Path == nameof(EditableFolderPair.LeftPath));
             var right = Assert.Single(fields, box => BindingOperations.GetBinding(box, TextBox.TextProperty)?.Path.Path == nameof(EditableFolderPair.RightPath));
-            var compare = Assert.Single(Descendants<ComboBox>(row), box =>
-                BindingOperations.GetBinding(box, ComboBox.SelectedValueProperty)?.Path.Path == nameof(EditableFolderPair.CompareMode));
-            return (left.Text, right.Text, Assert.IsType<string>(compare.SelectedValue));
+            var direction = Assert.Single(Descendants<ComboBox>(row));
+            Assert.Equal(nameof(EditableFolderPair.SyncMode),
+                BindingOperations.GetBinding(direction, ComboBox.SelectedValueProperty)?.Path.Path);
+            return (left.Text, right.Text, Assert.IsType<string>(direction.SelectedValue));
         }).ToArray();
     }
 

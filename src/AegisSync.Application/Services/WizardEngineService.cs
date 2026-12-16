@@ -93,7 +93,8 @@ public sealed class WizardEngineService
     public async Task<PlanResultDto> PlanTwoWayAsync(FolderPair pair, string? definitionId,
         string leftManifest, string rightManifest, PlanApprovalRequestDto? previous,
         WizardWorkspaceOptions workspace, CancellationToken ct,
-        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null)
+        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null,
+        DateTimeOffset? selectionStartedAt = null)
     {
         var left = await _manifestReader.ReadAsync(leftManifest, ct);
         var right = await _manifestReader.ReadAsync(rightManifest, ct);
@@ -105,15 +106,16 @@ public sealed class WizardEngineService
             if (earlier is not null && PlanExecutionAdmission.CheckRevision(earlier, previous.PlanRevision) is not null)
                 earlier = null;
         }
-        return await PlanTwoWayFromInventoriesAsync(pair, definitionId, left, right, earlier, workspace, ct, defaults, directions);
+        return await PlanTwoWayFromInventoriesAsync(pair, definitionId, left, right, earlier, workspace, ct,
+            defaults, directions, selectionStartedAt);
     }
 
     internal async Task<PlanResultDto> PlanTwoWayFromInventoriesAsync(FolderPair pair, string? definitionId,
         ManifestDocument left, ManifestDocument right, SyncPlan? earlier, WizardWorkspaceOptions workspace, CancellationToken ct,
-        DirectionalReviewDefaults? defaults, IReadOnlyList<TwoWayChoiceDto>? directions)
+        DirectionalReviewDefaults? defaults, IReadOnlyList<TwoWayChoiceDto>? directions, DateTimeOffset? selectionStartedAt)
     {
         var service = _twoWayReview ?? throw new InvalidOperationException("Two-way Review is unavailable.");
-        var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct, defaults, directions);
+        var plan = await service.PrepareAsync(pair, definitionId, left, right, earlier, ct, defaults, directions, selectionStartedAt);
         return await WriteReviewAsync(plan, workspace, ct);
     }
 

@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Proves both endpoint roots before dispatch and compares the verified result with the approved effects.
+// Verifies root identities and coordinates durable publication of the two-way baseline.
 public sealed class TwoWayRunVerification(
     ITwoWayBaselineStore store, IEndpointRunPreparationWorker worker, IEndpointManifestImporter importer,
     WizardWorkspaceOptions workspace, IFileSystem fileSystem, CreatedRootEvidence? creations = null)
@@ -9,9 +9,9 @@ public sealed class TwoWayRunVerification(
     {
         var snapshot = await store.ReadReviewAsync(job.Plan.TwoWayReview!.SnapshotId, ct);
         CheckArtifactRootOverlap(job.Plan);
-        var observations = await ObserveBothAsync(job, snapshot, settling: false, ct);
-        if (observations[0].Header.ObservedRoot != snapshot.Left.Header.ObservedRoot ||
-            observations[1].Header.ObservedRoot != snapshot.Right.Header.ObservedRoot)
+        var observations = await ObserveRootsAsync(job, snapshot, settling: false, ct);
+        if (observations[0] != snapshot.Left.Header.ObservedRoot ||
+            observations[1] != snapshot.Right.Header.ObservedRoot)
             throw new InvalidDataException("One of the two-way roots changed after Review. Select Refresh in Review before running.");
         return snapshot;
     }
@@ -32,8 +32,9 @@ public sealed class TwoWayRunVerification(
         return snapshot;
     }
 
-    public async Task<string> StageVerifiedSettlementAsync(JobHandle job, CancellationToken ct)
+    public async Task<string> StageVerifiedSettlementAsync(JobHandle job, RunReport report, CancellationToken ct)
     {
+        TwoWayBaselineBuilder.RequireVerifiedResults(job, report, ct);
         var generation = PlanRevision.GroupChildRunId(job.RunId, index: 0);
         var captured = await store.ReadReviewAsync(job.Plan.TwoWayReview!.SnapshotId, ct);
         var current = await store.ReadCurrentAsync(captured.Metadata.Binding, ct);
@@ -46,15 +47,9 @@ public sealed class TwoWayRunVerification(
         }
 
         captured = await BindCreatedRootsAsync(job, captured, ct);
-        var observed = await ObserveBothAsync(job, captured, settling: true, ct);
-        CheckExpectedResult(job.Plan, EndpointSide.Left, captured.Left, observed[0]);
-        CheckExpectedResult(job.Plan, EndpointSide.Right, captured.Right, observed[1]);
-        var metadata = captured.Metadata with
-        {
-            Id = generation, SettlementRunId = job.RunId,
-            CapturedAt = observed.Max(document => document.Footer.CompletedAt)
-        };
-        await store.SaveSettlementAsync(new(metadata, observed[0], observed[1]), ct);
+        var roots = await ObserveRootsAsync(job, captured, settling: true, ct);
+        var settled = TwoWayBaselineBuilder.Build(captured, job.Plan, generation, job.RunId, roots[0], roots[1], ct);
+        await store.SaveSettlementAsync(settled, ct);
         return generation;
     }
 
@@ -73,31 +68,27 @@ public sealed class TwoWayRunVerification(
             settled.Metadata.Binding != captured.Metadata.Binding ||
             settled.Metadata.PreviousGeneration != captured.Metadata.PreviousGeneration ||
             settled.Metadata.CompareMode != captured.Metadata.CompareMode ||
-            settled.Metadata.Defaults != captured.Metadata.Defaults)
+            settled.Metadata.Defaults != captured.Metadata.Defaults ||
+            settled.Metadata.SelectionStartedAt != captured.Metadata.SelectionStartedAt)
             throw new InvalidDataException("Stored settlement evidence does not belong to the approved run.");
     }
 
-    private Task<ManifestDocument[]> ObserveBothAsync(JobHandle job, TwoWaySnapshot snapshot, bool settling, CancellationToken ct) =>
-        Task.WhenAll(ObserveSideAsync(job, snapshot, EndpointSide.Left, settling, ct),
-            ObserveSideAsync(job, snapshot, EndpointSide.Right, settling, ct));
+    private Task<ObservedSyncRoot[]> ObserveRootsAsync(JobHandle job, TwoWaySnapshot snapshot, bool settling, CancellationToken ct) =>
+        Task.WhenAll(ObserveRootAsync(job, snapshot, EndpointSide.Left, settling, ct),
+            ObserveRootAsync(job, snapshot, EndpointSide.Right, settling, ct));
 
-    private async Task<ManifestDocument> ObserveSideAsync(
+    private async Task<ObservedSyncRoot> ObserveRootAsync(
         JobHandle job, TwoWaySnapshot snapshot, EndpointSide side, bool settling, CancellationToken ct)
     {
         var operation = TwoWayOperations.Scan(job.RunId, side, settling);
         var endpoint = ManagedEndpointRoles.ForSide(side);
         var root = TwoWayOperations.RootFor(job.Plan, side);
         var expectedOperation = PreparationRootOperation.For(operation, 0);
-        var allHashes = settling && job.Plan.CompareMode == CompareMode.Checksum;
-        var copyPaths = settling && !allHashes ? job.Plan.Actions.Where(action =>
-                PlanExecutionAdmission.IsApprovedWrite(action) &&
-                action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite &&
-                TwoWayOperations.SourceFor(job.Plan, action).Opposite() == side)
-            .Select(action => action.RelativePath.Value).ToArray() : null;
+        // Check the configured directory and volume only. Neither probe should enumerate or hash the tree.
         var request = new EndpointRunPreparationRequest(operation, endpoint, side,
             [new(snapshot.Metadata.Binding.FolderPairId, root,
                 Path.Combine(workspace.ResolveScratchFolder(), $"{operation.Value}.manifest.jsonl"), true,
-                HashRelativePaths: copyPaths, IncludeDirectories: true, TrackSyncRoot: true, ObserveRootOnly: !settling)], allHashes)
+                IncludeDirectories: true, TrackSyncRoot: true, ObserveRootOnly: true)], Hash: false)
         {
             ExecutionRunId = job.RunId
         };
@@ -116,56 +107,12 @@ public sealed class TwoWayRunVerification(
             throw new InvalidDataException("Endpoint verification returned evidence for a different operation or pair.");
 
         var document = await importer.ReadVerifiedAsync(result.Manifests[0], ct);
-        document = document with { Header = document.Header with { RootPath = result.Manifests[0].ReviewedRootPath ?? document.Header.RootPath } };
-        if (document.Header.ObservedRoot is null || document.Header.RootPath != root || document.Errors.Count != 0 ||
-            document.Footer.TotalDirectories is null || document.Header.RootObservationOnly == settling)
-            throw new InvalidDataException($"The {side} endpoint could not verify the complete root and its storage.");
-        return document;
-    }
-
-    private static void CheckExpectedResult(SyncPlan plan, EndpointSide side, ManifestDocument before, ManifestDocument after)
-    {
-        var expected = new TwoWayInventory(before, plan.CompareMode);
-        var actual = new TwoWayInventory(after, plan.CompareMode);
-        if (!EndpointSyncRoot.SameStorage(expected.Root, actual.Root) ||
-            (expected.Root.Present && actual.Root.Present && expected.Root.DirectoryIdentity != actual.Root.DirectoryIdentity))
-            throw new InvalidDataException($"The {side} root changed during the run. The verified baseline was retained.");
-
-        var copies = new HashSet<RelativeFilePath>();
-        foreach (var action in plan.Actions.Where(action => PlanExecutionAdmission.IsApprovedWrite(action) &&
-                     TwoWayOperations.SourceFor(plan, action).Opposite() == side))
-        {
-            switch (action.Type)
-            {
-                case SyncActionType.Delete:
-                    expected.Files.Remove(action.RelativePath);
-                    break;
-                case SyncActionType.CreateDirectory:
-                    expected.Directories.Add(action.RelativePath);
-                    break;
-                case SyncActionType.RemoveEmptyDirectory:
-                    expected.Directories.Remove(action.RelativePath);
-                    break;
-                case SyncActionType.CopyNew:
-                case SyncActionType.CopyOverwrite:
-                    copies.Add(action.RelativePath);
-                    expected.Files[action.RelativePath] = new ManifestFileEntry
-                    {
-                        RelativePath = action.RelativePath, SizeBytes = action.ExpectedSizeBytes!.Value,
-                        LastModifiedUtc = action.ExpectedLastModifiedUtc!.Value, Checksum = action.ExpectedChecksum,
-                        ChecksumAlgorithm = action.ExpectedChecksumAlgorithm
-                    };
-                    break;
-            }
-        }
-
-        TwoWayInventory.CheckCompatible(expected, actual);
-        if (!expected.Directories.SetEquals(actual.Directories) || expected.Files.Count != actual.Files.Count ||
-            expected.Files.Any(entry => !actual.Files.TryGetValue(entry.Key, out var file) ||
-                !TwoWayInventory.Matches(entry.Value, file, CompareMode.Fast) ||
-                ((copies.Contains(entry.Key) || plan.CompareMode == CompareMode.Checksum) &&
-                 !TwoWayInventory.Matches(entry.Value, file, CompareMode.Checksum))))
-            throw new InvalidDataException($"The verified {side} inventory differs from the approved result. Select Refresh in Review.");
+        if (document.Header.ObservedRoot is not { } observed || !document.Header.RootObservationOnly ||
+            (result.Manifests[0].ReviewedRootPath ?? document.Header.RootPath) != root ||
+            document.Errors.Count != 0 || document.Entries.Count != 0 || document.Directories.Count != 0 ||
+            document.Footer.TotalFiles != 0 || document.Footer.TotalErrors != 0 || document.Footer.TotalDirectories != 0)
+            throw new InvalidDataException($"The {side} endpoint could not verify the configured root and its storage.");
+        return observed;
     }
 
     private void CheckArtifactRootOverlap(SyncPlan plan)

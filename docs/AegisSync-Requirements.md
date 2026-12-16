@@ -99,7 +99,11 @@ Verified one-way copies shall retain the observed volume and directory IDs of bo
 folders when available. With a matching pair of folder IDs, confirmed absence on one side,
 and an unchanged surviving copy, Review shall propose a file removal for approval.
 Subsequent runs shall compare each side to its recorded state, expose conflicts and removals, and
-advance the baseline only after verified settlement. A pair without checksum evidence shall start
+advance the baseline only after verified settlement. The Orchestrator shall preserve the start
+time of the selection scan and derive the next baseline from the reviewed inventories and verified
+action results. Completion shall check the identity of each root without scanning its contents again.
+Unchanged and explicitly skipped items retain the per-side observations used in Review.
+A pair without checksum evidence shall start
 a fresh comparison when switching to Checksum. Unavailable or unreadable storage shall block
 the affected two-way run.
 
@@ -114,9 +118,9 @@ can become copy, overwrite, or removal actions.
 
 ### FR-011 - Verification modes
 
-Default verification shall verify modified and new files by checksum. `Run with deep verify` shall
-be explicit and shall prepare the selected named job with checksum compare for every enabled folder
-pair.
+The receiving endpoint shall verify every transferred file by checksum before finalization.
+In Jobs, `Run` shall prepare every enabled pair using Fast comparison. `Run with deep verify`
+shall prepare every enabled pair using Checksum comparison.
 
 ### FR-012 - Preflight stage
 
@@ -198,8 +202,8 @@ Modified and new files shall be checksum-verified by default.
 
 ### FR-029 - Run with deep verify
 
-Run with deep verify shall override the selected job's compare settings to checksum for the
-current preparation only. It shall not mutate either side during preparation or plan review. If the
+The selected comparison shall apply to the current run and its Review refreshes without changing
+the saved job. Neither action shall mutate either side during preparation or plan review. If the
 checksum review produces actions, the operator may approve and run the resulting normal sync plan.
 
 ### FR-030 - Checksum mismatch reporting

@@ -124,12 +124,18 @@ source proof, and directory or removal outcome to its recorded action and endpoi
 resume, and cancel address the saved operation routes even when the Orchestrator has restarted.
 Completed rows retain their outcomes and a resumed request uses the original signed batch.
 
-After all actions succeed, both endpoints verify the resulting inventories. The Orchestrator
-retains the previous generation when the inventories differ from the approved result. When they
-match, it stages the verified snapshot and writes completion intent with the generation ID. It
-then publishes the snapshot against the expected previous generation before reporting terminal
-success. Recovery repeats publication from the same staged snapshot and completion revision
-after an interruption. If the generation already belongs to that run, publication is idempotent.
+After all approved actions succeed, the Orchestrator checks their journaled outcomes against the
+plan, including matching SHA-256 evidence for copies and file removals. Each endpoint confirms
+the identity and presence of its configured root without listing or hashing files. A root created
+by the job must match its recorded creation identity. A removed root must be absent.
+
+The Orchestrator updates the reviewed inventories with finalized copies, removals and directory
+changes. Skipped and untouched paths keep their original observations. An unrelated edit during
+the run can therefore surface in the next comparison. The Orchestrator stages this baseline,
+writes completion intent with the generation ID and publishes against the expected previous
+generation before reporting terminal success. Recovery repeats publication from the same staged
+snapshot and completion revision after an interruption. If the generation already belongs to that
+run, publication is idempotent.
 Failed or cancelled runs retain the previous generation.
 
 Deploy matching Orchestrator and endpoint builds for schema 3 work. When rolling back, settle
