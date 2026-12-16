@@ -74,9 +74,9 @@ Default verification covers modified and new files.
 
 ### BR-VERIFY-003 - Run with deep verify scope
 
-Run with deep verify is explicit and prepares every enabled folder pair with checksum compare for
-the current run only. It uses the normal plan review and execution gates before any repair actions
-can mutate a destination.
+In Jobs, Run selects Fast and Run with deep verify selects Checksum for all enabled pairs.
+Refresh keeps the current run's mode. Both choices require the same review, approval and
+transfer verification. The saved profile's comparison field does not govern these desktop actions.
 
 ### BR-VERIFY-004 - Copied payloads require source and destination proof
 
@@ -156,8 +156,11 @@ an explicit removal of the counterpart. A proposed deletion can be changed to a 
 ### BR-TWOWAY-004 - Baseline updates only after verified success
 
 The Orchestrator publishes a new generation only when the approved pair settles with verified
-endpoint evidence. Failed or cancelled runs retain the previous generation. A missing reachable
-configured directory can be removed or recreated through reviewed actions while the pair remains saved.
+endpoint evidence. It applies finalized copies, removals and directory changes to the selection
+inventories. It retains each side's original observations for other items, so a later comparison
+can detect edits during Review or execution. Failed or cancelled runs retain the previous generation.
+A missing reachable configured directory can be removed or recreated through reviewed actions
+while the pair remains saved.
 
 ## Job and service rules
 

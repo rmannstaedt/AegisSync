@@ -2,6 +2,28 @@
 
 ## Current Objective
 
+### 2026-12-16 · Two-way completion without a second tree scan
+
+Fast and deep runs preserve the initial selection time and apply verified results to the Review
+inventories. The final probes check only the roots. Unrelated edits remain for the next comparison.
+[Recovery](../../docs/AegisSync-ResumeRecoveryDesign.md#two-way-settlement-and-recovery) reuses the
+staged generation. The updated User Manual explains the timing on page 8.
+
+The Release build passed with zero warnings and errors. All 1,359 tests passed with no skips.
+Results are under `artifacts/job-comparison/baseline-full/`. Use a clean 0.98 beta installer built from
+the revision containing both the Run button and baseline changes. Installed-service and two-host acceptance remain pending.
+
+### 2026-12-16 · Comparison for named desktop jobs
+
+The Jobs pane and job editor no longer offer a Compare column. Run uses Fast, and Run with deep
+verify uses Checksum for the whole run, including Refresh. Transfer checks and reviewed removal
+checks remain mandatory. A deep two-way comparison after Fast asks for a decision on differences
+when there is no checksum baseline. See the [User Manual](../../docs/AegisSync-UserManual.md#choose-a-comparison).
+
+The Release build passed with zero warnings and errors. All 1,353 tests passed with no skips,
+including the new two-way case and WPF tests. Results are in `artifacts/job-comparison/release-2/`.
+The installer built for the mirror recovery fix predates these changes and the updated guides.
+
 ### 2026-12-16 · Mirror recovery before installation
 
 The intermittent right-to-left failure led to a reproducible race in both directions. The receiving

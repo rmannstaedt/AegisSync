@@ -3,16 +3,18 @@ namespace AegisSync.Presentation.Tests;
 // Verifies new job wizard view model behavior against its callers' expectations.
 public sealed class NewJobWizardViewModelTests
 {
-    [Fact]
-    public async Task TwoWayReviewRequiresResolutionAndRescanUsesCorrectedRootsAtTheRequestedChecksumMode()
+    [Theory]
+    [InlineData("Fast", "Checksum")]
+    [InlineData("Checksum", "Fast")]
+    public async Task TwoWayReviewRequiresResolutionAndRefreshKeepsTheRunMode(string savedMode, string runMode)
     {
         var client = new FakeOrchestratorControlClient();
-        var pair = Pair("two-way", "Music", @"D:\Music", @"H:\Music") with { SyncMode = "TwoWay", CompareMode = "Fast" };
+        var pair = Pair("two-way", "Music", @"D:\Music", @"H:\Music") with { SyncMode = "TwoWay", CompareMode = savedMode };
         client.ProfilesByName["backup"] = new ProfileDto("1", "p1", "Backup", [pair], []);
         var conflict = new PlanActionDto("act-conflict", "song.flac", "Conflict", "SyncConflict", 10,
             ExpectedDestinationSizeBytes: 10, Message: "Both sides changed.", NeedsResolution: true);
         var initial = new PlanResultDto(@"C:\scratch\initial.plan.json", pair.LeftPath, pair.RightPath,
-            "TwoWay", "Checksum", 1, 0, 0, 1, 0, [conflict], PlanRevision: "initial");
+            "TwoWay", runMode, 1, 0, 0, 1, 0, [conflict], PlanRevision: "initial");
         var resolved = initial with
         {
             PlanPath = @"C:\scratch\resolved.plan.json",
@@ -29,7 +31,12 @@ public sealed class NewJobWizardViewModelTests
         };
         client.SavePlanApprovalRevision = _ => resolved;
         var vm = new NewJobWizardViewModel(client);
-        await vm.StartRunFromProfileWithDeepVerifyAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1));
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        if (runMode == "Checksum")
+            await vm.StartRunFromProfileWithDeepVerifyAsync(summary);
+        else
+            await vm.StartRunFromProfileAsync(summary);
+        Assert.Equal(runMode, Assert.Single(Assert.Single(client.RunPreparationCalls).FolderPairs).CompareMode);
         Assert.True(vm.CanChangeReviewActions);
         Assert.True(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
@@ -56,7 +63,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(rescanned.PreviousTwoWayReviews!);
         var rescannedPair = Assert.Single(rescanned.FolderPairs);
         Assert.Equal(correctedRoot, rescannedPair.RightPath);
-        Assert.Equal("Checksum", rescannedPair.CompareMode);
+        Assert.Equal(runMode, rescannedPair.CompareMode);
         Assert.Equal(correctedRoot, Assert.Single(vm.PlanReviewStep.Review.Plans).Plan.RightRoot);
         Assert.False(vm.CanSubmit);
     }
@@ -859,7 +866,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task StartRunFromProfileWithDeepVerify_PreparesEveryFolderPairAsChecksumWithoutSavingProfile()
+    public async Task NamedJob_RunButtonsSelectComparisonForEveryPairWithoutChangingTheSavedProfile()
     {
         var client = new FakeOrchestratorControlClient();
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
@@ -868,7 +875,7 @@ public sealed class NewJobWizardViewModelTests
             FolderPairs:
             [
                 Pair("photos", "Photos", @"D:\Photos", @"H:\Photos") with { CompareMode = "Fast" },
-                Pair("large", "Large files", @"D:\Large", @"H:\Large") with { CompareMode = "Fast" }
+                Pair("large", "Large files", @"D:\Large", @"H:\Large") with { CompareMode = "Checksum" }
             ],
             Endpoints: []);
 
@@ -878,8 +885,12 @@ public sealed class NewJobWizardViewModelTests
 
         var preparation = Assert.Single(client.RunPreparationCalls);
         Assert.Equal(["Checksum", "Checksum"], preparation.FolderPairs.Select(pair => pair.CompareMode).ToArray());
+        await vm.StartRunFromProfileAsync(summary);
+        Assert.Equal(2, client.RunPreparationCalls.Count);
+        Assert.Equal(["Fast", "Fast"], client.RunPreparationCalls.Last().FolderPairs.Select(pair => pair.CompareMode));
+        Assert.All(vm.PairsStep.ToPairs(), pair => Assert.Equal(CompareMode.Fast, pair.CompareMode));
         Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[0].CompareMode);
-        Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[1].CompareMode);
+        Assert.Equal("Checksum", client.ProfilesByName["backup"].FolderPairs[1].CompareMode);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
     }

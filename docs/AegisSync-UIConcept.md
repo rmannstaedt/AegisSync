@@ -55,8 +55,8 @@ the primary WPF flow. Pressing `Run` submits the reviewed plan artifacts to the 
 navigates to the retained review plan for the submitted run, where the planned actions remain
 visible while per-action state updates.
 
-`Run with deep verify` follows the same flow, but overrides all enabled folder pairs to checksum
-compare for that preparation only. The saved named job definition is not modified by this override.
+In Jobs, `Run` selects Fast and `Run with deep verify` selects Checksum for every enabled
+pair. Refresh retains the choice for that run. Both paths verify every transfer using SHA-256.
 
 The focused run shell treats the main window title-bar close button as navigation back to Jobs
 while the user is in Prepare run, Plan review, or a retained submitted-run view. This

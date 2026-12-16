@@ -866,7 +866,7 @@ public sealed class JobsListViewModelTests
         Assert.Equal("pair-1", pair.Id);
         Assert.Equal("Pair 1", pair.DisplayName);
         Assert.Equal("OneWayLeftToRight", pair.SyncMode);
-        Assert.Equal("Checksum", pair.CompareMode);
+        Assert.Equal("Fast", pair.CompareMode);
         Assert.Equal("", pair.LeftPath);
         Assert.Equal("", pair.RightPath);
         Assert.False(editor.CanSave);
@@ -1076,7 +1076,7 @@ public sealed class JobsListViewModelTests
         var first = Assert.Single(editor.FolderPairs);
         first.LeftPath = @"D:\New-A";
         first.RightPath = @"H:\New-A";
-        first.CompareMode = "Fast";
+        first.SyncMode = "OneWayRightToLeft";
         editor.AddPair();
         var second = editor.FolderPairs[1];
         second.LeftPath = @"D:\New-B";
@@ -1088,7 +1088,7 @@ public sealed class JobsListViewModelTests
         Assert.Equal(key, vm.SelectedDefinition?.Key);
         Assert.NotEqual("deleted-definition", vm.SelectedDefinition?.Id);
         Assert.Equal([@"D:\New-A", @"D:\New-B"], vm.InlineDefinitionEditor.FolderPairs.Select(pair => pair.LeftPath));
-        Assert.Equal(["Fast", "Checksum"], vm.InlineDefinitionEditor.FolderPairs.Select(pair => pair.CompareMode));
+        Assert.Equal(["OneWayRightToLeft", "OneWayLeftToRight"], vm.InlineDefinitionEditor.FolderPairs.Select(pair => pair.SyncMode));
         Assert.False(vm.HasUnsavedInlineDefinitionChanges);
         Assert.Null(vm.CurrentJobActionErrorMessage);
 
@@ -1097,7 +1097,7 @@ public sealed class JobsListViewModelTests
         Assert.Single(client.SaveProfileCalls);
         var persisted = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key));
         Assert.Equal([@"H:\New-A", @"H:\New-B"], persisted.FolderPairs.Select(pair => pair.RightPath));
-        Assert.Equal(["Fast", "Checksum"], persisted.FolderPairs.Select(pair => pair.CompareMode));
+        Assert.Equal(["OneWayRightToLeft", "OneWayLeftToRight"], persisted.FolderPairs.Select(pair => pair.SyncMode));
     }
 
     [Fact]

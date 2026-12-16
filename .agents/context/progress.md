@@ -1,8 +1,13 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-15
+Updated: 2026-12-16
 
 ## Current state
+
+On 16 December the desktop Run buttons took over comparison selection for the whole job.
+Both modes now build two-way baselines from selection inventories and verified action results.
+The Release build and all 1,359 tests passed, including desktop, performance and extended disk
+tests. Two-host acceptance with the updated 0.98 beta installer remains pending.
 
 AegisSync is centered on:
 

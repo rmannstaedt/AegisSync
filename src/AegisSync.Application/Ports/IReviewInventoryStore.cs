@@ -1,7 +1,8 @@
 namespace AegisSync.Application;
 
 // Associates an ordinary plan revision with the trusted imports that produced it.
-public sealed record ReviewInventory(FolderPair Pair, string LeftManifest, string RightManifest);
+public sealed record ReviewInventory(FolderPair Pair, string LeftManifest, string RightManifest,
+    DateTimeOffset? SelectionStartedAt = null);
 
 public interface IReviewInventoryStore
 {

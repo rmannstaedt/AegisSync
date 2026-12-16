@@ -47,7 +47,8 @@ Confirming deletion also discards that job's unsaved folder-pair edits in the Jo
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
-The UI lists folder pairs with left path, right path, sync direction, and compare mode. Internal keys and storage names are not primary user-facing fields.
+The Jobs pane and job editor show the left and right paths, sync direction and removal scope.
+The operator chooses the comparison when starting the job. Internal keys and storage names are not primary user-facing fields.
 
 The saved order is used for display. The services determine scan and execution order using
 storage availability and safety constraints. Independent pairs can advance concurrently.
@@ -292,13 +293,10 @@ or ambiguous definition stops preparation. The operator must review a new plan b
 **Review plan** continues to display the retained snapshot. Destination free space covers approved
 receiving volumes. Jobs without destination changes have no receiver to display.
 
-The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
-preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
-or submit directly without an approved plan.
-
-The Jobs page may also provide `Run with deep verify`. This starts the same mandatory
-preflight/compare/plan-review flow, but overrides every enabled folder pair's compare mode to
-checksum for that preparation only. The saved job definition is not changed by this override.
+On the Jobs page, `Run` selects Fast comparison and `Run with deep verify` selects Checksum
+comparison for every enabled pair. Button tooltips explain both choices and the mandatory SHA-256
+transfer check. Refresh keeps the selected mode. Neither button saves that choice to the job.
+Both start preflight, comparison and mandatory Review. Only Run in Review authorizes changes.
 
 ## Progress and status behaviour
 

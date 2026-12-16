@@ -20,7 +20,9 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Profile and folder-pair behaviour
 
 - Profile edits should not be silently lost.
-- Folder pairs should show enabled state, left/right paths, direction, compare mode, and verification mode.
+- Show left and right paths, direction and removal scope in Jobs and the job editor.
+- The Run buttons select comparison for all enabled pairs. Refresh keeps that choice.
+- Every transfer requires SHA-256 verification.
 - Direction must be clear for one-way sync.
 
 ## Plan review behaviour

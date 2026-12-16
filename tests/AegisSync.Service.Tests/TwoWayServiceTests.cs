@@ -47,6 +47,38 @@ public sealed class TwoWayServiceTests
     }
 
     [Fact]
+    public async Task FastRunOfChecksumProfile_DeepComparisonRequiresAChoiceForAnInvisibleEdit()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        await using var host = await StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var saved = await SavePairAsync(host, roots.Root, ct);
+        await PutBothAsync(saved, "notes.txt", "draft", ct);
+        var left = Path.Combine(saved.LeftPath, "notes.txt");
+        var right = Path.Combine(saved.RightPath, "notes.txt");
+        var timestamp = File.GetLastWriteTimeUtc(left);
+        File.SetLastWriteTimeUtc(right, timestamp);
+
+        var fast = NewPair(roots.Root, saved.Id, CompareMode.Fast);
+        var initial = await PrepareAsync(client, fast, ct);
+        Assert.Empty(initial.Actions);
+        var report = await RunAsync(host, client, fast, initial, ct);
+        AssertCompleted(report);
+        Assert.Equal("Fast", report.GetProperty("compareMode").GetString());
+
+        await File.WriteAllTextAsync(right, "edits", ct);
+        File.SetLastWriteTimeUtc(right, timestamp);
+        Assert.Empty((await PrepareAsync(client, fast, ct)).Actions);
+        var deep = await PrepareAsync(client, saved, ct);
+        Assert.True(deep.IsInitialTwoWayComparison);
+        Assert.True(Assert.Single(deep.Actions).NeedsResolution);
+        Assert.Equal("draft", await File.ReadAllTextAsync(left, ct));
+        Assert.Equal("edits", await File.ReadAllTextAsync(right, ct));
+    }
+
+    [Fact]
     public async Task DeepCompareOfALegacyFastJobWithADormantMirrorSettingCapturesANewChecksumBaseline()
     {
         using var limit = Deadline();
@@ -148,6 +180,81 @@ public sealed class TwoWayServiceTests
         Assert.Empty(Directory.GetFileSystemEntries(pair.RightPath));
     }
 
+    public enum EditPoint { DuringReview, AfterCopy, BeforePublication }
+
+    [Theory]
+    [InlineData(CompareMode.Fast, EditPoint.DuringReview)]
+    [InlineData(CompareMode.Fast, EditPoint.AfterCopy)]
+    [InlineData(CompareMode.Fast, EditPoint.BeforePublication)]
+    [InlineData(CompareMode.Checksum, EditPoint.DuringReview)]
+    [InlineData(CompareMode.Checksum, EditPoint.AfterCopy)]
+    [InlineData(CompareMode.Checksum, EditPoint.BeforePublication)]
+    public async Task BaselinePreservesTheReviewedVersionOfAnUnrelatedFile(CompareMode mode, EditPoint when)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        PublicationInterruptingStore? store = null;
+        await using var host = await StartAsync(real => store = new(real));
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "tracked.txt", "same", ct);
+        AssertCompleted(await RunAsync(host, client, pair, await PrepareAsync(client, pair, ct), ct));
+        await PutAsync(pair.LeftPath, "transfer.txt", "payload", ct);
+        var started = DateTimeOffset.UtcNow;
+        var plan = await PrepareAsync(client, pair, ct);
+        Assert.Equal("transfer.txt", Assert.Single(plan.Actions).RelativePath);
+        var prepared = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath, ct);
+        var baselines = new FileTwoWayBaselineStore(host.JobsRoot);
+        var review = await baselines.ReadReviewAsync(prepared.TwoWayReview!.SnapshotId, ct);
+        Assert.InRange(review.Metadata.SelectionStartedAt!.Value, started, review.Left.Header.ScannedAt);
+        var survivor = Path.Combine(pair.RightPath, "tracked.txt");
+        void Edit()
+        {
+            File.WriteAllText(survivor, "edit");
+            // Only a checksum can distinguish the edit in the deep run.
+            File.SetLastWriteTimeUtc(survivor, (mode == CompareMode.Fast ? Stamp.AddMinutes(1) : Stamp).UtcDateTime);
+        }
+
+        switch (when)
+        {
+            case EditPoint.DuringReview: Edit(); break;
+            case EditPoint.AfterCopy: store!.BeforeSettlement = Edit; break;
+            case EditPoint.BeforePublication: store!.BeforePublication = Edit; break;
+        }
+
+        var result = await RunAsync(host, client, pair, plan, ct);
+        AssertCompleted(result);
+        Assert.Equal("payload", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "transfer.txt"), ct));
+        Assert.Equal("edit", await File.ReadAllTextAsync(survivor, ct));
+        var baseline = await baselines.ReadCurrentAsync(review.Metadata.Binding, ct);
+        Assert.NotNull(baseline);
+        Assert.Equal(result.GetProperty("baselineGeneration").GetString(), baseline.Metadata.Id);
+        Assert.Equal(review.Metadata.SelectionStartedAt, baseline.Metadata.SelectionStartedAt);
+        Assert.Equal(Assert.Single(review.Right.Entries),
+            Assert.Single(baseline.Right.Entries, entry => entry.RelativePath.Value == "tracked.txt"));
+        var transferred = Assert.Single(review.Left.Entries, entry => entry.RelativePath.Value == "transfer.txt");
+        Assert.NotNull(transferred.Checksum);
+        Assert.Contains(transferred, baseline.Right.Entries);
+        foreach (var side in new[] { EndpointSide.Left, EndpointSide.Right })
+        {
+            var operation = TwoWayOperations.Scan(baseline.Metadata.SettlementRunId!, side, settling: true);
+            var spool = host.EndpointJobRoots[ManagedEndpointRoles.ForSide(side).Value];
+            var path = EndpointJobLayout.CompletedEndpointWorkManifestPath(spool, PreparationRootOperation.For(operation, 0).Value);
+            var probe = await new JsonlManifestReader().ReadAsync(path, ct);
+            Assert.True(probe.Header.RootObservationOnly);
+            Assert.Empty(probe.Entries);
+            Assert.Empty(probe.Directories);
+        }
+
+        // A subsequent deletion on the left must conflict with the unreviewed edit on the right.
+        File.Delete(Path.Combine(pair.LeftPath, "tracked.txt"));
+        var next = await PrepareAsync(client, pair, ct);
+        Assert.False(next.IsInitialTwoWayComparison);
+        Assert.True(Assert.Single(next.Actions, row => row.RelativePath == "tracked.txt").NeedsResolution);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -224,6 +331,15 @@ public sealed class TwoWayServiceTests
         var manifests = new JsonlManifestReader();
         var verification = new TwoWayRunVerification(new FileTwoWayBaselineStore(host.JobsRoot), new NoNewVerification(),
             new EndpointManifestImporter(manifests, new JsonlManifestWriter(), fs, workspace, clock), workspace, fs);
+        // Even a previously staged baseline cannot substitute for a missing finalization checksum.
+        var job = await host.JobStore.LoadJobAsync(submitted.RunId, ct);
+        var report = await new ReportBuilder(clock).BuildAsync(job, ct);
+        var incomplete = report with { Actions = [Assert.Single(report.Actions) with { ActualChecksum = null }] };
+        var rejected = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            verification.StageVerifiedSettlementAsync(job, incomplete, ct));
+        Assert.Contains("checksum proof", rejected.Message);
+        Assert.Contains(earlier, await File.ReadAllTextAsync(pointer, ct));
+
         var recovery = new OrchestratorJobRecoveryService(host.JobStore, new NoNewVerification(),
             new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools),
             clock, new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(), twoWayVerification: verification);
@@ -349,8 +465,12 @@ public sealed class TwoWayServiceTests
         }
         public Task SaveSettlementAsync(TwoWaySnapshot snapshot, CancellationToken ct) => real.SaveSettlementAsync(snapshot, ct);
 
+        public Action? BeforePublication { get; set; }
         public Task PublishAsync(TwoWaySnapshot settled, CancellationToken ct)
         {
+            var callback = BeforePublication;
+            BeforePublication = null;
+            callback?.Invoke();
             if (Volatile.Read(ref _stopped) == 0)
                 return real.PublishAsync(settled, ct);
             PublicationAttempted.TrySetResult();

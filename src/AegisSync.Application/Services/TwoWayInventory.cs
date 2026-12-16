@@ -34,6 +34,11 @@ internal sealed class TwoWayInventory
                 throw Collision(file.RelativePath);
         }
 
+        RequireParents();
+    }
+
+    public void RequireParents()
+    {
         foreach (var path in Files.Keys.Concat(Directories).Where(path => path != RelativeFilePath.ConfiguredRoot))
         {
             var parent = ParentOf(path)!;

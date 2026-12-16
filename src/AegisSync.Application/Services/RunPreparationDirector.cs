@@ -66,7 +66,7 @@ public sealed class RunPreparationDirector
             CompleteProofsAsync(EndpointSide.Right, right, rightInventory, leftInventory));
 
         return await _wizardEngine.PlanTwoWayFromInventoriesAsync(pair, plan.JobDefinitionId, completed[0], completed[1], earlier: null,
-            workspace, ct, new(plan.SyncMode, DeletePolicy.Delete), request.TwoWayChoices);
+            workspace, ct, new(plan.SyncMode, DeletePolicy.Delete), request.TwoWayChoices, evidence.SelectionStartedAt);
 
         async Task<ManifestDocument> CompleteProofsAsync(
             EndpointSide side, ManifestDocument original, TwoWayInventory current, TwoWayInventory other)
@@ -165,7 +165,9 @@ public sealed class RunPreparationDirector
             runId,
             endpointRequests.Count,
             overall.ElapsedMilliseconds);
-        var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
+        // Later selective hash passes may replace either manifest. Keep the original selection time.
+        var selectionStartedAt = _clock.UtcNow;
+        var snapshot = new SnapshotTracker(runId, pairs.Length, selectionStartedAt, endpointRequests);
         progress?.Report(snapshot.Build("Running"));
 
         var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
@@ -228,7 +230,7 @@ public sealed class RunPreparationDirector
             try
             {
                 var plan = await BuildPlanAsync(
-                    preparation, pairImports, operationWorkspace, request.JobDefinitionId,
+                    preparation, pairImports, operationWorkspace, request.JobDefinitionId, selectionStartedAt,
                     operationCancellationToken);
                 _logger.LogInformation(
                     "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
@@ -620,6 +622,7 @@ public sealed class RunPreparationDirector
         IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
         WizardWorkspaceOptions workspace,
         string? jobDefinitionId,
+        DateTimeOffset selectionStartedAt,
         CancellationToken cancellationToken)
     {
         var pair = preparation.Pair;
@@ -628,7 +631,7 @@ public sealed class RunPreparationDirector
         if (pair.SyncMode == SyncMode.TwoWay)
             return await _wizardEngine.PlanTwoWayAsync(pair, jobDefinitionId, left.ImportedManifestPath,
                 right.ImportedManifestPath, preparation.PreviousReview, workspace, cancellationToken,
-                preparation.Defaults, preparation.Directions);
+                preparation.Defaults, preparation.Directions, selectionStartedAt);
         var plan = await _wizardEngine.PlanAsync(
             new PlanRequestDto(
                 left.ImportedManifestPath,
@@ -642,7 +645,7 @@ public sealed class RunPreparationDirector
             requireTrackedSource: preparation.RetainReviewInventory);
         if (preparation.RetainReviewInventory)
             await _reviewInventories!.SaveAsync(plan.PlanPath, plan.PlanRevision!,
-                new(pair, left.ImportedManifestPath, right.ImportedManifestPath), cancellationToken);
+                new(pair, left.ImportedManifestPath, right.ImportedManifestPath, selectionStartedAt), cancellationToken);
         return plan;
     }
 

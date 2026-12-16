@@ -468,13 +468,13 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button AutomationProperties.AutomationId="Jobs.Run"
                                 Content="Run" Command="{Binding RunCommand}"
-                                ToolTip="Prepare a review plan for this job, then run the approved actions through the orchestrator. No files are changed until the plan is approved."
+                                ToolTip="Compare size and modification time for all enabled pairs. Review changes before approval. Every transfer is verified with SHA-256."
                                 ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.RunWithDeepVerify"
                                 Content="Run with deep verify" Command="{Binding RunWithDeepVerifyCommand}"
-                                ToolTip="Prepare this job with checksum compare for every enabled folder pair, then show the normal review plan before any files are changed."
+                                ToolTip="Compare file contents using SHA-256 for all enabled pairs, even when size and time match. Review changes before approval. Every transfer is verified with SHA-256."
                                 ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Padding="10,3" />
@@ -674,18 +674,6 @@
                                                     Command="{Binding DataContext.InlineDefinitionEditor.PickRightForPairCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                                                     CommandParameter="{Binding}" />
                                         </Grid>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Compare" Width="95">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding DataContext.InlineDefinitionEditor.CompareModeOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                                  DisplayMemberPath="Label"
-                                                  SelectedValuePath="Value"
-                                                  SelectedValue="{Binding CompareMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                  DropDownOpened="OnInlineComboBoxDropDownOpened"
-                                                  DropDownClosed="OnInlineComboBoxDropDownClosed" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

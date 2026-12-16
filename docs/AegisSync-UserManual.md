@@ -1,6 +1,6 @@
 # AegisSync User Manual
 
-**0.98 beta** | Windows x64 | 15 December 2026
+**0.98 beta** | Windows x64 | 16 December 2026
 
 Use this manual at the control computer to set up a job, decide which files should change and check the result. For a first run, start with two empty practice folders and a copy of one small file.
 
@@ -21,9 +21,8 @@ The desktop app controls work done by Windows services. Ask your administrator f
 | Left | `\\FIREBIRD\SyncData\Left` |
 | Sync mode | Left to right |
 | Right | `\\AEGIS\SyncData\Right` |
-| Compare | Checksum |
 
-![A new Practice copy job with a green arrow pointing right, Checksum selected and Right-only under Removals.](screenshots/0.98-beta/job-editor.png)
+![A new Practice copy job with a green arrow pointing right and Right-only under Removals.](screenshots/0.98-beta/job-editor.png)
 
 **Right-only** means a future run could remove files found only on the right. Check that the right folder is empty for this exercise. After saving, select **Practice copy** in **Named jobs**.
 
@@ -72,15 +71,18 @@ A job saves instructions. A run records one attempt to carry them out. A folder 
 
 ## Choose a comparison
 
-Comparison finds possible work. Verification checks the content actually transferred. Choosing a faster comparison leaves the copy verification step in place.
+Choose how to find differences when you start the job. The choice applies to every enabled pair and stays in effect when you select **Refresh** in Review. Both buttons take you to Review before anything changes.
 
 | Choice | How to use it |
 | --- | --- |
-| **Fast** | Compares size and modification time when only metadata is available. Suitable when those values reliably reflect changes. Identical size and time can hide a content change. |
-| **Checksum** | Compares content when needed. One-way comparison hashes same-size counterparts and obtains evidence for removals. Two-way Checksum captures the full file inventory. |
-| **Run with deep verify** | In Jobs, prepares this run using Checksum for every enabled pair. It leaves the saved comparison options unchanged and still takes you to Review. |
+| **Run** | Uses Fast comparison. A file with the same size and modification time can be skipped even if its contents changed. |
+| **Run with deep verify** | Uses Checksum comparison. One-way jobs hash same-size counterparts. Two-way jobs hash the full inventory. |
 
 Files with matching sizes and matching content hashes need no copy just because their times differ. Missing files and different sizes can establish a difference without reading both files in full.
+
+**Every transfer is verified with SHA-256.** The receiver checks the temporary file before putting it in place.
+
+**Removals get a separate check.** Even on a Fast run, AegisSync records a checksum for each file proposed for removal. If someone replaces it with different content after Review, AegisSync stops that removal and leaves the replacement in place.
 
 ### Read the preparation result
 
@@ -134,11 +136,15 @@ Check for one new copy and no removals. Choose **Run** only if you want to make 
 
 ## Resolve two-way differences
 
-A **baseline** records both sides after a verified run. It distinguishes a new file from one deleted on the other side. Keep backups for the actual contents.
+A **baseline** records what the scan found on each side, updated with the changes AegisSync verified. It distinguishes a new file from a deletion. Keep backups for the actual contents.
 
 ### Establish the first baseline
 
-Select **Synchronise**, save the job and choose **Run**. Decide which side should supply each difference. If the trees match, approve the baseline run when offered. It records the starting point without copying files. Switching from Fast to Checksum may require a fresh comparison.
+Select **Synchronise**, save the job and choose **Run**. Decide which side should supply each difference. If the trees match, approve the baseline run to record the starting point without copying files.
+
+After a Fast run, **Run with deep verify** starts a fresh comparison. The previous size and date alone cannot identify which version changed. Check both versions before choosing a direction.
+
+AegisSync checks both folder roots at completion without scanning the files again. If someone edits an unrelated file during Review or a transfer, the next comparison can pick up that edit.
 
 ![The question marks on notes.txt show an unresolved conflict. Run stays disabled.](screenshots/0.98-beta/review-conflict.png)
 

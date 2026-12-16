@@ -109,7 +109,7 @@ See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026
 
 **Status** Implemented. Live two-host acceptance is pending.
 
-The first comparison captures both sides of a two-way pair using the pair's Fast or Checksum setting.
+The first comparison captures both sides of a two-way pair using the run's Fast or Checksum selection.
 Review shows differences, supports choices at folder and file level, and offers **Refresh**. All conflicts
 must be resolved before the run can start. Switching a Fast pair to Checksum without a valid checksum
 baseline starts a fresh baseline comparison. See the
@@ -129,7 +129,8 @@ for removal. Review lists file deletions individually and lets the operator chan
 back to the missing side. Preserve folders with surviving files. Retain the saved pair when the approved
 run leaves both folders absent. If either folder reappears, plan creation of its missing counterpart for
 approval. Renames appear as deletion and addition in the first release. Successful copies, removals,
-and directory changes settle into one new verified baseline for the pair.
+and directory changes update the selection inventories to form the next baseline. At completion
+the endpoints check the roots without scanning the trees again.
 See the [live acceptance instructions](../.agents/implementation-plans/completed/2026-12-14-two-way-sync.md#final-user-test-instructions).
 
 ### Phase 14 - Operational hardening
@@ -226,6 +227,9 @@ Work:
 
 ## Backlog
 
+- Add two right-click actions for files in the Review pane, using the side clicked (left or right).
+  - **Open file** opens the file in its default application.
+  - **Open File Explorer to filepath** opens the containing folder with the file selected.
 - Revisit whether independent, approved changes can run while other conflicts remain unresolved.
 - Add positive and negative file lists with wildcard patterns. With a positive list configured, sync
   only matching files. Always exclude files that match the negative list.

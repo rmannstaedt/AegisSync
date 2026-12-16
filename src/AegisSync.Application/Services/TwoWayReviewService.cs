@@ -7,7 +7,8 @@ public sealed class TwoWayReviewService(
 {
     public async Task<SyncPlan> PrepareAsync(FolderPair pair, string? definitionId,
         ManifestDocument left, ManifestDocument right, SyncPlan? previousReview, CancellationToken ct,
-        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null)
+        DirectionalReviewDefaults? defaults = null, IReadOnlyList<TwoWayChoiceDto>? directions = null,
+        DateTimeOffset? selectionStartedAt = null)
     {
         if (string.IsNullOrWhiteSpace(definitionId))
             throw new WizardEngineValidationException("two-way-job-required", "Save the job before preparing a two-way folder pair.");
@@ -27,7 +28,8 @@ public sealed class TwoWayReviewService(
         // reviews still reconstruct their original actions, including after an upgrade.
         var snapshot = new TwoWaySnapshot(
             new(TwoWaySnapshotMetadata.CurrentVersion, Guid.CreateVersion7(capturedAt).ToString("N"), head?.Metadata.Id,
-                SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults),
+                SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults,
+                selectionStartedAt ?? (left.Header.ScannedAt < right.Header.ScannedAt ? left.Header.ScannedAt : right.Header.ScannedAt)),
             left, right);
         var usable = UsableBaseline(snapshot, head);
         if (history is not null)
@@ -135,8 +137,7 @@ public sealed class TwoWayReviewService(
             pair is null || pair.SyncMode != (defaults?.Mode ?? SyncMode.TwoWay) ||
             (defaults is not null && pair.DeletePolicy != defaults.DeletePolicy) ||
             !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
-            !PathEquals(pair.LeftPath, binding.LeftPath) || !PathEquals(pair.RightPath, binding.RightPath) ||
-            (pair.CompareMode != plan.CompareMode && plan.CompareMode != CompareMode.Checksum))
+            !PathEquals(pair.LeftPath, binding.LeftPath) || !PathEquals(pair.RightPath, binding.RightPath))
             throw new WizardEngineValidationException("two-way-definition-changed", "The saved job or folder pair changed. Select Refresh in Review.");
         return snapshot;
     }

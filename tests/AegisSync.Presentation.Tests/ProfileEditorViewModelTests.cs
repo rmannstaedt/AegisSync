@@ -13,10 +13,6 @@ public sealed class ProfileEditorViewModelTests
             option => AssertOption(option, "OneWayLeftToRight", "Left to right"),
             option => AssertOption(option, "OneWayRightToLeft", "Right to left"),
             option => AssertOption(option, "TwoWay", "Synchronise"));
-        Assert.Collection(
-            vm.CompareModeOptions,
-            option => AssertOption(option, "Fast", "Fast"),
-            option => AssertOption(option, "Checksum", "Checksum"));
         var pair = new EditableFolderPair();
         Assert.Equal("Right-only", pair.RemovalScope);
         Assert.Contains("right-only", pair.DeletePolicyToolTip);

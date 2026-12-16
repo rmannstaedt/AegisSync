@@ -122,6 +122,8 @@ source, payload, or destination access.
 - Suspicious batches are blocked or escalated before execution.
 - Two-way sync uses immutable verified baseline generations owned by the Orchestrator. Each
   reviewed effect binds its direction, and recovery and control use durable endpoint operation routes.
+  The Orchestrator applies verified actions to the reviewed inventories. Endpoints confirm root
+  identity at completion without rescanning trees. See [ADR-025](decisions.md#adr-025---derive-the-two-way-baseline-from-review-and-verified-outcomes).
 
 ## Runtime surface
 

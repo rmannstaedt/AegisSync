@@ -66,7 +66,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private bool _hasFailedTwoWayPair;
     private bool _savingTwoWayChoice;
     private ReviewRefreshChoices? _refreshChoices;
-    private bool _forceChecksumCompare;
+    private CompareMode? _runCompareMode;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
     private string? _currentJobDefinitionId;
@@ -1052,17 +1052,17 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public async Task StartRunFromProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
-        await StartRunFromProfileAsync(summary, forceChecksumCompare: false, ct);
+        await StartRunFromProfileAsync(summary, CompareMode.Fast, ct);
     }
 
     public async Task StartRunFromProfileWithDeepVerifyAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
-        await StartRunFromProfileAsync(summary, forceChecksumCompare: true, ct);
+        await StartRunFromProfileAsync(summary, CompareMode.Checksum, ct);
     }
 
     private async Task StartRunFromProfileAsync(
         ProfileSummaryDto summary,
-        bool forceChecksumCompare,
+        CompareMode compareMode,
         CancellationToken ct)
     {
         var displayName = string.IsNullOrWhiteSpace(summary.DisplayName)
@@ -1071,7 +1071,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         BeginFreshDefinition();
         var revision = _draftRevision;
-        _forceChecksumCompare = forceChecksumCompare;
+        _runCompareMode = compareMode;
         _backFromFirstPrepareReturnsToJobs = true;
         JobName = displayName;
         CurrentStep = WizardStep.PlanReview;
@@ -1088,9 +1088,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             return;
         if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
         {
-            if (forceChecksumCompare)
-                ForceLoadedPairsToChecksumCompare();
-
             await StartPreparedRunAsync(saveDefinition: false, ct);
             return;
         }
@@ -1103,13 +1100,11 @@ public partial class NewJobWizardViewModel : ObservableObject
         CompareStep.StatusMessage = WizardStatusText;
     }
 
-    private void ForceLoadedPairsToChecksumCompare()
-    {
-        var pairs = PairsStep.ToPairs()
-            .Select(WithChecksumCompare)
-            .ToArray();
-        PairsStep.LoadPairs(pairs);
-    }
+    // Refresh reloads the saved paths, but keeps the comparison selected for this run.
+    private IReadOnlyList<FolderPairDto> PairsForRun(ProfileDto profile) =>
+        _runCompareMode is { } mode
+            ? profile.FolderPairs.Select(pair => pair with { CompareMode = mode.ToString() }).ToArray()
+            : profile.FolderPairs;
 
     public void BeginFreshDefinition()
     {
@@ -1124,7 +1119,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _applyingProfile = false;
         IsSubmitting = false;
         _definitionSubmitted = false;
-        _forceChecksumCompare = false;
+        _runCompareMode = null;
         IsPreparingPlanReview = false;
         _currentJobDefinitionName = null;
         _currentJobDefinitionId = null;
@@ -1609,14 +1604,14 @@ public partial class NewJobWizardViewModel : ObservableObject
                 if (profile is null || (_currentJobDefinitionId is { } expected && profile.Id != expected))
                     throw new InvalidOperationException("The saved job was removed or replaced. Open its current definition from Jobs.");
 
-                var pairs = profile.FolderPairs.Where(pair => pair.IsEnabled).Select(ToWizardPair).ToArray();
+                var pairs = PairsForRun(profile).Where(pair => pair.IsEnabled).Select(ToWizardPair).ToArray();
                 if (pairs.Length == 0)
                     throw new InvalidOperationException("The saved job needs an enabled folder pair before refreshing Review.");
 
                 _currentJobDefinitionId = profile.Id;
                 JobName = string.IsNullOrWhiteSpace(profile.Name) ? definitionName : profile.Name;
                 _jobPairs.Clear();
-                _jobPairs.AddRange(_forceChecksumCompare ? pairs.Select(WithChecksumCompare) : pairs);
+                _jobPairs.AddRange(pairs);
                 refreshChoices.RetainBoundPairs(_jobPairs);
                 PairsStep.LoadPairs(_jobPairs);
             }
@@ -1832,7 +1827,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             JobName = string.IsNullOrWhiteSpace(profile.Name) ? summary.DisplayName : profile.Name;
             _currentJobDefinitionName = summary.Name;
             _currentJobDefinitionId = profile.Id;
-            PairsStep.ApplyProfilePairs(summary, profile.FolderPairs);
+            PairsStep.ApplyProfilePairs(summary, PairsForRun(profile));
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
@@ -1897,21 +1892,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             ProfilePath = null
         };
     }
-
-    private static WizardPair WithChecksumCompare(WizardPair pair) =>
-        new()
-        {
-            Id = pair.Id,
-            DisplayName = pair.DisplayName,
-            LeftPath = pair.LeftPath,
-            RightPath = pair.RightPath,
-            LeftEndpointId = pair.LeftEndpointId,
-            RightEndpointId = pair.RightEndpointId,
-            SyncMode = pair.SyncMode,
-            CompareMode = CompareMode.Checksum,
-            DeletePolicy = pair.DeletePolicy,
-            ProfilePath = pair.ProfilePath
-        };
 
     private static string? CleanJobName(string? name) =>
         string.IsNullOrWhiteSpace(name) ? null : name.Trim();

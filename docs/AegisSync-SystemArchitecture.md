@@ -216,7 +216,11 @@ Endpoint artifacts:
 All durable artifacts should be JSON, JSON Lines, Markdown, or HTML where practical.
 
 The Orchestrator's Jobs root contains `_two-way`. Captured inventories are kept under `reviews`.
-Verified inventories pending publication are kept under `settlements`. Each contains `snapshot.json`
+The Orchestrator applies verified action results to these inventories and stages the next baseline
+under `settlements`. Root identity checks at completion read no file contents. The snapshot metadata
+preserves the Orchestrator's selection start time across hash passes, Review and publication.
+Per-file comparisons use the sizes, timestamps and available hashes in the inventory.
+Each snapshot contains `snapshot.json`
 and the `left.jsonl` and `right.jsonl` inventories. A stable job and folder-pair key selects the
 pair directory under `pairs`. Its `current.json` points to the immutable generation in `generations`.
 The terminal report records the generation ID. The Jobs cleanup preview includes the store.
