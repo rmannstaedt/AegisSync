@@ -23,10 +23,6 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             ? proof.PathReservation.SourceRoot : proof.PathReservation.DestinationRoot;
         if (PathAllowlist.Contains(plannedDestination, job.JobFolder))
             throw new InvalidOperationException("A mirror destination cannot contain its own Orchestrator job artifacts.");
-        if (_fileSystem is not null &&
-            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.StagingRoots,
-                endpointExecution: true) is { } conflict)
-            throw new InvalidOperationException(conflict.Message);
 
         if (snapshot is null)
         {
@@ -56,26 +52,37 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         }).ToArray();
 
         RequireRunnable(job.RunId);
-        await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
-            sourceId, job.RunId, sourceSide, sourceSide,
-            _options.PathNamespaces.Resolve(sourceEndpoint, TwoWayOperations.RootFor(job.Plan, sourceSide)),
-            items, snapshot is null ? null : RootObservation(snapshot, sourceSide)), cancellationToken);
-        var source = await AwaitTerminalStatusAsync(sourceId, _ => Task.CompletedTask, cancellationToken, job.RunId)
-            ?? throw new EndpointWorkStillRunningException($"Waiting for {sourceEndpoint.Value} to check the reviewed mirror paths.");
-        var sourceRows = IndexResults(source);
-        if (source.Status != EndpointExecutionStatus.Succeeded ||
-            actions.Any(action => !MatchesResult(action, sourceRows.GetValueOrDefault(action.ActionId))))
+        var destinationRoot = _options.PathNamespaces.Resolve(destinationEndpoint, TwoWayOperations.RootFor(job.Plan, destinationSide));
+        var request = new EndpointMirrorBatchRequest(destinationId, job.RunId, destinationSide, sourceSide,
+            destinationRoot, items, snapshot is null ? null : RootObservation(snapshot, destinationSide));
+
+        // The receiver may already be pruning these paths. Re-admit only work that still needs dispatch.
+        if (!await _endpointClient.TryResumeMirrorObservationAsync(job.JobFolder, request, cancellationToken))
         {
-            await FailMirrorRowsAsync(job, actions, source.Failure?.Message ??
-                $"{sourceEndpoint.Value} could not confirm the reviewed source paths.", cancellationToken);
-            return;
+            if (_fileSystem is not null &&
+                PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.StagingRoots,
+                    endpointExecution: true) is { } conflict)
+                throw new InvalidOperationException(conflict.Message);
+
+            await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
+                sourceId, job.RunId, sourceSide, sourceSide,
+                _options.PathNamespaces.Resolve(sourceEndpoint, TwoWayOperations.RootFor(job.Plan, sourceSide)),
+                items, snapshot is null ? null : RootObservation(snapshot, sourceSide)), cancellationToken);
+            var source = await AwaitTerminalStatusAsync(sourceId, _ => Task.CompletedTask, cancellationToken, job.RunId)
+                ?? throw new EndpointWorkStillRunningException($"Waiting for {sourceEndpoint.Value} to check the reviewed mirror paths.");
+            var sourceRows = IndexResults(source);
+            if (source.Status != EndpointExecutionStatus.Succeeded ||
+                actions.Any(action => !MatchesResult(action, sourceRows.GetValueOrDefault(action.ActionId))))
+            {
+                await FailMirrorRowsAsync(job, actions, source.Failure?.Message ??
+                    $"{sourceEndpoint.Value} could not confirm the reviewed source paths.", cancellationToken);
+                return;
+            }
+
+            RequireRunnable(job.RunId);
+            await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, request, cancellationToken);
         }
 
-        RequireRunnable(job.RunId);
-        var destinationRoot = _options.PathNamespaces.Resolve(destinationEndpoint, TwoWayOperations.RootFor(job.Plan, destinationSide));
-        await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
-            destinationId, job.RunId, destinationSide, sourceSide, destinationRoot, items,
-            snapshot is null ? null : RootObservation(snapshot, destinationSide)), cancellationToken);
         var destination = await AwaitTerminalStatusAsync(destinationId, _ => Task.CompletedTask, cancellationToken, job.RunId)
             ?? throw new EndpointWorkStillRunningException($"Waiting for {destinationEndpoint.Value} to settle the reviewed mirror changes.");
         var destinationRows = IndexResults(destination);

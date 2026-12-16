@@ -9,6 +9,125 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
 
+    [Fact]
+    public async Task TryResumeMirrorObservation_RequiresPublicationAndMatchingSignedWork()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var job = Path.Combine(_dir.Root, "job");
+        var operation = EndpointMirrorOperations.DestinationFor("mirror-run");
+        var item = new EndpointWorkItem
+        {
+            ActionId = "act-0001", RelativePath = "extra", MirrorAction = SyncActionType.RemoveEmptyDirectory,
+            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right
+        };
+        var request = new EndpointMirrorBatchRequest(operation, "mirror-run", EndpointSide.Right,
+            EndpointSide.Left, Path.Combine(_dir.Root, "destination"), [item]);
+        var client = BuildClient();
+        Assert.False(await client.TryResumeMirrorObservationAsync(job, request, ct));
+        Assert.False(Directory.Exists(job));
+
+        await client.DeliverMirrorBatchAsync(job, request, ct);
+        var recovered = BuildClient();
+        await Assert.ThrowsAsync<InvalidDataException>(() => recovered.TryResumeMirrorObservationAsync(
+            job, request with { Items = [item with { RelativePath = "another" }] }, ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => recovered.TryResumeMirrorObservationAsync(
+            job, request with { RootPath = _dir.Root }, ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => recovered.TryResumeMirrorObservationAsync(
+            Path.Combine(_dir.Root, "unrelated-job"), request, ct));
+        Assert.Null(await recovered.GetExecutionStatusAsync(operation, ct));
+
+        // A crash between sealing and publication leaves only the local signed request.
+        var incoming = Path.Combine(EndpointJobLayout.Incoming(AegisRoot), EndpointJobLayout.EndpointWorkRequestFileName(operation.Value));
+        File.Move(incoming, Path.Combine(_dir.Root, "withheld-request"));
+        Assert.False(await recovered.TryResumeMirrorObservationAsync(job, request, ct));
+        Assert.False(File.Exists(incoming));
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight, false)]
+    [InlineData(SyncMode.OneWayRightToLeft, true)]
+    public async Task DeferredMirror_ObservesDispatchedRemovalWithoutRepeatingSourceWork(
+        SyncMode direction, bool restart)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fs = new SystemFileSystem();
+        var clock = new FakeClock(Now);
+        var checksum = new string('a', 64);
+        var action = new SyncAction
+        {
+            ActionId = "act-0001", Type = SyncActionType.Delete, RelativePath = RelativeFilePath.Parse("extra/nested/a.txt"),
+            Reason = direction.SourceSide().MissingReason(), ExpectedDestinationSizeBytes = 1,
+            ExpectedDestinationLastModifiedUtc = Now, ExpectedDestinationChecksum = checksum,
+            ExpectedDestinationChecksumAlgorithm = "SHA-256"
+        };
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "mirror-run", SyncMode = direction, Actions = [action], GeneratedAt = Now,
+            LeftRoot = Directory.CreateDirectory(Path.Combine(_dir.Root, "left")).FullName,
+            RightRoot = Directory.CreateDirectory(Path.Combine(_dir.Root, "right")).FullName
+        };
+        var sourceId = EndpointMirrorOperations.SourceFor(plan.RunIdCandidate);
+        var destinationId = EndpointMirrorOperations.DestinationFor(plan.RunIdCandidate);
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "mirror-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            SourceSide = plan.SourceSide, EndpointOperationIds = [sourceId.Value, destinationId.Value],
+            PathReservation = new(fs.ResolveStorageLocation(plan.SourceRoot).CanonicalPath,
+                fs.ResolveStorageLocation(plan.DestinationRoot).CanonicalPath)
+        };
+        var jobs = new FileSystemJobStore(Path.Combine(_dir.Root, "jobs"), clock);
+        var job = await jobs.CreateJobAsync(plan, dispatchProof: proof, cancellationToken: ct);
+        var item = new EndpointWorkItem
+        {
+            ActionId = action.ActionId, RelativePath = action.RelativePath.Value, MirrorAction = action.Type,
+            SourceSide = plan.SourceSide, DestinationSide = plan.DestinationSide, ExpectedDestinationSizeBytes = 1,
+            ExpectedDestinationLastModifiedUtc = Now, ExpectedChecksum = checksum, ExpectedChecksumAlgorithm = "SHA-256"
+        };
+        var client = BuildClient();
+        var request = new EndpointMirrorBatchRequest(destinationId, job.RunId, plan.DestinationSide,
+            plan.SourceSide, plan.DestinationRoot, [item]);
+        var receiving = plan.DestinationSide == EndpointSide.Left ? FirebirdRoot : AegisRoot;
+        var sending = plan.SourceSide == EndpointSide.Left ? FirebirdRoot : AegisRoot;
+        // The current staging configuration is unsafe for a new dispatch. It must not
+        // prevent read-only observation of work published under the original configuration.
+        var executor = new EndpointCoordinatedStagedExecutor(restart ? BuildClient() : client, clock,
+            new() { DeferBatchObservation = true, StagingRoots = new(plan.DestinationRoot) }, fileSystem: fs);
+        Task Observe() => executor.ExecuteAsync(job, receiving, new EndpointExecutionDispatchPreconditions(true, true), ct);
+        var blocked = await Assert.ThrowsAsync<InvalidOperationException>(Observe);
+        Assert.Contains("outside the destination tree", blocked.Message);
+        Assert.False(Directory.Exists(EndpointJobLayout.Incoming(sending)));
+
+        await client.DeliverMirrorBatchAsync(job.JobFolder, request, ct);
+        var file = EndpointJobLayout.EndpointWorkRequestFileName(destinationId.Value);
+        Directory.CreateDirectory(EndpointJobLayout.Working(receiving));
+        File.Move(Path.Combine(EndpointJobLayout.Incoming(receiving), file), Path.Combine(EndpointJobLayout.Working(receiving), file));
+
+        // The receiver owns the removal. The absent target alone cannot prove success.
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(Observe);
+        Assert.False(Directory.Exists(EndpointJobLayout.Incoming(sending)));
+        Assert.False(File.Exists(Path.Combine(EndpointJobLayout.Incoming(receiving), file)));
+        Assert.Empty(await job.EventLog.ReadAllAsync(ct).ToListAsync(ct));
+
+        var holding = Path.Combine(_dir.Root, "stage", "mirror-removals", "a.txt");
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = destinationId, EndpointId = ManagedEndpointRoles.ForSide(plan.DestinationSide),
+            Status = EndpointOperationStatus.Succeeded, CompletedAt = Now,
+            Items = [new EndpointWorkResultItem
+            {
+                ActionId = action.ActionId, RelativePath = item.RelativePath, Status = EndpointOperationStatus.Succeeded,
+                ActualChecksum = checksum, StagedPayloadPath = holding, Message = "Moved to the Recycle Bin.",
+                DestinationPath = Path.Combine(plan.DestinationRoot, "extra", "nested", "a.txt")
+            }]
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(receiving, destinationId.Value), ct);
+        await Observe();
+        var settled = Assert.Single(await job.EventLog.ReadAllAsync(ct).ToListAsync(ct));
+        Assert.Equal(ActionState.Finalized, settled.ToState);
+        Assert.Equal(checksum, settled.Details!["actualHash"]);
+        Assert.Equal(holding, settled.Details["mirrorHoldingPath"]);
+        Assert.False(Directory.Exists(EndpointJobLayout.Incoming(sending)));
+    }
+
     [Theory]
     [InlineData(FileShare.None)]
     [InlineData(FileShare.Delete)]

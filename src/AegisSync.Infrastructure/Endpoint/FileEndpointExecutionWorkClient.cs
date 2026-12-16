@@ -34,11 +34,51 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 _operations.TryRemove(entry);
     }
 
+    public async Task<bool> TryResumeMirrorObservationAsync(string jobFolder, EndpointMirrorBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        var expected = CreateMirrorBatch(request);
+        try
+        {
+            if (!_operations.ContainsKey(expected.OperationId))
+            {
+                var root = _endpointJobRoots.GetRequired(expected.EndpointId);
+                if (_availability?.CanAccess(root) == false)
+                    throw new EndpointWorkStillRunningException($"Endpoint '{expected.EndpointId}' is unavailable.");
+                if (!EndpointWorkArtifactExists(root, expected.OperationId))
+                    return false;
+            }
+
+            var published = await ReadSealedBatchAsync(jobFolder, expected, cancellationToken)
+                ?? throw new InvalidDataException("A published mirror operation has no saved signed dispatch.");
+            RegisterBatch(published);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new EndpointWorkStillRunningException($"Mirror dispatch evidence is pending: {ex.Message}");
+        }
+    }
+
     public async Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request,
         CancellationToken cancellationToken)
     {
+        try
+        {
+            var sealedWork = await SealBatchAsync(jobFolder, CreateMirrorBatch(request), cancellationToken);
+            await PublishAsync(sealedWork, cancellationToken);
+            RegisterBatch(sealedWork);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new EndpointWorkStillRunningException($"Mirror delivery evidence is pending: {ex.Message}");
+        }
+    }
+
+    private EndpointWorkRequest CreateMirrorBatch(EndpointMirrorBatchRequest request)
+    {
         var source = request.Side == request.SourceSide;
-        var work = new EndpointWorkRequest
+        return new EndpointWorkRequest
         {
             SchemaVersion = SchemaFor(request.ExpectedSyncRoot),
             ExpectedSyncRoot = request.ExpectedSyncRoot,
@@ -52,16 +92,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OperationKind = source ? EndpointOperationKind.MirrorSourceCheck : EndpointOperationKind.MirrorDestinationApply,
             Items = request.Items
         };
-        try
-        {
-            var sealedWork = await SealBatchAsync(jobFolder, work, cancellationToken);
-            await PublishAsync(sealedWork, cancellationToken);
-            RegisterBatch(sealedWork);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            throw new EndpointWorkStillRunningException($"Mirror delivery evidence is pending: {ex.Message}");
-        }
     }
 
     public async Task<EndpointOperationSubmission> SubmitSourcePushAsync(
@@ -462,22 +492,27 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     private async Task<EndpointWorkRequest> SealBatchAsync(
         string jobFolder, EndpointWorkRequest expected, CancellationToken cancellationToken)
     {
-        var path = Path.Combine(jobFolder, "endpoint-dispatch",
-            EndpointJobLayout.EndpointWorkRequestFileName(expected.OperationId.Value));
-        EndpointWorkRequest? sealedRequest;
+        if (await ReadSealedBatchAsync(jobFolder, expected, cancellationToken) is { } existing)
+            return existing;
+
+        var signed = _trustService.Sign(expected.Validate());
+        await _artifactStore.WriteRequestAsync(signed, DispatchPath(jobFolder, expected.OperationId), cancellationToken);
+        return signed;
+    }
+
+    private static string DispatchPath(string jobFolder, EndpointOperationId operationId) =>
+        Path.Combine(jobFolder, "endpoint-dispatch", EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
+
+    private async Task<EndpointWorkRequest?> ReadSealedBatchAsync(
+        string jobFolder, EndpointWorkRequest expected, CancellationToken cancellationToken)
+    {
+        EndpointWorkRequest sealedRequest;
         try
         {
-            sealedRequest = await _artifactStore.ReadRequestAsync(path, cancellationToken);
+            sealedRequest = await _artifactStore.ReadRequestAsync(DispatchPath(jobFolder, expected.OperationId), cancellationToken);
         }
-        catch (FileNotFoundException) { sealedRequest = null; }
-        catch (DirectoryNotFoundException) { sealedRequest = null; }
-
-        if (sealedRequest is null)
-        {
-            var signed = _trustService.Sign(expected.Validate());
-            await _artifactStore.WriteRequestAsync(signed, path, cancellationToken);
-            return signed;
-        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
 
         // Recovery can already have credited some rows. The remaining rows must be an
         // exact subset of the originally signed batch.
@@ -724,10 +759,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     private static bool EndpointWorkArtifactExists(string root, EndpointOperationId operationId)
     {
         var requestFileName = EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value);
-        return File.Exists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
-               File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)) ||
+        // Follow the direction of claim and settlement so a concurrent move cannot hide the operation.
+        return File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName)) ||
                File.Exists(Path.Combine(EndpointJobLayout.Working(root), requestFileName)) ||
-               File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName));
+               File.Exists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
+               File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value));
     }
 
     private static EndpointExecutionStatusSnapshot Queued(OperationRecord operation) =>

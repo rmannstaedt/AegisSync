@@ -30,14 +30,33 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
     }
 
     // Use the nearest existing directory so uncreated destinations can share its capacity identity.
-    public FileSystemStorageLocation ResolveStorageLocation(string path)
+    public FileSystemStorageLocation ResolveStorageLocation(string path) =>
+        ResolveStorageLocation(path, ReadCanonicalDirectory);
+
+    internal FileSystemStorageLocation ResolveStorageLocation(string path, Func<string, string?> readCanonicalDirectory)
     {
         var address = FileSystemStorageLocation.FromPath(path);
         var directory = FindExistingDirectory(address.CanonicalPath);
         if (directory is null)
             return address with { VolumeKey = ResolveLaneKey(address.CanonicalPath) };
 
-        var canonicalDirectory = ReadCanonicalDirectory(directory) ?? directory;
+        // A mirror can prune the selected directory before its handle opens. Only move up
+        // on confirmed absence. An inaccessible or replaced directory still needs verification.
+        string? canonicalDirectory;
+        while ((canonicalDirectory = readCanonicalDirectory(directory)) is null)
+        {
+            try
+            {
+                _ = File.GetAttributes(directory);
+                throw new IOException($"Could not resolve the physical directory '{directory}'.");
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                directory = Path.GetDirectoryName(directory)
+                    ?? throw new IOException($"Storage for '{path}' is unavailable.", ex);
+            }
+        }
+
         var relative = Path.GetRelativePath(directory, address.CanonicalPath);
         var canonicalPath = relative == "." ? canonicalDirectory : Path.Combine(canonicalDirectory, relative);
 

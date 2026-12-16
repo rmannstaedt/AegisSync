@@ -2,6 +2,20 @@
 
 ## Current Objective
 
+### 2026-12-16 · Mirror recovery before installation
+
+The intermittent right-to-left failure led to a reproducible race in both directions. The receiving
+endpoint completed reviewed removals while the Orchestrator recorded a failure and omitted the
+restoration path. [Mirror recovery](../../docs/AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
+now distinguishes signed, published work from new dispatch. Windows resolves a confirmed missing
+directory through its surviving physical ancestor. Use a clean 0.98 beta build containing this fix
+for acceptance on both hosts. Earlier kits predate the fix.
+
+The Release build passed with zero warnings and errors. All 1,351 tests passed with no skips,
+including WPF, performance and extended disk timing. All 72 additional eight-worker mirror cases
+matched the endpoint evidence, recovery paths and destination contents. Local results are under
+`artifacts/mirror-fix/`. Installed-service and two-host acceptance remain pending.
+
 ### 2026-12-15 · 0.98 beta acceptance kit and licensing
 
 The owner resumed [installer work](../implementation-plans/active/2026-12-14-acceptance-installer.md).
