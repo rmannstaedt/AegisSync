@@ -82,6 +82,14 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
   and size-different counterparts are already known mismatches and are not hashed during
   preparation merely to confirm that they differ.
 
+The Orchestrator derives preparation hash estimates from the metadata manifests it already
+imported. Endpoints enumerate again on ordinary hash passes to produce complete inventories
+and preserve drift checks. The existing preparation operation family skips the separate
+estimate walk. Metadata and content progress use distinct measures. A terminal result's
+inventory totals corroborate its manifest, and successful SHA-256 entries in that validated
+manifest supply the final content count and bytes. Progress files can provide live observations
+while import is pending.
+
 Preparation failures are pair-scoped when possible. A failed folder pair is returned as
 `SkippedFailed`, omitted from generated review plans, and therefore has no submitted job actions.
 The UI surfaces the skipped-pair warning before `Run` can be used, either on the Prepare screen or
@@ -284,6 +292,14 @@ that commit record before it claims a child. Retry with the same request ID and 
 returns the original group and child run IDs. Each admitted child has its own execution outcome.
 A single reviewed submission uses the same durable receipt with one child and appears as a single
 run. Retries reuse their request ID. Different reviewed content for that ID returns a conflict.
+
+For a multi-pair run, the same folder that holds `group.json` contains `pair-001`, `pair-002`
+and so on. Each contains the pair's `job.json`, `plan.json`, event log, progress, dispatch
+records and `reports` directory. The numbers follow submission order. A subset of the saved
+pairs may run, so use `group.json` to match each child run ID to its folder pair. Combining
+the request ID and slot in the child run ID lets the store locate a pair directly after restart.
+Single-pair runs keep their own `Jobs/<runId>` folder. Endpoint work remains in the configured
+endpoint roots.
 
 All Orchestrator submissions share the execution admission check, including separately submitted
 runs. For a run with approved destination writes, the Orchestrator publishes a durable job and dispatch proof

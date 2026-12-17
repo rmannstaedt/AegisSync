@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 
 namespace AegisSync.Service.Tests;
 
@@ -7,6 +8,343 @@ public sealed class TwoWayServiceTests
 {
     private const string DefinitionName = "two-way";
     private static readonly DateTimeOffset Stamp = new(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
+
+    [Theory]
+    [InlineData(CompareMode.Fast, 1, 2, 1)]
+    [InlineData(CompareMode.Checksum, 2, 2, 2)]
+    public async Task ScanEfficiency_TwoWayPreparationAndRootOnlySettlement(
+        CompareMode mode, int unchangedWalks, int editedLeftWalks, int editedRightWalks)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "keep.txt", "same", ct);
+        await PutBothAsync(pair, "nested/keep.txt", "same", ct);
+        AssertCompleted(await RunAsync(host, client, pair, await PrepareAsync(client, pair, ct), ct));
+
+        var checkpoint = recorder.Checkpoint();
+        Assert.Empty((await PrepareAsync(client, pair, ct)).Actions);
+        var unchanged = recorder.Since(checkpoint);
+        AssertWalks(pair, unchanged, unchangedWalks, unchangedWalks);
+        Assert.Equal(mode == CompareMode.Fast ? 0 : 4, SuccessfulHashes(unchanged).Length);
+
+        await PutAsync(pair.LeftPath, "additional.txt", "added", ct);
+        checkpoint = recorder.Checkpoint();
+        var plan = await PrepareAsync(client, pair, ct);
+        var edited = recorder.Since(checkpoint);
+        AssertWalks(pair, edited, editedLeftWalks, editedRightWalks);
+        var hashes = SuccessfulHashes(edited);
+        Assert.Equal(mode == CompareMode.Fast ? 1 : 5, hashes.Length);
+        Assert.Single(hashes, hash => hash.Path == Path.Combine(pair.LeftPath, "additional.txt") && hash.Bytes == 5);
+        var action = Assert.Single(plan.Actions);
+        Assert.Equal("CopyNew", action.Type);
+        Assert.Equal("additional.txt", action.RelativePath);
+        Assert.Equal("Left", action.ReviewedSourceSide);
+
+        checkpoint = recorder.Checkpoint();
+        var finished = await RunAsync(host, client, pair, plan, ct);
+        AssertCompleted(finished);
+        Assert.Equal("added", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "additional.txt"), ct));
+        AssertWalks(pair, recorder.Since(checkpoint), 0, 0);
+        var baselines = new FileTwoWayBaselineStore(host.JobsRoot);
+        var durable = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath, ct);
+        var review = await baselines.ReadReviewAsync(durable.TwoWayReview!.SnapshotId, ct);
+        var baseline = await baselines.ReadCurrentAsync(review.Metadata.Binding, ct);
+        Assert.NotNull(baseline);
+        Assert.Equal(finished.GetProperty("baselineGeneration").GetString(), baseline.Metadata.Id);
+        Assert.Equal(review.Metadata.SelectionStartedAt, baseline.Metadata.SelectionStartedAt);
+        foreach (var side in new[] { EndpointSide.Left, EndpointSide.Right })
+        {
+            var spool = host.EndpointJobRoots[ManagedEndpointRoles.ForSide(side).Value];
+            var operation = TwoWayOperations.Scan(baseline.Metadata.SettlementRunId!, side, settling: true);
+            var probe = await new JsonlManifestReader().ReadAsync(EndpointJobLayout.CompletedEndpointWorkManifestPath(
+                spool, PreparationRootOperation.For(operation, 0).Value), ct);
+            Assert.True(probe.Header.RootObservationOnly);
+            Assert.Empty(probe.Entries);
+        }
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight, true, "extra")]
+    [InlineData(SyncMode.OneWayRightToLeft, true, "extra")]
+    [InlineData(SyncMode.OneWayLeftToRight, false, "extra")]
+    [InlineData(SyncMode.OneWayLeftToRight, true, "")]
+    public async Task ScanEfficiency_MirrorTerminalSnapshotWithOneSelectedProof(SyncMode mode, bool hasMatch, string content)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Fast, DeletePolicy.Delete, mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        var receiverPath = mode == SyncMode.OneWayLeftToRight ? pair.RightPath : pair.LeftPath;
+        if (hasMatch)
+            await PutBothAsync(pair, "keep.txt", new string('k', 1000), ct);
+        else
+        {
+            Directory.CreateDirectory(pair.LeftPath);
+            Directory.CreateDirectory(pair.RightPath);
+        }
+        await PutAsync(receiverPath, "extra.txt", content, ct);
+
+        var prepared = await client.PrepareRunAsync(new("Mirror scan", [ToRequest(pair)], DefinitionName, DefinitionName), ct);
+        AssertWalks(pair, recorder.Since(0), mode == SyncMode.OneWayLeftToRight ? 1 : 2,
+            mode == SyncMode.OneWayLeftToRight ? 2 : 1);
+        var proof = Assert.Single(SuccessfulHashes(recorder.Since(0)));
+        Assert.Equal(Path.Combine(receiverPath, "extra.txt"), proof.Path);
+        Assert.Equal(content.Length, proof.Bytes);
+        var action = Assert.Single(Assert.Single(prepared.Plans).Actions);
+        Assert.Equal("Delete", action.Type);
+        Assert.Equal("extra.txt", action.RelativePath);
+        Assert.True(File.Exists(proof.Path));
+        var receiver = Assert.Single(prepared.Snapshot.Endpoints, endpoint => endpoint.Side == mode.DestinationSide().ToString());
+        Assert.Equal((hasMatch ? 2L : 1L, (hasMatch ? 1000L : 0L) + content.Length),
+            (receiver.MetadataFilesScanned, receiver.MetadataBytesScanned));
+        Assert.Equal((1L, (long)content.Length), (receiver.ContentFilesHashed, receiver.ContentBytesHashed));
+        Assert.Equal((1L, (long)content.Length), (prepared.Snapshot.ContentFilesHashed, prepared.Snapshot.ContentBytesHashed));
+    }
+
+    [Fact]
+    public async Task ScanEfficiency_FastMirrorRefreshAndExactPathReviewProof()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "keep.txt", "same", ct);
+        await PutAsync(pair.LeftPath, "overwrite.txt", "new source", ct);
+        await PutAsync(pair.RightPath, "overwrite.txt", "old", ct);
+        await PutAsync(pair.RightPath, "extra.txt", "extra", ct);
+
+        var request = new RunPreparationRequestDto("Mirror scan", [ToRequest(pair)], DefinitionName, DefinitionName);
+        var initial = await client.PrepareRunAsync(request, ct);
+        AssertWalks(pair, recorder.Since(0), 1, 2);
+        Assert.Equal("CopyOverwrite", Assert.Single(Assert.Single(initial.Plans).Actions,
+            action => action.RelativePath == "overwrite.txt").Type);
+
+        var checkpoint = recorder.Checkpoint();
+        var refreshed = await client.PrepareRunAsync(request, ct);
+        var plan = Assert.Single(refreshed.Plans);
+        Assert.NotEqual(initial.Snapshot.RunId, refreshed.Snapshot.RunId);
+        Assert.Equal((1L, 5L), (refreshed.Snapshot.ContentFilesHashed, refreshed.Snapshot.ContentBytesHashed));
+        AssertWalks(pair, recorder.Since(checkpoint), 1, 2);
+        Assert.Single(SuccessfulHashes(recorder.Since(checkpoint)));
+
+        checkpoint = recorder.Checkpoint();
+        var revised = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
+            [new("overwrite.txt", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.Equal("Right", Assert.Single(revised.Actions, action => action.RelativePath == "overwrite.txt").ReviewedSourceSide);
+        var reviewWork = recorder.Since(checkpoint);
+        AssertWalks(pair, reviewWork, 0, 0);
+        Assert.Equal(2, SuccessfulHashes(reviewWork).Length);
+        Assert.All(SuccessfulHashes(reviewWork), proof =>
+        {
+            Assert.Equal("verified hash", proof.Kind);
+            Assert.Equal("overwrite.txt", Path.GetFileName(proof.Path));
+        });
+    }
+
+    [Theory]
+    [InlineData("add")]
+    [InlineData("remove")]
+    [InlineData("modify")]
+    public async Task ScanEfficiency_RejectsDriftBetweenInventories(string change)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Checksum);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "keep.txt", "same", ct);
+        var leftPasses = 0;
+        recorder.BeforeTraversal = (endpoint, root) =>
+        {
+            if (endpoint != "firebird" || Interlocked.Increment(ref leftPasses) != 2)
+                return;
+            var path = Path.Combine(root, "keep.txt");
+            switch (change)
+            {
+                case "add": File.WriteAllText(Path.Combine(root, "new.txt"), "added"); break;
+                case "remove": File.Delete(path); break;
+                case "modify": File.WriteAllText(path, "changed size"); break;
+            }
+        };
+        var result = await client.PrepareRunAsync(new("Drift fixture", [ToRequest(pair)], DefinitionName, DefinitionName), ct);
+        Assert.Empty(result.Plans);
+        var failed = Assert.Single(result.PairResults);
+        Assert.Equal("SkippedFailed", failed.Status);
+        Assert.Contains("inventory changed", failed.FailureMessage, StringComparison.OrdinalIgnoreCase);
+        AssertWalks(pair, recorder.Since(0), 2, 2);
+        Assert.Equal("same", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "keep.txt"), ct));
+    }
+
+    [Fact]
+    public async Task ScanEfficiency_RecorderCountsBothOuterTraversalEntryPoints()
+    {
+        using var roots = new TempDirectory();
+        var ct = TestContext.Current.CancellationToken;
+        await PutAsync(roots.Root, "nested/keep.txt", "same", ct);
+        var recorder = new PreparationScanRecorder();
+        var reader = recorder.Reader("firebird");
+        await foreach (var entry in reader.EnumerateTreeAsync(roots.Root, ct))
+            Assert.False(entry.IsError);
+        var first = Assert.Single(recorder.Since(0));
+        Assert.Equal("tree", first.Kind);
+        await foreach (var entry in reader.EnumerateAsync(roots.Root, ct))
+            Assert.False(entry.IsError);
+        Assert.Collection(recorder.Since(0), walk => Assert.True(walk.Completed),
+            walk => Assert.Equal("files", walk.Kind));
+    }
+
+    [Fact]
+    public async Task ScanEfficiency_LargerMirrorTiming()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "timing", CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        var content = new string('a', 1024);
+        for (var index = 0; index < 512; index++)
+            await PutBothAsync(pair, $"dir-{index / 32}/file-{index}.txt", content, ct);
+        await PutAsync(pair.RightPath, "extra.txt", "extra", ct);
+
+        foreach (var condition in new[] { "first preparation after fixture creation", "immediate warm repeat" })
+        {
+            var checkpoint = recorder.Checkpoint();
+            var elapsed = Stopwatch.StartNew();
+            var prepared = await client.PrepareRunAsync(new("Mirror timing", [ToRequest(pair)], DefinitionName, DefinitionName), ct);
+            elapsed.Stop();
+            Assert.Equal("extra.txt", Assert.Single(Assert.Single(prepared.Plans).Actions).RelativePath);
+            AssertWalks(pair, recorder.Since(checkpoint), 1, 2);
+            TestContext.Current.TestOutputHelper?.WriteLine($"{condition}: {elapsed.Elapsed.TotalMilliseconds:F0} ms");
+        }
+    }
+
+    private static Task<OrchestratorHttpHostFixture> StartMeasuredAsync(PreparationScanRecorder recorder) =>
+        OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true, orchestrationClock: new SystemClock(),
+            endpointHash: recorder, usePerEndpointStagingRoots: true, endpointReader: recorder.Reader);
+
+    private static PreparationScanRecorder.Observation[] SuccessfulHashes(PreparationScanRecorder.Observation[] observations) =>
+        observations.Where(entry => entry.Digest is not null).ToArray();
+
+    private static void AssertWalks(FolderPair pair, PreparationScanRecorder.Observation[] observations, int left, int right)
+    {
+        var walks = observations.Where(entry => entry.Endpoint is not null).ToArray();
+        Assert.All(walks, walk =>
+        {
+            Assert.True(walk.Completed);
+            Assert.False(walk.Cancelled);
+            Assert.Equal(walk.Endpoint == "firebird" ? pair.LeftPath : pair.RightPath, walk.Path);
+        });
+        Assert.Equal(left, walks.Count(walk => walk.Endpoint == "firebird"));
+        Assert.Equal(right, walks.Count(walk => walk.Endpoint == "aegis"));
+    }
+
+    [Fact]
+    public async Task ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate() =>
+        await MeasureAdmissionAsync(3, changeBetweenRounds: true);
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public Task ScanEfficiency_AdmissionMeasuresProfileReadsForAcceptedReviews(int pairCount) =>
+        MeasureAdmissionAsync(pairCount, changeBetweenRounds: false);
+
+    private static async Task MeasureAdmissionAsync(int pairCount, bool changeBetweenRounds)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var profiles = new AdmissionProfileReads(pairCount + 1);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true, profiles: profiles);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pairs = Enumerable.Range(0, pairCount).Select(index => NewPair(roots.Root, $"pair-{index}")).ToArray();
+        foreach (var pair in pairs)
+            await PutBothAsync(pair, "keep.txt", "same", ct);
+        await SaveDefinitionAsync(host, DefinitionName, pairs, ct);
+        var prepared = await client.PrepareRunAsync(new("Admission measurement", pairs.Select(ToRequest).ToArray(),
+            DefinitionName, DefinitionName), ct);
+        Assert.Equal(pairCount, prepared.Plans.Count);
+        var request = new SubmitGroupDto(prepared.PairResults.Select(pair => new SubmitGroupPlanDto(pair.Plan!.PlanPath,
+            pair.FolderPairId, pair.DisplayName, JobDefinitionName: DefinitionName, PlanRevision: pair.Plan.PlanRevision)).ToArray(),
+            Guid.NewGuid());
+
+        Task<SubmitGroupResultDto> submission;
+        await using (await host.SetupGate.EnterAsync(ct))
+        {
+            profiles.MeasureCurrentFlow.Value = true;
+            submission = host.Admission.SubmitGroupAsync(request, ct);
+            await profiles.FirstRoundRead.WaitAsync(ct);
+            Assert.Equal(pairCount + 1, profiles.Paths.Count);
+            Assert.False(submission.IsCompleted);
+            if (changeBetweenRounds)
+            {
+                pairs[0] = NewPair(roots.Root, pairs[0].Id, syncMode: SyncMode.OneWayLeftToRight);
+                await SaveDefinitionAsync(host, DefinitionName, pairs, ct);
+            }
+        }
+
+        if (changeBetweenRounds)
+        {
+            var failure = await Assert.ThrowsAsync<JobAdmissionException>(() => submission);
+            Assert.Equal("two-way-definition-changed", failure.Code);
+            Assert.Equal(pairCount + 2, profiles.Paths.Count);
+            Assert.Empty(Directory.GetFiles(host.SubmitFolder, "*.submit.json"));
+        }
+        else
+        {
+            var result = await submission;
+            Assert.Equal(pairCount, result.Children.Count);
+            Assert.Equal(2 * (pairCount + 1), profiles.Paths.Count);
+        }
+        var definitionCount = profiles.Paths.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        Assert.Equal(1, definitionCount);
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"{pairCount} pairs, edit={changeBetweenRounds}: {profiles.Paths.Count} reads; {definitionCount} unique definition per validation round.");
+    }
+
+    private sealed class AdmissionProfileReads(int firstRoundReads) : IProfileRepository
+    {
+        private readonly JsonProfileRepository _inner = new();
+        private readonly TaskCompletionSource _firstRoundRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public AsyncLocal<bool> MeasureCurrentFlow { get; } = new();
+        public List<string> Paths { get; } = [];
+        public Task FirstRoundRead => _firstRoundRead.Task;
+
+        public async Task<SyncProfile> ReadAsync(string path, CancellationToken ct = default)
+        {
+            var profile = await _inner.ReadAsync(path, ct);
+            if (MeasureCurrentFlow.Value)
+            {
+                Paths.Add(path);
+                if (Paths.Count == firstRoundReads)
+                    _firstRoundRead.TrySetResult();
+            }
+            return profile;
+        }
+
+        public Task WriteAsync(SyncProfile profile, string path, CancellationToken ct = default) =>
+            _inner.WriteAsync(profile, path, ct);
+    }
 
     [Fact]
     public async Task OneRunVerifiesBothDirectionsAndRejectsAStaleBaseline()
@@ -511,10 +849,10 @@ public sealed class TwoWayServiceTests
     }
 
     private static FolderPair NewPair(string root, string id, CompareMode compareMode = CompareMode.Checksum,
-        DeletePolicy deletePolicy = DeletePolicy.Ignore) => new()
+        DeletePolicy deletePolicy = DeletePolicy.Ignore, SyncMode syncMode = SyncMode.TwoWay) => new()
     {
         Id = id, DisplayName = id, LeftPath = Path.Combine(root, id, "left"), RightPath = Path.Combine(root, id, "right"),
-        SyncMode = SyncMode.TwoWay, CompareMode = compareMode, DeletePolicy = deletePolicy
+        SyncMode = syncMode, CompareMode = compareMode, DeletePolicy = deletePolicy
     };
 
     private static Task SaveDefinitionAsync(OrchestratorHttpHostFixture host, string name, IReadOnlyList<FolderPair> pairs,

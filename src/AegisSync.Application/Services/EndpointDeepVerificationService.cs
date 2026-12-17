@@ -75,6 +75,9 @@ public sealed class EndpointDeepVerificationService
         IProgress<DeepVerificationProgress>? progress,
         CancellationToken cancellationToken)
     {
+        var pairsByOperation = request.Roots
+            .Select((root, index) => (Operation: PreparationRootOperation.For(request.OperationId, index), root.FolderPairId))
+            .ToDictionary(item => item.Operation, item => item.FolderPairId);
         var endpointProgress = new ActionProgress<EndpointPreparationProgress>(value =>
         {
             var pairLabel = $"{value.EndpointId.Value} endpoint";
@@ -93,7 +96,8 @@ public sealed class EndpointDeepVerificationService
                         activity.State,
                         $"[{pairLabel} {value.Side.ToString().ToLowerInvariant()}] {activity.Message}",
                         activity.Timestamp,
-                        ToDeepVerificationSide(value.Side)))
+                        ToDeepVerificationSide(value.Side),
+                        pairsByOperation.GetValueOrDefault(activity.OperationId)))
                     .ToArray()));
         });
 

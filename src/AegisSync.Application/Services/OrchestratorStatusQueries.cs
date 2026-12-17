@@ -81,7 +81,7 @@ public sealed class OrchestratorStatusQueries(
             progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null },
             (destination ?? []).DistinctBy(path => Path.GetPathRoot(path), StringComparer.OrdinalIgnoreCase)
             .SelectMany(DestinationFreeSpace).ToArray(), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
-            metadata.JobDefinitionId);
+            metadata.JobDefinitionId, FolderPairId: metadata.FolderPairId);
 
     private async Task<JobGroupSummaryDto> ProjectGroupAsync(
         JobGroupRecord group, bool includeProgress, IReadOnlyDictionary<string, JobSummary>? summaries, CancellationToken ct)

@@ -80,12 +80,12 @@ and safety limits. For example, a pair on a fast SSD can finish before a pair on
 hard disk, even when the SSD pair appears later in the list. Use the **State** column to
 follow the run.
 
-Set **Sync** to **Left to right** to copy from FIREBIRD to AEGIS or **Right to left** to copy from
+Set **Sync** to **Mirror left to right** to copy from FIREBIRD to AEGIS or **Mirror right to left** to copy from
 AEGIS to FIREBIRD. The arrow shows the receiving side. The same named job can have independent
 pairs in both directions. Review shows each pair's direction and the paths it will change.
 
-Select files and folders with Ctrl or Shift, then click an action icon on a selected row.
-The menu shows three icons. Hover over an icon to read its label. Either direction overrides
+Select files and folders with Ctrl or Shift, then hover over or click an action icon on a selected row.
+The menu shows the same labelled arrows as the Sync picker in Jobs. Either direction overrides
 the job default for the selection. The two-way arrow compares the selection against the verified
 baseline and may leave conflicts for Review. Use **–** to skip an action where available. A
 folder choice applies to its contents, including files hidden by a filter. To limit a change
@@ -127,7 +127,7 @@ on the same volume, outside the mirrored tree. A destination file that changes a
 
 1. In **Jobs**, set **Sync** to **Synchronise** and save the named job. Use ordinary directories
    within a reachable drive or share on each endpoint. Install matching Orchestrator and endpoint builds.
-   The **Removals** column shows **In Review** because removals can occur on either side.
+   Review lists proposed removals, which can occur on either side.
 2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
    on each differing file. Later comparisons propose the changes from either side since the last
    verified run. Fast compares sizes and modification times when only metadata is available.
@@ -409,8 +409,9 @@ Pairing keys and spool write privileges belong to the service identities. Shared
 configured directory owners and writers before admitting work on that root.
 
 Operators can open published run and deep-verification reports through the named pipe. WPF opens
-a copy in the current user's temporary directory. In a grouped run, each folder-pair row opens
-its own report. Opening an artifact folder separately uses the caller's filesystem permissions.
+a copy in the current user's temporary directory. **More → Open report** offers a choice of
+folder pair for a multi-pair run. **Open report folder** goes directly to that launch's shared
+folder. Opening a folder uses the caller's filesystem permissions.
 
 ## Endpoint-work artifacts
 

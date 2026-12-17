@@ -216,7 +216,8 @@ public sealed class RunPreparationDirectorTests
 
         var hashSnapshot = snapshots.Last(snapshot => snapshot.ContentBytesHashed > 0);
         Assert.Equal(120, hashSnapshot.MetadataBytesScanned);
-        Assert.Equal(20, hashSnapshot.ContentBytesExpected);
+        Assert.Null(hashSnapshot.ContentBytesExpected);
+        Assert.Equal(20, hashSnapshot.Endpoints.Sum(endpoint => endpoint.ContentBytesExpected));
 
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
@@ -562,6 +563,8 @@ public sealed class RunPreparationDirectorTests
         var manifestReader = worker is RecordingEndpointRunPreparationWorker recordingWorker
             ? (IManifestReader)new WorkerManifestReader(recordingWorker)
             : new GeneratedManifestReader();
+        if (importer is DeterministicManifestImporter deterministicImporter)
+            deterministicImporter.Reader = manifestReader;
         var clock = new FakeClock(Now);
         var wizardEngine = new WizardEngineService(
             manifestReader,
@@ -884,15 +887,18 @@ public sealed class RunPreparationDirectorTests
     private sealed class DeterministicManifestImporter : IEndpointManifestImporter
     {
         public string? InvalidFolderPairId { get; set; }
+        public IManifestReader Reader { get; set; } = null!;
 
-        public Task<EndpointManifestImportResult> ImportManifestAsync(
+        public async Task<EndpointManifestImportResult> ImportManifestAsync(
             EndpointManifestResult manifest,
             CancellationToken cancellationToken = default)
         {
             if (string.Equals(manifest.FolderPairId, InvalidFolderPairId, StringComparison.Ordinal))
                 throw new InvalidDataException("bad manifest");
 
-            return Task.FromResult(new EndpointManifestImportResult(
+            var document = await Reader.ReadAsync(manifest.ManifestPath, cancellationToken);
+            var proved = document.Entries.Where(entry => entry.Checksum is not null).ToArray();
+            return new EndpointManifestImportResult(
                 manifest.OperationId,
                 manifest.EndpointId,
                 manifest.Side,
@@ -901,7 +907,11 @@ public sealed class RunPreparationDirectorTests
                 manifest.ManifestPath,
                 manifest.FileCount,
                 manifest.ErrorCount,
-                manifest.TotalBytes));
+                manifest.TotalBytes)
+            {
+                ProvenFiles = proved.Length,
+                ProvenBytes = proved.Sum(entry => entry.SizeBytes)
+            };
         }
     }
 

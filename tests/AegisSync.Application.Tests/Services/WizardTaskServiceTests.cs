@@ -119,6 +119,8 @@ public sealed class WizardTaskServiceTests
         var stored = store.Read(task.TaskId);
         Assert.NotNull(stored);
         var item = Assert.Single(stored!.Activity ?? []);
+        Assert.Equal("pair-1", item.FolderPairId);
+        Assert.Equal("Pair 1", item.FolderPairDisplayName);
         Assert.Equal(@"Brugge\one.txt", item.RelativePath);
         Assert.Equal("Checked", item.State);
         Assert.Contains("Endpoint-local deep verification checked", item.Message);
@@ -368,7 +370,7 @@ public sealed class WizardTaskServiceTests
                     [
                         new EndpointWorkActivity
                         {
-                            OperationId = request.OperationId,
+                            OperationId = PreparationRootOperation.For(request.OperationId, 0),
                             EndpointId = request.EndpointId,
                             SequenceNumber = 1,
                             RelativePath = ProgressPath,
@@ -378,7 +380,7 @@ public sealed class WizardTaskServiceTests
                         },
                         new EndpointWorkActivity
                         {
-                            OperationId = request.OperationId,
+                            OperationId = PreparationRootOperation.For(request.OperationId, 0),
                             EndpointId = request.EndpointId,
                             SequenceNumber = 2,
                             RelativePath = ProgressPath,

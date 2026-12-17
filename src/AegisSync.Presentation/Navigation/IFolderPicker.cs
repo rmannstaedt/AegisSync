@@ -15,6 +15,6 @@ public interface IFileOpener
     Task OpenDownloadedReportAsync(
         string fileName, Func<Stream, CancellationToken, Task> download, CancellationToken cancellationToken);
 
-    /// <summary>Reveal a file in its containing folder (Explorer on Windows).</summary>
-    void RevealInFolder(string path);
+    /// <summary>Open a folder or reveal a file. Returns false if the path is unavailable.</summary>
+    bool RevealInFolder(string path);
 }

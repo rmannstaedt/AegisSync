@@ -164,7 +164,8 @@ public sealed record JobStatusDto(
     int Finalizing = 0,
     string? ControlPhase = null,
     string? JobDefinitionId = null,
-    string? SubmissionFailure = null);
+    string? SubmissionFailure = null,
+    string? FolderPairId = null);
 
 // Reports the observed free space for a volume in the selected run.
 public sealed record DestinationVolumeFreeSpaceDto(
@@ -345,7 +346,9 @@ public sealed record WizardTaskActivityDto(
     string State,
     string Message,
     string? Side = null,
-    string? CompletedSides = null);
+    string? CompletedSides = null,
+    string? FolderPairId = null,
+    string? FolderPairDisplayName = null);
 
 // Reports the current phase and observed task progress.
 public sealed record WizardTaskProgressDto(

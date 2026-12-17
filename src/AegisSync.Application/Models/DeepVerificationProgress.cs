@@ -18,4 +18,5 @@ public sealed record DeepVerificationActivity(
     string State,
     string Message,
     DateTimeOffset Timestamp,
-    DeepVerificationSide Side = DeepVerificationSide.Both);
+    DeepVerificationSide Side = DeepVerificationSide.Both,
+    string? FolderPairId = null);

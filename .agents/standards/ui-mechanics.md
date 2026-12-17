@@ -20,7 +20,10 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Profile and folder-pair behaviour
 
 - Profile edits should not be silently lost.
-- Show left and right paths, direction and removal scope in Jobs and the job editor.
+- Show left and right paths and the sync direction in Jobs and the job editor.
+- Show Mirror left to right, Mirror right to left, and Synchronise when the pointer rests on the Sync arrow.
+  Keep click and keyboard access. Opening the hover menu leaves the current selection and focus in place.
+- Show proposed removals in Review. Use the same labels for Review's direction choices.
 - The Run buttons select comparison for all enabled pairs. Refresh keeps that choice.
 - Every transfer requires SHA-256 verification.
 - Direction must be clear for one-way sync.
@@ -48,9 +51,17 @@ verification, endpoint finalization, durable job execution, or resume logic.
 
 ## Execution and progress behaviour
 
+- Keep preparation metadata and content counters distinct through polling and completion.
+  Metadata describes the complete inventory. Content uses observed bytes and completed digests
+  during work and validated manifest digests in the preparation summary. Use a single preparation
+  ETA for discovered work, and leave the aggregate target open while more pairs can request hashes.
+
 - Execution starts only from an approved plan.
 - Execution is submitted to the orchestrator service.
 - UI remains responsive during long-running work.
+- Jobs shows one row per launch. Use the same bounded file activity table for all runs. Identify
+  each row by pair and file, even when two pairs have the same relative path. Keep report choices
+  under More and resolve the folder from the selected launch.
 - Status distinguishes copy, verification, finalization, skip, fail, pending, mismatch, cancellation, and completion.
 - Copy success and verification success are distinct.
 - Show a pause request until workers acknowledge interruption. Display the

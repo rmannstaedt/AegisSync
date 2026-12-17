@@ -10,6 +10,46 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class RunPreparationViewModelSmokeTests
 {
     [UiFact]
+    public async Task PreparationSummaryShowsProvenWorkAcrossFastAndDeepLaunches()
+    {
+        const string definition = "hash-summary";
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(harness.Right);
+        var left = Path.Combine(harness.Left, "keep.txt");
+        var right = Path.Combine(harness.Right, "keep.txt");
+        var extra = Path.Combine(harness.Right, "extra.txt");
+        await File.WriteAllTextAsync(left, new string('a', 1000), ct);
+        File.Copy(left, right);
+        await File.WriteAllTextAsync(extra, "extra", ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Hash summary",
+            [new("pair-1", "Pair 1", true, harness.Left, harness.Right, null, null,
+                "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "Delete", "LeaveUnresolved")], [])), ct);
+        var profile = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
+
+        await JobsViewDefinitionTests.RunOnStaThreadAsync(async () =>
+        {
+            var wizard = new NewJobWizardViewModel(client);
+            await wizard.StartRunFromProfileAsync(profile, ct);
+            var fast = wizard.CompareStep.PreparationResult!.Snapshot;
+            Assert.Equal((1L, 5L), (fast.ContentFilesHashed, fast.ContentBytesHashed));
+            Assert.Contains("1 file hashed (5 bytes)", wizard.PreparationSummaryText);
+
+            await wizard.StartRunFromProfileWithDeepVerifyAsync(profile, ct);
+            var deep = wizard.CompareStep.PreparationResult!.Snapshot;
+            Assert.NotEqual(fast.RunId, deep.RunId);
+            Assert.Equal((3L, 2005L), (deep.ContentFilesHashed, deep.ContentBytesHashed));
+            Assert.Equal(1000, Assert.Single(deep.Endpoints, endpoint => endpoint.Side == "Left").ContentBytesHashed);
+            Assert.Equal(1005, Assert.Single(deep.Endpoints, endpoint => endpoint.Side == "Right").ContentBytesHashed);
+            Assert.Contains("3 files hashed", wizard.PreparationSummaryText);
+            Assert.DoesNotContain("1 file hashed", wizard.PreparationSummaryText);
+        });
+        Assert.True(File.Exists(extra));
+    }
+
+    [UiFact]
     public async Task CompareStep_RunPreparationAsync_PreparesSmokeJobThroughRealServices()
     {
         await using var harness = await AegisSyncProcessHarness.StartAsync();
@@ -282,7 +322,7 @@ public sealed class RunPreparationViewModelSmokeTests
 
         Assert.Equal("from left", await File.ReadAllTextAsync(Path.Combine(harness.Right, "left.txt"), ct));
         Assert.Equal("from right", await File.ReadAllTextAsync(Path.Combine(harness.Left, "right.txt"), ct));
-        var reportPath = Path.Combine(harness.OrchestratorJobs, run.RunId, "reports", "report.json");
+        var reportPath = Path.Combine(submission.GroupFolder, "pair-001", "reports", "report.json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath, ct));
         Assert.False(string.IsNullOrWhiteSpace(report.RootElement.GetProperty("baselineGeneration").GetString()));
 

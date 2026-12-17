@@ -321,7 +321,7 @@ public sealed class JobsListViewModelTests
         Assert.Equal("Succeeded", definition.StatusText);
         var row = Assert.Single(definition.Runs);
         Assert.Equal("verify-1", row.RunId);
-        Assert.Equal("Deep verify", row.Kind);
+        Assert.True(row.IsDeepVerification);
         Assert.Equal("Verified", row.StatusText);
         Assert.Equal(@"C:\Verify\verify-1", row.JobFolder);
         Assert.Equal("photos", row.JobDefinitionName);
@@ -660,6 +660,32 @@ public sealed class JobsListViewModelTests
         Assert.Equal("group-1", row.RunId);
         Assert.True(row.IsGroup);
         Assert.Equal("Photos backup", row.DisplayName);
+    }
+
+    [Fact]
+    public async Task SinglePairActivityUsesTheSubmittedPairIdEvenWhenOnlyTheSecondPairRan()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "backup", "Backup",
+            [Pair("a", "Pair 1", "a", "A"), Pair("b", "Pair 2", "b", "B")]);
+        var folder = @"C:\Jobs\one";
+        client.Jobs.Add(new("one", Now, Now, JobStatus.Completed, folder, "Backup", "backup", JobDefinitionId: "backup"));
+        client.JobStatuses["one"] = new("one", JobStatus.Completed, Now, Now, 1, 0, 0, 0, 1, 0, 0, 0,
+            false, false, FolderPairId: "b");
+        client.EventsByRun["one"] = [new(0, "action", Now, ActionState.Approved, ActionState.Finalized,
+            "Endpoint finalized.", "shared.jpg")];
+        var opener = new RecordingReportOpener();
+        var details = new JobDetailsViewModel(client, opener);
+        var jobs = new JobsListViewModel(client, details);
+
+        await jobs.RefreshAsync();
+        await WaitUntilAsync(() => details.HasJobFolder);
+        var row = Assert.Single(details.LiveFileEvents);
+        Assert.Equal("Pair 2", row.Scope);
+        Assert.Equal("shared.jpg", row.FilePath);
+        Assert.Equal("Copied and verified.", row.DisplayMessage);
+        await details.OpenReportFolderAsync();
+        Assert.Equal(Path.Combine(folder, "reports"), Assert.Single(opener.Folders));
     }
 
     [Fact]
@@ -1308,6 +1334,30 @@ public sealed class JobsListViewModelTests
         Assert.Equal(["Only in left", "Mismatch"], details.LiveFileEvents.Select(row => row.DisplayState));
         Assert.Contains("File exists only on the left side", details.LiveFileEvents[0].DisplayMessage);
         Assert.Contains("Left size: 10", details.LiveFileEvents[1].DisplayMessage);
+    }
+
+    [Fact]
+    public async Task VerificationKeepsIdenticalRelativePathsInDifferentPairsSeparate()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.WizardTasks.Add(DeepVerificationTask("verify", "photos", "Running", 0, "output", activity:
+        [
+            new(0, Now, "shared.txt", "Hashing", "", FolderPairId: "a", FolderPairDisplayName: "Pair 1"),
+            new(1, Now, "shared.txt", "Checked", "", FolderPairId: "b", FolderPairDisplayName: "Pair 2")
+        ]));
+        var details = new JobDetailsViewModel(client);
+        await details.LoadDeepVerificationAsync("verify");
+        await details.RefreshAsync();
+        Assert.Equal(["Pair 1", "Pair 2"], details.LiveFileEvents.Select(row => row.Scope));
+
+        client.WizardTasks[0] = DeepVerificationTask("verify", "photos", "Succeeded", 2, "output", issues:
+        [
+            new(0, "a", "Pair 1", "shared.txt", "OnlyInLeft", "Left", ""),
+            new(1, "b", "Pair 2", "shared.txt", "Mismatched", "Both", "")
+        ]);
+        await details.RefreshAsync();
+        Assert.Equal(["Pair 1", "Pair 2"], details.LiveFileEvents.Select(row => row.Scope));
+        Assert.Equal(["Only in left", "Mismatch"], details.LiveFileEvents.Select(row => row.DisplayState));
     }
 
     [Fact]

@@ -264,6 +264,43 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task ScanAsync_SelectiveProgressCountsSuccessfulEmptyFilesAndOnlyBytesActuallyRead()
+    {
+        var entries = new[]
+        {
+            MakeEntry("skip.bin", 4096, FixedTime), MakeEntry("empty.bin", 0, FixedTime),
+            MakeEntry("unstable.bin", 1024, FixedTime)
+        };
+        var hasher = new FakeHashCalculator(path => path.EndsWith("empty.bin", StringComparison.Ordinal)
+            ? new("SHA-256", new string('a', 64), FileStatus.Ok)
+            : new("SHA-256", null, FileStatus.Unstable))
+        {
+            OnCompute = (path, progress) =>
+            {
+                if (path.EndsWith("unstable.bin", StringComparison.Ordinal))
+                {
+                    progress?.Report(new HashProgress(512, 1024));
+                    progress?.Report(new HashProgress(256, 1024));
+                }
+            }
+        };
+        var (service, writer, _) = Build(entries, hasher);
+        var reports = new List<ScanProgress>();
+
+        var summary = await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl",
+            HashRelativePaths: ["empty.bin", "unstable.bin"]), progress: new CaptureProgress<ScanProgress>(reports.Add));
+
+        Assert.Equal(3, summary.FileCount);
+        Assert.Equal(5120, summary.TotalBytes);
+        Assert.Null(writer.WrittenEntries[0].Checksum);
+        Assert.Equal(FileStatus.Unstable, writer.WrittenEntries[2].Status);
+        Assert.Contains(reports, report => report.CurrentPath == "empty.bin" && report.FilesProcessed == 1 && report.BytesProcessed == 0);
+        Assert.All(reports, report => Assert.InRange(report.BytesProcessed, 0, 512));
+        Assert.Equal(reports.Select(report => report.BytesProcessed).Order(), reports.Select(report => report.BytesProcessed));
+        Assert.Equal((1, 512L), (reports[^1].FilesProcessed, reports[^1].BytesProcessed));
+    }
+
+    [Fact]
     public async Task ScanAsync_WithComputeHash_StartsHashingBeforeEstimateCompletes()
     {
         var estimateCanFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

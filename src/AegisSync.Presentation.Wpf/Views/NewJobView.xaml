@@ -60,6 +60,39 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="ReviewActionMenuButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="54" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Background" Value="#E5E7EB" />
+            <Setter Property="BorderBrush" Value="#8A8F98" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="OperationBackground"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="OperationBackground" Property="BorderBrush"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="OperationBackground" Property="BorderBrush"
+                                        Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="OperationBackground" Property="Opacity" Value="0.65" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Geometry x:Key="ReviewTwoWayArrow">M 0 6 L 8 0 L 8 4 L 16 4 L 16 0 L 24 6 L 16 12 L 16 8 L 8 8 L 8 12 Z</Geometry>
         <Geometry x:Key="ReviewTwoWayChevron">M 5 3 L 9 3 L 14 8 L 9 13 L 5 13 L 10 8 Z M 16 3 L 20 3 L 25 8 L 20 13 L 16 13 L 21 8 Z</Geometry>
         <DataTemplate x:Key="ReviewDirectionChoiceTemplate" DataType="{x:Type p:ReviewActionOption}">
@@ -1568,7 +1601,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Action" Width="88">
+                            <DataGridTemplateColumn Header="Action" Width="94">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}" />
                                 </DataGridTemplateColumn.CellStyle>
@@ -1580,20 +1613,19 @@
                                                         HorizontalAlignment="Center">
                                                 <Button x:Name="ReviewActionMenuButton"
                                                         Tag="ReviewActionMenu"
-                                                        Width="40" Height="24" Padding="0"
+                                                        Style="{StaticResource ReviewActionMenuButtonStyle}"
                                                         IsEnabled="{Binding DataContext.CanChangeReviewActions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         AutomationProperties.AutomationId="NewJob.ReviewActionMenu"
                                                         AutomationProperties.Name="{Binding OperationToolTip}"
                                                         MouseEnter="OnReviewActionMenuMouseEnter"
                                                         MouseLeave="OnReviewActionMenuMouseLeave"
                                                         Click="OnReviewActionMenuClick">
-                                                        <Grid Width="30"
-                                                              Height="16"
-                                                              SnapsToDevicePixels="True"
-                                                              UseLayoutRounding="True">
-                                                            <Border x:Name="OperationBackground"
-                                                                    CornerRadius="2"
-                                                                    Background="#E5E7EB" />
+                                                    <Grid Height="16" SnapsToDevicePixels="True" UseLayoutRounding="True">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="30" />
+                                                            <ColumnDefinition Width="14" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Grid.Column="0">
                                                             <Path x:Name="DirectionArrow"
                                                                   Data="M 6 6 L 17 6 L 17 3 L 26 8 L 17 13 L 17 10 L 6 10 Z"
                                                                   Fill="#00A83B"
@@ -1613,6 +1645,14 @@
                                                                        VerticalAlignment="Center"
                                                                        Visibility="Collapsed" />
                                                         </Grid>
+                                                        <Path x:Name="ActionDropDownChevron"
+                                                              Grid.Column="1"
+                                                              Width="6" Height="4"
+                                                              HorizontalAlignment="Center"
+                                                              VerticalAlignment="Center"
+                                                              Fill="#374151"
+                                                              Data="M 0 0 L 6 0 L 3 4 Z" />
+                                                    </Grid>
                                                 </Button>
                                                 <ToggleButton x:Name="SkipToggle"
                                                               Content="—"
@@ -1631,11 +1671,13 @@
                                                 <Setter TargetName="SkipToggle" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#49B568" />
                                                 <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyOverwrite">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#49B568" />
                                                 <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding UsesTwoWayChevron}" Value="True">
@@ -1649,37 +1691,43 @@
                                                 </Setter>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Skip">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Conflict">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FFF2CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#FFF2CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#C28E30" />
                                                 <Setter TargetName="OperationSymbol" Property="Text" Value="?" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="Delete">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#CB6565" />
                                                 <Setter TargetName="OperationSymbol" Property="Text" Value="×" />
                                                 <Setter TargetName="OperationSymbol" Property="Foreground" Value="#991B1B" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="RemoveEmptyDirectory">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#CB6565" />
                                                 <Setter TargetName="OperationSymbol" Property="Text" Value="×" />
                                                 <Setter TargetName="OperationSymbol" Property="Foreground" Value="#991B1B" />
                                                 <Setter TargetName="OperationSymbol" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CreateDirectory">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#49B568" />
                                                 <Setter TargetName="DirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding IsIncluded}" Value="False">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#EEF0F2" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#8A8F98" />
                                                 <Setter TargetName="DirectionArrow" Property="Fill" Value="#8C959F" />
                                                 <Setter TargetName="OperationSymbol" Property="Foreground" Value="#8C959F" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="MixedDirection">
-                                                <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ReviewActionMenuButton" Property="BorderBrush" Value="#49B568" />
                                                 <Setter TargetName="MixedDirectionArrow" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>

@@ -110,7 +110,14 @@ public sealed record EndpointManifestImportResult(
     string ImportedManifestPath,
     int FileCount,
     int ErrorCount,
-    long TotalBytes);
+    long TotalBytes)
+{
+    // In-process accounting from validated manifest entries. The spool result keeps inventory totals.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long ProvenFiles { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long ProvenBytes { get; init; }
+}
 
 // Identifies the saved job and folder pairs requested for preparation.
 public sealed record RunPreparationRequestDto(

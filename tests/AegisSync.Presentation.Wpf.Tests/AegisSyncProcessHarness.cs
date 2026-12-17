@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using AegisSync.Application;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
 
@@ -79,7 +80,9 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
     public async Task WaitForJobAsync(string runId, JobStatus status, CancellationToken cancellationToken = default)
     {
-        var jobJson = Path.Combine(OrchestratorJobs, runId, "job.json");
+        var jobJson = GroupedRunId.TryParse(runId, out var groupId, out var slot)
+            ? Path.Combine(OrchestratorJobs, "_groups", groupId, slot, "job.json")
+            : Path.Combine(OrchestratorJobs, runId, "job.json");
         try
         {
             await WaitUntilAsync(async () =>

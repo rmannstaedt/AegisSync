@@ -170,6 +170,14 @@ covers Refresh retries, filtered folders, matching content, and route-specific E
 Implementation and local verification are complete. Attended and separate-machine acceptance
 of these changes are pending.
 
+### Scan efficiency and progress accuracy
+
+**Status** Implemented and verified locally. Attended installed-service and two-host acceptance remain pending.
+The [completed plan](../.agents/implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+records one fewer recursive walk for each affected hash request. The preparation summary counts
+confirmed hashes and their bytes separately from inventory totals. Drift checks and root-only
+two-way settlement are preserved. Admission and history costs were measured for future work.
+
 ### Phase 16 - Arbitrary endpoints and endpoint-based licensing
 
 **Status** Planned. [Implementation stages and decisions](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md).

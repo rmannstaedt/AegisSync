@@ -31,6 +31,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     public IWizardTaskStore WizardTaskStore { get; }
     public OrchestratorRecoveryStatus RecoveryStatus { get; }
     public OrchestratorJobRecoveryService JobRecovery => _app.Services.GetRequiredService<OrchestratorJobRecoveryService>();
+    public JobAdmissionService Admission => _app.Services.GetRequiredService<JobAdmissionService>();
+    public ISetupWorkGate SetupGate => _app.Services.GetRequiredService<ISetupWorkGate>();
 
     private OrchestratorHttpHostFixture(
         WebApplication app,
@@ -78,7 +80,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         IHashCalculator? endpointHash = null,
         int? localControlSelector = null,
         bool usePerEndpointStagingRoots = false,
-        Func<ITwoWayBaselineStore, ITwoWayBaselineStore>? wrapBaselineStore = null)
+        Func<ITwoWayBaselineStore, ITwoWayBaselineStore>? wrapBaselineStore = null,
+        Func<string, IFileSystemReader>? endpointReader = null,
+        IProfileRepository? profiles = null)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -169,7 +173,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
-        builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+        profiles ??= new JsonProfileRepository();
+        builder.Services.AddSingleton<IProfileRepository>(profiles);
         var historyStore = new JsonPerformanceHistoryStore(profilesFolder, clock);
         builder.Services.AddSingleton<IPerformanceHistoryStore>(historyStore);
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
@@ -211,7 +216,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var files = new FileTwoWayBaselineStore(jobsRoot);
         var baselineStore = wrapBaselineStore?.Invoke(files) ?? files;
         var twoWayReview = new TwoWayReviewService(baselineStore, clock, EndpointPathNamespaces.Shared,
-            new JsonProfileRepository(), wizardWorkspace, new(jobStore, fs));
+            profiles, wizardWorkspace, new(jobStore, fs));
         var manifestReader = new JsonlManifestReader();
         var twoWay = new TwoWayRunVerification(baselineStore, preparationWorker,
             new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock),
@@ -311,6 +316,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     stagingRoots,
                     endpointStartGate,
                     endpointHash,
+                    endpointReader?.Invoke("firebird"),
                     endpointStop.Token),
                 StartEndpointRunner(
                     endpointJobs,
@@ -322,6 +328,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     stagingRoots,
                     endpointStartGate,
                     endpointHash,
+                    endpointReader?.Invoke("aegis"),
                     endpointStop.Token)
             }
             : [];
@@ -361,6 +368,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         DestinationStagingRoots stagingRoots,
         Task? startGate,
         IHashCalculator? endpointHash,
+        IFileSystemReader? reader,
         CancellationToken cancellationToken)
     {
         if (startGate is not null)
@@ -375,7 +383,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             new SystemFileSystem(),
             hash,
             new ScanService(
-                new FileSystemReader(),
+                reader ?? new FileSystemReader(),
                 hash,
                 new JsonlManifestWriter(),
                 clock),

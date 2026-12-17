@@ -26,7 +26,10 @@ public partial class JobsView : UserControl
     private readonly ProgressPollCadence _progressCadence = new();
     private readonly UiLayoutStore _layoutStore;
     private readonly Func<Window?, string, MessageBoxButton, MessageBoxResult> _promptForUnsavedEdits;
-    private bool _layoutApplied;
+    private readonly GridLength _defaultJobsListWidth;
+    private readonly GridLength _defaultJobDetailsWidth;
+    private readonly (DataGridColumn Column, DataGridLength Width, int Index)[] _defaultColumns;
+    private JobsLayoutState? _appliedLayout;
     private bool _isRefreshing;
     private CancellationTokenSource? _activeDetailsPoll;
     private Window? _ownerWindow;
@@ -51,6 +54,11 @@ public partial class JobsView : UserControl
         _layoutStore = layoutStore;
         _promptForUnsavedEdits = promptForUnsavedEdits;
         InitializeComponent();
+        _defaultJobsListWidth = JobsListColumn.Width;
+        _defaultJobDetailsWidth = JobDetailsColumn.Width;
+        DataGrid[] grids = [JobDefinitionsGrid, FolderPairsGrid, RunsGrid, JobDetailsEventsGrid];
+        _defaultColumns = grids.SelectMany(grid =>
+            grid.Columns.Select((column, index) => (column, column.Width, index))).ToArray();
         // Poll only live run details. The job list/editor refresh is user-triggered so editing
         // controls, drop-downs, and context menus keep ownership of their interaction state.
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -63,6 +71,7 @@ public partial class JobsView : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _layoutStore.LayoutReset += OnLayoutReset;
         ApplySavedLayout();
         AttachOwnerWindow();
         SubscribeToRunDetails();
@@ -76,6 +85,7 @@ public partial class JobsView : UserControl
     {
         _timer.Stop();
         CancelDetailsPoll();
+        _layoutStore.LayoutReset -= OnLayoutReset;
         SaveLayout();
         if (_ownerWindow is not null)
         {
@@ -501,18 +511,6 @@ public partial class JobsView : UserControl
         vm.SelectedRun = run;
         if (vm.OpenSelectedRunCommand.CanExecute(null))
             vm.OpenSelectedRunCommand.Execute(null);
-    }
-
-    private void OnJobDetailsGroupChildrenMouseDoubleClick(object sender, MouseButtonEventArgs e)
-    {
-        if (DataContext is not JobsListViewModel { Details: { } details } ||
-            FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject)?.Item is not JobGroupChildRowViewModel)
-        {
-            return;
-        }
-
-        if (details.ReviewPlanCommand.CanExecute(null))
-            details.ReviewPlanCommand.Execute(null);
     }
 
     private void OnFolderPairDragHandlePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -959,29 +957,59 @@ public partial class JobsView : UserControl
         return false;
     }
 
+    private void OnLayoutReset(object? sender, EventArgs e) => ApplySavedLayout();
+
     private void ApplySavedLayout()
     {
-        if (_layoutApplied)
+        var layout = _layoutStore.Load().Jobs;
+        if (ReferenceEquals(layout, _appliedLayout))
             return;
 
-        var layout = _layoutStore.Load().Jobs;
-        if (IsPositive(layout.JobsListWeight) && IsPositive(layout.DetailsWeight))
+        if (_appliedLayout is not null)
         {
-            JobsListColumn.Width = new GridLength(layout.JobsListWeight!.Value, GridUnitType.Star);
-            JobDetailsColumn.Width = new GridLength(layout.DetailsWeight!.Value, GridUnitType.Star);
+            // A reset can arrive while Jobs is visible or before it is opened again.
+            RestoreDefaultColumns();
+            FolderPairsExpander.IsExpanded = true;
+            ResetFolderPairsPaneHeight();
         }
+
+        var hasSavedWidths = IsPositive(layout.JobsListWeight) && IsPositive(layout.DetailsWeight);
+        JobsListColumn.Width = hasSavedWidths
+            ? new GridLength(layout.JobsListWeight!.Value, GridUnitType.Star)
+            : _defaultJobsListWidth;
+        JobDetailsColumn.Width = hasSavedWidths
+            ? new GridLength(layout.DetailsWeight!.Value, GridUnitType.Star)
+            : _defaultJobDetailsWidth;
 
         var leftOrder = ParsePaneOrder(layout.LeftPanes, DefaultLeftPaneOrder);
         var rightOrder = ParsePaneOrder(layout.RightPanes, DefaultRightPaneOrder);
         ApplyPaneLayout(leftOrder, rightOrder);
         ApplyJobDefinitionColumnOrder(layout.JobDefinitionColumns);
 
-        _layoutApplied = true;
+        _appliedLayout = layout;
+    }
+
+    private void RestoreDefaultColumns()
+    {
+        _isApplyingJobDefinitionColumnOrder = true;
+        try
+        {
+            foreach (var (column, width, index) in _defaultColumns)
+            {
+                column.Width = width;
+                column.DisplayIndex = index;
+            }
+        }
+        finally
+        {
+            _isApplyingJobDefinitionColumnOrder = false;
+        }
     }
 
     private void SaveLayout()
     {
-        if (JobsListColumn.ActualWidth <= 0 ||
+        if (_appliedLayout is null ||
+            JobsListColumn.ActualWidth <= 0 ||
             JobDetailsColumn.ActualWidth <= 0)
         {
             return;
@@ -989,8 +1017,12 @@ public partial class JobsView : UserControl
 
         _layoutStore.Update(state =>
         {
-            state.Jobs.JobsListWeight = JobsListColumn.ActualWidth;
-            state.Jobs.DetailsWeight = JobDetailsColumn.ActualWidth;
+            if (!ReferenceEquals(state.Jobs, _appliedLayout))
+                return;
+
+            var useStarWidths = JobsListColumn.Width.IsStar && JobDetailsColumn.Width.IsStar;
+            state.Jobs.JobsListWeight = useStarWidths ? JobsListColumn.Width.Value : JobsListColumn.ActualWidth;
+            state.Jobs.DetailsWeight = useStarWidths ? JobDetailsColumn.Width.Value : JobDetailsColumn.ActualWidth;
             state.Jobs.LeftPanes = GetPaneOrder(LeftPaneHost).Select(pane => pane.ToString()).ToList();
             state.Jobs.RightPanes = GetPaneOrder(RightPaneHost).Select(pane => pane.ToString()).ToList();
             state.Jobs.JobDefinitionColumns = GetJobDefinitionColumnOrder();

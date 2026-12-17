@@ -58,16 +58,12 @@ internal sealed class WpfFileOpener : IFileOpener
         }
     }
 
-    public void RevealInFolder(string path)
+    public bool RevealInFolder(string path)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        if (File.Exists(path))
-        {
-            Process.Start("explorer.exe", $"/select,\"{path}\"");
-        }
-        else if (Directory.Exists(path))
-        {
-            Process.Start("explorer.exe", $"\"{path}\"");
-        }
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var select = File.Exists(path);
+        if (!select && !Directory.Exists(path)) return false;
+        using var explorer = Process.Start("explorer.exe", select ? $"/select,\"{path}\"" : $"\"{path}\"");
+        return true;
     }
 }

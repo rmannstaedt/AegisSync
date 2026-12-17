@@ -42,6 +42,54 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task GroupedJobsRemainIndependentlyRecoverableUnderOneRootAfterRestart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var request = Guid.NewGuid();
+        var launch = Directory.CreateDirectory(Path.Combine(_dir.Root, "_groups", $"group-{request:N}")).FullName;
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var first = await store.CreateJobAsync(MakePlan(GroupedRunId.Create(request, 0)), folderPairId: "photos");
+        var second = await store.CreateJobAsync(MakePlan(GroupedRunId.Create(request, 1)), folderPairId: "archive");
+        await store.UpdateStatusAsync(first, JobStatus.Completed, ct);
+        await store.UpdateStatusAsync(second, JobStatus.Running, ct);
+        Assert.Equal(Path.Combine(launch, "pair-001"), first.JobFolder);
+        Assert.Equal(Path.Combine(launch, "pair-002"), second.JobFolder);
+        Assert.False(Directory.Exists(Path.Combine(_dir.Root, second.RunId)));
+
+        var reopened = new FileSystemJobStore(_dir.Root, new SystemClock());
+        Assert.Equal(2, (await reopened.ListJobsAsync(ct)).Count);
+        Assert.Equal(second.RunId, Assert.Single(await reopened.InspectActiveJobsAsync(ct)).RunId);
+        Assert.Equal(second.RunId, Assert.Single(await reopened.ListNonTerminalJobsAsync(ct)).RunId);
+        Assert.Equal(second.JobFolder, (await reopened.ReadProgressAsync(second.RunId, ct))?.JobFolder);
+        Assert.Equal("archive", (await reopened.LoadJobAsync(second.RunId, ct)).Metadata.FolderPairId);
+        await using var lease = await reopened.TryAcquireRunWriterAsync(second.RunId, ct);
+        Assert.NotNull(lease);
+        Assert.Null(await store.TryAcquireRunWriterAsync(second.RunId, ct));
+        await reopened.RecordOrchestratorInterruptionAsync(second.RunId, ct);
+        Assert.True((await store.ReadMetadataAsync(second.RunId, ct)).OrchestratorExecutionInterrupted);
+        Assert.False((await store.ReadMetadataAsync(first.RunId, ct)).OrchestratorExecutionInterrupted);
+    }
+
+    [Fact]
+    public async Task MetadataFromAnotherLaunchInTheSameSlotCannotBeUsed()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        async Task<JobHandle> CreateFirstPair()
+        {
+            var request = Guid.NewGuid();
+            Directory.CreateDirectory(Path.Combine(_dir.Root, "_groups", $"group-{request:N}"));
+            return await store.CreateJobAsync(MakePlan(GroupedRunId.Create(request, 0)));
+        }
+
+        var first = await CreateFirstPair();
+        var second = await CreateFirstPair();
+        File.Copy(Path.Combine(first.JobFolder, "job.json"), Path.Combine(second.JobFolder, "job.json"), overwrite: true);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync(second.RunId));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.InspectActiveJobsAsync(CancellationToken.None));
+        Assert.Equal(first.RunId, Assert.Single(await store.ListJobsAsync()).RunId);
+    }
+
+    [Fact]
     public async Task SharedRootRecoveryEnumerationExcludesDiagnosticAndUnspecifiedOwners()
     {
         var clock = new SystemClock();

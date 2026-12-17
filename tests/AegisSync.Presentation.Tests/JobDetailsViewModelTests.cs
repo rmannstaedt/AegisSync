@@ -858,6 +858,10 @@ public sealed class JobDetailsViewModelTests
 
         Assert.Equal(2, vm.LiveFileEvents.Count);
         Assert.Equal(["Photos: shared.jpg", "Archive: shared.jpg"], vm.LiveFileEvents.Select(e => e.DisplayPath));
+        Assert.Equal(["Photos", "Archive"], vm.LiveFileEvents.Select(e => e.Scope));
+        Assert.All(vm.LiveFileEvents, row => Assert.Equal("shared.jpg", row.FilePath));
+        Assert.Equal("copying photos", vm.LiveFileEvents[0].DisplayMessage);
+        Assert.Equal("0 of 2 job actions complete", vm.ProgressText);
 
         client.EventsByRun["child-1"].Add(
             new ActionEventDto(1, "act-0001", Now.AddSeconds(1), ActionState.CopyingToStaging, ActionState.Finalized, "photos done", "shared.jpg"));
@@ -871,7 +875,7 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
-    public async Task LoadGroup_UsesChildJobParentAsUsefulArtifactFolder()
+    public async Task GroupFolderAndIndividualReportFollowTheSelectedLaunch()
     {
         var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
@@ -881,8 +885,8 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Completed,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", Now),
-                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\child-2", Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Completed, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\_groups\group-1\pair-002", Now)
             ],
             DisplayName: "Backup",
             JobDefinitionName: "backup"));
@@ -902,16 +906,39 @@ public sealed class JobDetailsViewModelTests
         var vm = new JobDetailsViewModel(client, opener);
         await vm.LoadGroupAsync("group-1");
 
-        Assert.Equal(@"C:\Jobs", vm.JobFolder);
-        Assert.Equal(@"C:\Jobs", vm.ReportFilePath);
-        Assert.Equal("Open artifact folders", vm.OpenJobFolderButtonText);
-        Assert.Equal("Open report folder", vm.OpenReportButtonText);
+        var docs = vm.GroupChildren[1];
+        await vm.RefreshAsync();
+        Assert.Same(docs, vm.GroupChildren[1]);
+        await vm.OpenReportFolderCommand.ExecuteAsync(null);
+        Assert.Equal(@"C:\Jobs\_groups\group-1", Assert.Single(opener.Folders));
         Assert.True(vm.HasReportFile);
 
-        await vm.OpenChildReportAsync(vm.GroupChildren[1]);
+        await docs.OpenReportCommand.ExecuteAsync(docs);
+        await vm.LoadGroupAsync("missing-group");
+        Assert.False(vm.OpenReportFolderCommand.CanExecute(null));
+        Assert.False(docs.OpenReportCommand.CanExecute(docs));
+        await vm.OpenChildReportAsync(docs);
 
         Assert.Equal(("child-2", false), Assert.Single(client.MarkdownRequests));
         Assert.Equal(("report.md", "# Child report"), Assert.Single(opener.Opened));
+    }
+
+    [Fact]
+    public async Task FolderAccessFailureIsVisibleAndDoesNotRedirectToTheJobsRoot()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var opener = new RecordingReportOpener { FolderAvailable = false };
+        var vm = new JobDetailsViewModel(client, opener);
+        await vm.LoadAsync("run-1");
+        vm.JobFolder = @"C:\Jobs\run-1";
+        await vm.OpenReportFolderAsync();
+        Assert.Contains("unavailable", vm.ReportOpenError);
+        Assert.Equal(Path.Combine(vm.JobFolder, "reports"), Assert.Single(opener.Folders));
+        vm.BeforeUserActionAsync = async ct => { await vm.LoadAsync("run-2", ct); return true; };
+        await vm.OpenReportFolderAsync();
+        Assert.Single(opener.Folders);
+        Assert.Null(vm.ReportOpenError);
     }
 
     [Fact]
@@ -948,7 +975,9 @@ public sealed class JobDetailsViewModelTests
         await vm.LoadDeepVerificationAsync("verify-1");
 
         await vm.OpenReportFileAsync();
+        await vm.OpenReportFolderAsync();
 
+        Assert.Equal(result.OutputFolder, Assert.Single(opener.Folders));
         Assert.True(vm.HasReportFile);
         Assert.Null(vm.ReportOpenError);
         Assert.Equal(("verify-1", true), Assert.Single(client.MarkdownRequests));

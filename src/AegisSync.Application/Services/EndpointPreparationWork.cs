@@ -42,9 +42,13 @@ internal sealed class EndpointPreparationWork(
         else
         {
             var progress = new ScanToEndpointWorkProgressAdapter(jobsRoot, request, artifacts, clock, time, ct);
-            summary = request.HashSelectedPathsOnly
-                ? await scanService.ScanSelectedProofsAsync(scan, ct, progress)
-                : await scanService.ScanAsync(scan, ct, progress);
+            // Review preparation supplies its estimates from imported metadata on the Orchestrator.
+            if (request.HashSelectedPathsOnly)
+                summary = await scanService.ScanSelectedProofsAsync(scan, ct, progress);
+            else if (request.OperationId.Value.StartsWith(PreparationRootOperation.ReviewPreparationPrefix, StringComparison.Ordinal))
+                summary = await scanService.ScanForPreparationAsync(scan, ct, progress);
+            else
+                summary = await scanService.ScanAsync(scan, ct, progress);
             progress.Complete();
         }
         if (mirror is not null && mirror.ObserveSyncRoot(request.RootPath!) != observedRoot)
@@ -102,10 +106,6 @@ internal sealed class EndpointPreparationWork(
         {
             lock (_gate)
             {
-                // A concurrent metadata estimate can arrive after a newer scan callback.
-                if (value.FilesProcessed < _latest?.FilesProcessed)
-                    return;
-
                 _latest = value;
                 if (value.CurrentPath is { Length: > 0 } path &&
                     (_request.ComputeHash || _hashRelativePaths?.Contains(path) == true))

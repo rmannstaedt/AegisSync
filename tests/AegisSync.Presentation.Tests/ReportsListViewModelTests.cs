@@ -100,5 +100,12 @@ internal sealed class RecordingReportOpener : IFileOpener
         Opened.Add((fileName, System.Text.Encoding.UTF8.GetString(buffer.ToArray())));
     }
 
-    public void RevealInFolder(string path) => throw new InvalidOperationException("This test uses the report download.");
+    public List<string> Folders { get; } = [];
+    public bool FolderAvailable { get; set; } = true;
+
+    public bool RevealInFolder(string path)
+    {
+        Folders.Add(path);
+        return FolderAvailable;
+    }
 }

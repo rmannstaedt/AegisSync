@@ -2,6 +2,35 @@
 
 ## Current Objective
 
+### 2026-12-17 · Scan efficiency and progress accuracy
+
+All six stages of the [scan plan](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+are complete. A new left file in two-way preparation now takes 2/1 walks in Fast and 2/2 in deep,
+down from 3/1 and 3/3. The Fast mirror fixture shows 1 file and 5 bytes hashed with 2 files and
+1,005 bytes recorded in the right inventory. SHA-256 transfer verification, safe approved
+removal, drift rejection and [root-only settlement](decisions.md#adr-025---derive-the-two-way-baseline-from-review-and-verified-outcomes)
+remain covered. The failed-payload matrix passed. The cost measurements did not change production
+admission or history lookup.
+
+The Release build passed with zero warnings and errors. Standard verification passed 1,376 tests
+with 16 opt-in skips. Full verification passed 1,392 tests with zero skips, including desktop,
+performance and the 2 GiB disk sample. See `artifacts/scan-plan/standard` and `artifacts/scan-plan/full`.
+The installer predates this work. For a matched desktop and service build, use the
+[acceptance walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
+
+## Previous milestones
+
+### 2026-12-16 · Run history and report folders
+
+Jobs shows one row per launch and one recent file activity table with a Pair column.
+More opens the selected run's folder and offers the individual pair reports. New multi-pair
+runs keep their complete Orchestrator job folders under the committed group directory.
+See [Submit admission](../../docs/AegisSync-SystemArchitecture.md#submit-admission).
+
+The development setup was cleared at the owner's request. Create fresh named jobs for testing.
+The Release build passed and all 1,371 tests passed, including desktop, disk and performance tests.
+Results are in `artifacts/run-root/full/`. The existing installer predates these changes.
+
 ### 2026-12-16 · Two-way completion without a second tree scan
 
 Fast and deep runs preserve the initial selection time and apply verified results to the Review
@@ -100,7 +129,9 @@ work. Preserve the job and endpoint spools until the original evidence is availa
 [14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md)
 
 Phase 11 right-to-left implementation is complete. Its original Keep and Mirror choices have
-since been replaced in the desktop by a read-only Removals column and per-run decisions.
+since been replaced in the desktop by explicit mirror direction labels and per-run decisions
+in Review. The Jobs pane and job editor open Sync choices on hover, click, or keyboard activation.
+Review uses the same Mirror left to right, Mirror right to left, and Synchronise labels.
 At the time, Keep and Mirror, direction-aware staging and
 control, Review, and local CLI execution passed the Release build and the 1,191-test standard
 suite with six opt-in skips. The owner deferred live acceptance. Use the
@@ -257,6 +288,11 @@ no build was required for the documentation edits themselves.
   issues during testing were stale-binary observations.
 
 ## Recommended Next Steps
+
+- For scan acceptance, use the completed plan's
+  [Fast, deep and Refresh walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
+
+### Separate Phase 16 work
 
 - Read [AGENTS.md](../../AGENTS.md), the [project guide](../../docs/PROJECT-GUIDE.md) and
   [Phase 16 references](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#assumptions-and-related-material).

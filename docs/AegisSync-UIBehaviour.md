@@ -47,7 +47,10 @@ Confirming deletion also discards that job's unsaved folder-pair edits in the Jo
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
-The Jobs pane and job editor show the left and right paths, sync direction and removal scope.
+The Jobs pane and job editor show both paths and the sync direction. The direction picker
+labels its one-way choices **Mirror left to right** and **Mirror right to left**. Hovering over
+the arrow opens the choices without moving keyboard focus or changing the direction. Clicking
+or using the keyboard also opens the picker. Review shows the files and folders proposed for removal.
 The operator chooses the comparison when starting the job. Internal keys and storage names are not primary user-facing fields.
 
 The saved order is used for display. The services determine scan and execution order using
@@ -103,6 +106,11 @@ the UI should keep one preparation ETA and avoid making progress appear to move 
 metadata-represented bytes with content-hashed bytes. The single preparation ETA should represent
 the slowest active preparation lane that the service exposes; while active work exists but no
 reliable rate is available, the UI may show an estimating message.
+
+Content progress shows bytes read and completed file digests. The total stays provisional
+while additional folder pairs can request hashing. The completed preparation summary shows
+the number of files and bytes with confirmed hashes, including zero-byte files. Inventory totals
+continue to describe all files represented in the scan.
 
 When preparation fails for one or more folder pairs but other pairs produce review plans, the UI
 must tell the user which pairs were skipped before `Run` can be used. This may appear in the
@@ -164,15 +172,16 @@ three filters. Approval and execution use the full Review plan, including action
 ### UI-PLAN-004 — Safe action editing only
 
 Before submission, select files or folders and hover over or click an action icon on one of the
-selected rows. Both menus show the **Left to right**, **Right to left**, and **Two-way sync** arrows
+selected rows. The small down arrow inside the action button indicates that it opens a menu.
+Both menus show the **Mirror left to right**, **Mirror right to left**, and **Synchronise** arrows
 with their labels. The hover menu leaves keyboard focus in place. Click the action icon or activate
 it with the keyboard to open the keyboard-navigable menu. Choose an arrow to apply it to the
 selection across pairs. The saved direction supplies the defaults for other rows.
 The separate **–** button skips an item where available. Either direction chooses which side
-supplies the result, and **Two-way sync** uses the baseline comparison. Selecting a folder
+supplies the result, and **Synchronise** uses the baseline comparison. Selecting a folder
 applies the direction or Skip to its contents, including nested items hidden by a filter. A later
 file choice applies only to that file. Review shows the resulting receiver, overwrite or removal.
-**Two-way sync** can use a verified copy from a previous one-way run for that pair and file.
+**Synchronise** can use a verified copy from a previous one-way run for that pair and file.
 If both files are present and exactly one version matches the verified copy, Review proposes
 copying from the changed side. If one file is missing, Review can propose removing the surviving
 copy when both folder IDs still match and the surviving checksum matches the verified copy.
@@ -310,7 +319,10 @@ For large jobs, users should be able to inspect per-action status.
 The Jobs details pane should also summarize live progress with completed/active/pending counts,
 latest activity, and last update time so users do not need to read console output to understand
 whether a job is moving.
-The live window keeps up to 256 file rows. Review Plan and the final reports provide further
+The Runs table shows Started, Status and Updated. Run details shows recent file activity for
+the whole launch in a single table. The Pair column identifies each file's folder pair, even
+when only one pair had work. Equal relative paths in different pairs remain separate.
+The live window keeps up to 256 file rows. Review plan and the final reports provide further
 detail. Deep verification shows up to 256 issues in Jobs and records the full list in its reports.
 
 ### UI-STATUS-003 — Endpoint status is visible
@@ -390,7 +402,7 @@ operation leaves the progress state.
 Technical artifact commands such as opening job artifact folders, opening report files/folders, and
 opening retained preparation task details should be grouped behind a secondary `More` menu. They
 are useful for diagnostics and audit, but should not compete with the primary run control and
-inspection commands.
+inspection commands. The More button shows a small down arrow to indicate that it opens a menu.
 
 ## Warning behaviour
 
@@ -483,10 +495,12 @@ place; a valid marker remains when the root is kept so a later cleanup can still
 
 ### UI-REPORT-001 — Reports are easy to open
 
-After completion, `Open report` downloads the published Markdown through the Orchestrator and
-opens a local copy. Group details provide `Open report` on each terminal folder-pair row. Deep
-verification opens the report for the completed task. Retrieval failures remain visible in the UI.
-Explicit artifact-folder commands use the current user's filesystem access.
+After completion, **More → Open report** downloads the published Markdown through the Orchestrator
+and opens a local copy. For a multi-pair run the submenu offers a report for each finished pair.
+Deep verification opens the report for the completed task. **More → Open report folder** opens
+the selected run's reports directory, the shared launch folder for multiple pairs, or the
+verification task's output directory. Direct folder access uses the current user's filesystem
+permissions. The UI shows retrieval and folder access errors.
 
 ### UI-REPORT-002 — Report history is available later
 
@@ -515,3 +529,7 @@ Early UI tests should focus on ViewModel state and command behaviour rather than
 The desktop UI should remember window size, window position, and user-adjusted splitters between sessions.
 If a saved window rectangle is wholly or partly outside the current virtual screen, the UI should fall back
 to a default centered size and then persist the corrected layout on exit.
+
+**Reset to default layout** in the gear menu immediately centres the main window at its default size
+and restores the Jobs pane arrangement, splitter sizes, and table columns. It clears the saved layout
+preferences and keeps the selected job and any unsaved folder-pair edits.

@@ -54,13 +54,12 @@ public sealed class FileSystemJobStore : IJobStore
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
             ? Guid.NewGuid().ToString("N")
             : plan.RunIdCandidate;
-        EndpointJobLayout.EnsureSafeSegment(runId);
         dispatchProof?.Validate();
         if (dispatchProof is not null && dispatchProof.SourceSide != plan.SourceSide)
             throw new InvalidDataException("Dispatch direction does not match the reviewed plan.");
         cancellationToken.ThrowIfCancellationRequested();
 
-        var jobFolder = Path.Combine(_root, runId);
+        var jobFolder = JobFolder(runId);
         if (Directory.Exists(jobFolder))
             throw new IOException($"Job folder already exists for run id '{runId}'. Use recovery/resume instead of creating a new job with the same run id.");
 
@@ -113,8 +112,7 @@ public sealed class FileSystemJobStore : IJobStore
 
     public async Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default)
     {
-        EndpointJobLayout.EnsureSafeSegment(runId);
-        var jobFolder = Path.Combine(_root, runId);
+        var jobFolder = JobFolder(runId);
         if (!MaintenanceRecords.Exists(jobFolder, directory: true))
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
 
@@ -132,7 +130,7 @@ public sealed class FileSystemJobStore : IJobStore
 
     public async Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default)
     {
-        var folder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var folder = JobFolder(runId);
         var checkpoint = await new ProgressStorage(folder).ReadAsync(cancellationToken);
         return checkpoint is null ? null : checkpoint with { JobFolder = folder };
     }
@@ -140,7 +138,7 @@ public sealed class FileSystemJobStore : IJobStore
     public async Task ObserveEndpointTimingAsync(
         string runId, EndpointWorkerTiming? copy, EndpointWorkerTiming? verify, CancellationToken cancellationToken)
     {
-        var storage = new ProgressStorage(Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId)));
+        var storage = new ProgressStorage(JobFolder(runId));
         try
         {
             var checkpoint = await storage.ReadAsync(cancellationToken);
@@ -158,7 +156,7 @@ public sealed class FileSystemJobStore : IJobStore
 
     public Task<ActionEventPage> ReadEventPageAsync(
         string runId, long position, int limit, CancellationToken cancellationToken = default) =>
-        new JsonlActionEventLog(Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId), "action-events.jsonl"))
+        new JsonlActionEventLog(Path.Combine(JobFolder(runId), "action-events.jsonl"))
             .ReadPageAsync(position, limit, cancellationToken);
 
     private static IActionEventLog CreateJournal(string jobFolder, SyncPlan plan, JobMetadata metadata)
@@ -204,11 +202,11 @@ public sealed class FileSystemJobStore : IJobStore
         Task.FromResult(EnumerateSummaries(filter: null, ct: cancellationToken));
 
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
-        ReadJobJsonAsync(Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId)), cancellationToken);
+        ReadJobJsonAsync(JobFolder(runId), cancellationToken);
 
     public async Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken)
     {
-        var folder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var folder = JobFolder(runId);
         var metadata = await ReadJobJsonAsync(folder, cancellationToken);
         if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, OrchestratorExecutionInterrupted: false })
             await WriteJobJsonAsync(folder, metadata with { OrchestratorExecutionInterrupted = true }, cancellationToken);
@@ -227,7 +225,7 @@ public sealed class FileSystemJobStore : IJobStore
     public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var jobFolder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var jobFolder = JobFolder(runId);
         var path = Path.Combine(jobFolder, ".run-writer.lock");
         if (_owner == JobOwner.Diagnostic)
         {
@@ -403,7 +401,7 @@ public sealed class FileSystemJobStore : IJobStore
 
     public async Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken)
     {
-        var directory = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var directory = JobFolder(runId);
         var job = await ReadJobJsonAsync(directory, cancellationToken);
         if (job.Owner != _owner || !JobStatuses.IsTerminal(job.Status) || job.CompletionRevision is not { } revision)
             return null;
@@ -441,7 +439,7 @@ public sealed class FileSystemJobStore : IJobStore
             job.Metadata.CompletionRevision is not { } revision)
             return null;
 
-        var folder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(job.RunId));
+        var folder = JobFolder(job.RunId);
         await using var stream = File.OpenRead(Path.Combine(folder, "reports", "report.json"));
         try
         {
@@ -455,6 +453,42 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
+    private string JobFolder(string runId)
+    {
+        EndpointJobLayout.EnsureSafeSegment(runId);
+        return _owner == JobOwner.Orchestrator && GroupedRunId.TryParse(runId, out var groupId, out var slot)
+            ? Path.Combine(_root, FileSystemJobGroupStore.DirectoryName, groupId, slot)
+            : Path.Combine(_root, runId);
+    }
+
+    private IEnumerable<string> EnumerateJobFolders(CancellationToken ct)
+    {
+        foreach (var folder in Directory.EnumerateDirectories(_root))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_owner != JobOwner.Orchestrator ||
+                !Path.GetFileName(folder).Equals(FileSystemJobGroupStore.DirectoryName, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return folder;
+                continue;
+            }
+
+            // Only descend into the two known levels. Recovery must also see a published
+            // child if the group's receipt subsequently becomes unreadable.
+            if (!MaintenanceRecords.Exists(folder, directory: true))
+                continue;
+            foreach (var group in Directory.EnumerateDirectories(folder, "group-*"))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!MaintenanceRecords.Exists(group, directory: true))
+                    continue;
+                foreach (var pair in Directory.EnumerateDirectories(group, "pair-*"))
+                    if (MaintenanceRecords.Exists(pair, directory: true))
+                        yield return pair;
+            }
+        }
+    }
+
     private IReadOnlyList<JobSummary> EnumerateSummaries(
         Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default)
     {
@@ -462,7 +496,7 @@ public sealed class FileSystemJobStore : IJobStore
         if (!(maintenance ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
             return summaries;
 
-        foreach (var jobFolder in Directory.EnumerateDirectories(_root))
+        foreach (var jobFolder in EnumerateJobFolders(ct))
         {
             var jobJsonPath = Path.Combine(jobFolder, "job.json");
             ct.ThrowIfCancellationRequested();
@@ -485,8 +519,8 @@ public sealed class FileSystemJobStore : IJobStore
                 var root = doc.RootElement;
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
-                if (maintenance && (ReadOwner(root) != _owner ||
-                    !string.Equals(runId, Path.GetFileName(jobFolder), StringComparison.OrdinalIgnoreCase)))
+                if ((maintenance && ReadOwner(root) != _owner) ||
+                    !string.Equals(JobFolder(runId), jobFolder, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Job identity or owner does not match the maintenance root.");
                 var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
                 var status = ReadRequiredJobStatus(root);
@@ -628,13 +662,13 @@ public sealed class FileSystemJobStore : IJobStore
         return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowDuplicateProperties = false }, ct);
     }
 
-    private static async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
+    private async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
     {
         var path = Path.Combine(jobFolder, "job.json");
         using var doc = await ReadJobJsonDocumentAsync(path, ct);
         var root = doc.RootElement;
         ValidateJobSchema(root);
-        if (!string.Equals(root.GetProperty("runId").GetString(), Path.GetFileName(jobFolder), StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(JobFolder(root.GetProperty("runId").GetString()!), jobFolder, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Job metadata does not belong to this run folder.");
         return new JobMetadata
         {

@@ -13,6 +13,8 @@ internal sealed class UiLayoutStore
 
     public static UiLayoutStore Shared { get; } = new();
 
+    public event EventHandler? LayoutReset;
+
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "AegisSync",
@@ -63,17 +65,32 @@ internal sealed class UiLayoutStore
         }
     }
 
-    private void TrySave(UiLayoutState state)
+    public bool ResetToDefaults()
+    {
+        bool saved;
+        lock (_gate)
+        {
+            _state = new UiLayoutState();
+            saved = TrySave(_state);
+        }
+
+        LayoutReset?.Invoke(this, EventArgs.Empty);
+        return saved;
+    }
+
+    private bool TrySave(UiLayoutState state)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var json = JsonSerializer.Serialize(state, Options);
             File.WriteAllText(_path, json);
+            return true;
         }
         catch
         {
             // Layout persistence is a convenience; it must not crash the UI during close/unload.
+            return false;
         }
     }
 }

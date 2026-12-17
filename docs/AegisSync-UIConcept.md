@@ -126,6 +126,10 @@ The Jobs page is organized around saved named jobs rather than raw run IDs. Sele
 shows its folder pairs and run history. Selecting a run allows the retained review plan to be
 opened for live or completed inspection.
 
+The Runs table shows one row per launch with Started, Status and Updated. The Run details table
+always shows Time, Pair, File, State and Message. A pair with no submitted work contributes no
+file rows. Run details shows the selected run's ID above its status for troubleshooting.
+
 The retained review plan shows:
 
 - workflow stage;

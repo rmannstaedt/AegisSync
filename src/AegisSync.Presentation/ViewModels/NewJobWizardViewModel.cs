@@ -334,6 +334,12 @@ public partial class NewJobWizardViewModel : ObservableObject
             else
                 parts.Add(FormatCount(actionCount, "action", "actions"));
             parts.Add($"data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(totalBytes)}");
+            if (CompareStep.PreparationResult?.Snapshot is { ContentFilesHashed: > 0 } snapshot)
+            {
+                var files = FormatCount(snapshot.ContentFilesHashed, "file", "files");
+                var bytes = FormatCount(snapshot.ContentBytesHashed, "byte", "bytes");
+                parts.Add($"{files} hashed ({bytes})");
+            }
             return string.Join(" · ", parts);
         }
     }
@@ -1458,9 +1464,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         var enabled = rows.All(row => supportedPlans.Contains(row.Target.PlanIndex));
         return
         [
-            new(ReviewActionChoice.LeftToRight, "Left to right", enabled),
-            new(ReviewActionChoice.RightToLeft, "Right to left", enabled),
-            new(ReviewActionChoice.TwoWay, "Two-way sync", enabled)
+            new(ReviewActionChoice.LeftToRight, SyncDirectionLabels.MirrorLeftToRight, enabled),
+            new(ReviewActionChoice.RightToLeft, SyncDirectionLabels.MirrorRightToLeft, enabled),
+            new(ReviewActionChoice.TwoWay, SyncDirectionLabels.Synchronise, enabled)
         ];
     }
 

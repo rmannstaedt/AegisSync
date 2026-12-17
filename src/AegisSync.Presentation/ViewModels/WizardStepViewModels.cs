@@ -1081,7 +1081,8 @@ public partial class CompareStepViewModel : ObservableObject
         {
             yield return BuildContentHashStatusLine(
                 preparation.ContentBytesHashed,
-                preparation.ContentBytesExpected);
+                preparation.ContentBytesExpected,
+                preparation.ContentFilesHashed);
         }
 
         if (!hasMetadataWork && !hasContentWork)
@@ -1101,16 +1102,20 @@ public partial class CompareStepViewModel : ObservableObject
             : "Scanning metadata: discovering totals";
     }
 
-    private static string BuildContentHashStatusLine(long bytesHashed, long? bytesExpected)
+    private static string BuildContentHashStatusLine(long bytesHashed, long? bytesExpected, long filesHashed)
     {
+        var files = filesHashed > 0 ? $" · {FormatCount(filesHashed, "file", "files")} hashed" : "";
         if (bytesExpected is > 0)
         {
             var label = bytesHashed >= bytesExpected.Value ? "Hashed content" : "Hashing content";
-            return $"{label}: {FormatBytes(bytesHashed)} of {FormatBytes(bytesExpected.Value)}";
+            return $"{label}: {FormatBytes(bytesHashed)} of {FormatBytes(bytesExpected.Value)}{files}";
         }
 
+        if (filesHashed > 0 && bytesHashed == 0)
+            return $"Hashed content: {FormatCount(filesHashed, "file", "files")}, {FormatBytes(0)}";
+
         return bytesHashed > 0
-            ? $"Hashing content: {FormatBytes(bytesHashed)}"
+            ? $"Hashing content: {FormatBytes(bytesHashed)}{files}"
             : "Hashing content: estimating total";
     }
 
@@ -1441,7 +1446,8 @@ public partial class CompareStepViewModel : ObservableObject
             metadataBytes = endpoint.BytesHashed;
         }
 
-        var hasContentWork = endpoint.ContentBytesHashed > 0 || endpoint.ContentBytesExpected is > 0;
+        var hasContentWork = endpoint.ContentFilesHashed > 0 ||
+                             endpoint.ContentBytesHashed > 0 || endpoint.ContentBytesExpected is > 0;
         if (string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) &&
             metadataFiles == 0 &&
             metadataBytes == 0 &&
@@ -1479,16 +1485,19 @@ public partial class CompareStepViewModel : ObservableObject
         long metadataFiles,
         long metadataBytes)
     {
+        var files = endpoint.ContentFilesHashed > 0 ? $", {FormatCount(endpoint.ContentFilesHashed, "file", "files")} hashed" : "";
         if (endpoint.ContentBytesExpected is > 0)
         {
             var label = endpoint.ContentBytesHashed >= endpoint.ContentBytesExpected.Value
                 ? "hashed content"
                 : "hashing content";
-            return $"{label} {FormatBytes(endpoint.ContentBytesHashed)} of {FormatBytes(endpoint.ContentBytesExpected.Value)}";
+            return $"{label} {FormatBytes(endpoint.ContentBytesHashed)} of {FormatBytes(endpoint.ContentBytesExpected.Value)}{files}";
         }
 
         if (endpoint.ContentBytesHashed > 0)
-            return $"hashing content {FormatBytes(endpoint.ContentBytesHashed)}";
+            return $"hashing content {FormatBytes(endpoint.ContentBytesHashed)}{files}";
+        if (endpoint.ContentFilesHashed > 0)
+            return $"hashed content {FormatCount(endpoint.ContentFilesHashed, "file", "files")}, {FormatBytes(0)}";
 
         var hasExplicitMetadataExpected =
             endpoint.MetadataFilesExpected is > 0 ||

@@ -109,8 +109,11 @@ Preparation failures are scoped to the affected folder pair when possible. Faile
 from the generated review plans and from submitted job actions, while successful pairs can continue
 to Plan review after the UI surfaces the warning before `Run`.
 
-Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
-not label metadata enumeration as file content being read.
+Preparation tracks the metadata inventory and content hashing separately. The Orchestrator
+estimates file and byte work from the imported metadata for the chosen hash selection. An
+ordinary endpoint hash pass still inventories the tree so the Orchestrator can check for drift
+where required. The endpoint reports bytes read and completed digests during the pass. On
+completion, the Orchestrator counts successful SHA-256 entries in validated manifests.
 
 For saved one-way jobs, both endpoints enumerate directory paths as well as file
 metadata. The Orchestrator requires an error-free pair and checks collisions across files and

@@ -19,12 +19,12 @@ The desktop app controls work done by Windows services. Ask your administrator f
 | Field | Practice setting |
 | --- | --- |
 | Left | `\\FIREBIRD\SyncData\Left` |
-| Sync mode | Left to right |
+| Sync | Mirror left to right |
 | Right | `\\AEGIS\SyncData\Right` |
 
-![A new Practice copy job with a green arrow pointing right and Right-only under Removals.](screenshots/0.98-beta/job-editor.png)
+![The Practice copy job with the Sync choices visible below the arrow.](screenshots/0.98-beta/job-editor.png)
 
-**Right-only** means a future run could remove files found only on the right. Check that the right folder is empty for this exercise. After saving, select **Practice copy** in **Named jobs**.
+**Mirror left to right** can propose removing files found only on the right. Check that the right folder is empty for this exercise. After saving, select **Practice copy** in **Named jobs**.
 
 Keep an independent, tested backup before using real data. Synchronization can reproduce a mistake on another computer.
 
@@ -32,7 +32,7 @@ Keep an independent, tested backup before using real data. Synchronization can r
 
 ### In Jobs, prepare the comparison
 
-Select **Run** beside **Selected job**. Your paths should match the ones you saved. This practice run uses local folders on H: in place of the two network shares. You can use the shares from the previous page.
+Select **Run** beside **Selected job**. Your paths should match the ones you saved.
 
 ![The Run button next to Selected job prepares Review for the saved pair.](screenshots/0.98-beta/selected-job.png)
 
@@ -48,15 +48,19 @@ Choose **Run** at the bottom right. Follow **State** until the run finishes. Ope
 
 A job saves instructions. A run records one attempt to carry them out. A folder pair connects a left folder on FIREBIRD with a right folder on AEGIS. Those are the two fixed service identities in this beta. The computer names in your paths may differ.
 
+**Sync type** in Named jobs summarises the modes used by the job's folder pairs. **Mixed** means the job uses more than one sync type.
+
 ### Decide which side should win
+
+Hover over or click the **Sync** arrow in Jobs or the job editor to see the choices. With the arrow focused, **F4** also opens the picker.
 
 | Sync mode | What the next Review proposes |
 | --- | --- |
-| **Left to right** | Make the right match the left. A right-only file is a proposed removal. A newer file on the right can be overwritten. |
-| **Right to left** | Make the left match the right. A left-only file is a proposed removal. A newer file on the left can be overwritten. |
+| **Mirror left to right** | Make the right match the left. A right-only file is a proposed removal. A newer file on the right can be overwritten. |
+| **Mirror right to left** | Make the left match the right. A left-only file is a proposed removal. A newer file on the left can be overwritten. |
 | **Synchronise** | Compare both sides with their last verified record. Resolve differences on first use and any later conflicts. |
 
-**Removals** tells you which side can lose items. It is read-only. This version has no saved Keep option for one-way jobs. To preserve an extra file, skip its removal for this run or copy it back in Review.
+Review lists the specific files proposed for removal. To preserve an extra file, skip its removal for this run or copy it back in Review.
 
 ### Change a definition
 
@@ -87,7 +91,7 @@ Files with matching sizes and matching content hashes need no copy just because 
 ### Read the preparation result
 
 1. Check **Preflight checks** for a wrong path, unavailable storage or a configuration problem. A blocking error must be resolved before proceeding.
-2. During **Build plan**, the services list files and folders, then hash content where required. Scanning many small files and hashing a few large files can take different amounts of time.
+2. During **Build plan**, the endpoints scan metadata and hash the content needed for Review. The preparation summary shows how many files and bytes they hashed.
 3. Expand **Details** to read warnings. Compare the number of prepared pairs with the number you expected. A failed pair can be omitted from an otherwise reviewable job. A two-way problem can block the whole run.
 4. If a pair is missing, restore access or correct the job, save and **Refresh**. Only proceed with a partial plan if you intend to run just the pairs shown.
 
@@ -99,14 +103,14 @@ Read across a row from **Left path** through **Action** to **Right path**. Befor
 
 | Choice | Effect |
 | --- | --- |
-| **Left to right** | Use the left version and change the right. If the left version is absent, the result can be a removal on the right. |
-| **Right to left** | Use the right version and change the left. If the right version is absent, the result can be a removal on the left. |
-| **Two-way sync** | Ask AegisSync to compare the selected items with verified history. It can return an unresolved conflict. |
+| **Mirror left to right** | Use the left version and change the right. If the left version is absent, the result can be a removal on the right. |
+| **Mirror right to left** | Use the right version and change the left. If the right version is absent, the result can be a removal on the left. |
+| **Synchronise** | Ask AegisSync to compare the selected items with verified history. It can return an unresolved conflict. |
 | **Skip** | Use the short horizontal bar beside the action where available. Leave the item alone for this run. Check the skipped count. |
 
 ### Apply a decision
 
-1. Select the file row. To select several, use Ctrl or Shift. Click an action icon on a selected row and choose a direction. Hover over a choice to read its name.
+1. Select the file row. To select several, use Ctrl or Shift. Hover over or click an action icon on a selected row and choose a direction.
 2. Wait for Review to update. Read the resulting action, especially where the chosen side is empty. The saved direction still applies to other items.
 3. Use **Filter**, reason and type controls to find items. With no types checked, all types are shown. Use **Clear filters** before checking the totals and approving.
 
@@ -128,7 +132,7 @@ After the practice copy, leave `hello.txt` alone. Put a small file called `extra
 
 ### Copy the file back instead
 
-Click the red cross on the **extra.txt** row. Choose **Right to left**. Wait for the plan to update.
+Hover over the red cross on the **extra.txt** row. Choose **Mirror right to left**. Wait for the plan to update.
 
 ![The cross has changed to a left arrow. The copy will come from the right, where extra.txt exists.](screenshots/0.98-beta/review-copy-back.png)
 
@@ -196,15 +200,15 @@ Use **Pause** and wait for confirmation. **Resume** continues the same run. An i
 
 **Why does the right side still say “`<not present>`”?** The grid keeps the plan as it was before the copy. Read **State** for the outcome. Confirm the file on the receiving side and use the report for the final evidence.
 
-Return to **Jobs**, select the job and find the run by start time and **Run id**. Select **Review plan** to inspect what that run actually approved. **Run again** prepares a fresh plan from the current saved definition.
+Return to **Jobs** and select the run by its **Started** time. **Run details** shows recent file activity across all pairs. The **Pair** column distinguishes files with the same name. **Review plan** shows the approved actions and their outcomes. **Run again** prepares a fresh plan.
 
-![Run details shows one finalized action and zero failures. More opens the report options.](screenshots/0.98-beta/run-details.png)
+![Pair 1 copied and verified hello.txt. More opens the report options.](screenshots/0.98-beta/run-details.png)
 
 ### Read the report
 
-1. For a single run, choose **More** and **Open report**. For a grouped run, use **Open report** on each folder-pair row. A folder link can require additional permissions.
+1. Choose **More → Open report**. If several pairs ran, choose the pair. **Open report folder** opens the selected run's folder in Explorer. It may require additional permissions.
 2. Check terminal status, finalized files, skipped items, failures and verification mismatches. Compare the counts with the plan. A completed run can include intentional skips.
-3. For removals, check whether the item was recycled, permanently removed or preserved. For two-way work, check the baseline generation. Keep the run ID with the report.
+3. For removals, check whether the item was recycled, permanently removed or preserved. For two-way work, check the baseline generation. Keep the run ID from the Run details heading with the report.
 
 ## Recover after a problem
 
@@ -218,6 +222,10 @@ Pause new submissions while you identify the affected job. Note its **Run id**, 
 | No progress after a restart | Reopen the same run. Record the last State and time. A reachable exchange folder alone cannot prove a worker is running. |
 
 > **Leave Clear setup alone during recovery.** It can remove history needed to investigate the run. Send only redacted details to anyone outside your administration team.
+
+### Restore the layout
+
+Use **Reset to default layout** in the gear menu to restore the main window, Jobs panes, splitters, and table columns. Your job edits stay in place.
 
 ### Find the version and license
 

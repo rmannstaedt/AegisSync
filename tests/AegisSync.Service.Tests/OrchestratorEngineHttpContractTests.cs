@@ -351,6 +351,13 @@ public sealed class OrchestratorEngineHttpContractTests
         var secondCopy = await SubmitAndWaitAsync(Assert.Single((await client.PrepareRunAsync(request, ct)).Plans));
         Assert.Null(secondCopy.BaselineGeneration);
         Assert.Equal("left.txt", Assert.Single(secondCopy.Actions).RelativePath);
+        var unrelated = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = Guid.NewGuid().ToString("N"), JobDefinitionId = "different-definition",
+            LeftRoot = left, RightRoot = right, SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum, GeneratedAt = DateTimeOffset.UtcNow, Actions = []
+        }, cancellationToken: ct, folderPairId: "pair-1");
+        await host.JobStore.UpdateStatusAsync(unrelated, JobStatus.Completed, ct);
 
         // The left file matches the older copy. The newest verified version is still on the right.
         await File.WriteAllTextAsync(Path.Combine(left, "left.txt"), "first shared version", ct);

@@ -154,4 +154,21 @@ public partial class MainWindow : Window
         };
         window.ShowDialog();
     }
+
+    private void ResetLayout_Click(object sender, RoutedEventArgs e)
+    {
+        var saved = _layoutStore.ResetToDefaults();
+        var workArea = SystemParameters.WorkArea;
+        WindowState = WindowState.Normal;
+        Width = Math.Clamp(workArea.Width, MinWidth, DefaultWidth);
+        Height = Math.Clamp(workArea.Height, MinHeight, DefaultHeight);
+        Left = workArea.Left + Math.Max(0, workArea.Width - Width) / 2;
+        Top = workArea.Top + Math.Max(0, workArea.Height - Height) / 2;
+
+        if (!saved)
+        {
+            MessageBox.Show(this, "The layout was reset for this session. AegisSync could not save it for the next launch.",
+                "Reset to default layout", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 }

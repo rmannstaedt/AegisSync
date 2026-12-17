@@ -67,7 +67,9 @@ public sealed class JobAdmissionService(
             var assessment = item.SafetyOverrideApproved ? item.SafetyAssessmentRevision : null;
             var plan = await ReadApprovedAsync(item.PlanPath, item.PlanRevision, assessment, ct);
             plans.Add(plan);
-            var runId = PlanRevision.GroupChildRunId(groupId, index);
+            var runId = admissionPrefix == JobGroupRecord.SingleSubmissionPrefix
+                ? PlanRevision.GroupChildRunId(groupId, index)
+                : GroupedRunId.Create(requestId, index);
             children.Add(new JobGroupChildRecord(
                 runId, queue.ApprovedPlanPath(runId), item.FolderPairId, item.DisplayName,
                 item.JobDefinitionName, item.JobName, item.PlanRevision!, assessment,

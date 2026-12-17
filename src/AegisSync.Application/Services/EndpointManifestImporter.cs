@@ -45,8 +45,17 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
         {
             RootPath = manifest.ReviewedRootPath ?? document.Header.RootPath
         }, cancellationToken);
+        var provenFiles = 0L;
+        var provenBytes = 0L;
         foreach (var entry in document.Entries)
+        {
             await session.WriteFileEntryAsync(entry, cancellationToken);
+            if (entry.Status == FileStatus.Ok && MirrorActions.IsSha256(entry.Checksum, entry.ChecksumAlgorithm))
+            {
+                provenFiles++;
+                provenBytes += entry.SizeBytes;
+            }
+        }
         foreach (var error in document.Errors)
             await session.WriteErrorEntryAsync(error, cancellationToken);
         foreach (var path in document.Directories)
@@ -62,7 +71,11 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
             importedPath,
             document.Footer.TotalFiles,
             document.Footer.TotalErrors,
-            document.Entries.Sum(entry => entry.SizeBytes));
+            document.Entries.Sum(entry => entry.SizeBytes))
+        {
+            ProvenFiles = provenFiles,
+            ProvenBytes = provenBytes
+        };
     }
 
     public async Task<ManifestDocument> ReadVerifiedAsync(EndpointManifestResult manifest, CancellationToken ct)

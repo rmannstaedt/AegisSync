@@ -41,6 +41,10 @@ own Orchestrator job root and recovers only jobs whose durable metadata identifi
 The `status` and `report` commands search both default roots. Supply `--jobs-root <folder>`
 to inspect a configured or overlapping workspace explicitly.
 
+For a multi-pair run, use the full child run ID from `_groups/<groupId>/group.json` or
+`pair-001/job.json` with `--job`. Keep `--jobs-root` set to the Orchestrator's jobs root.
+The store locates the pair and its reports under the shared run folder.
+
 Prepare, resolve, and submit two-way plans in the saved job's Orchestrator Review workflow. The local
 `plan`, `execute`, and `submit` commands use one-way and verification modes. Use `status` and `report`
 to inspect a two-way service run under its configured Jobs root. Two-way reports record each
