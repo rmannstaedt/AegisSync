@@ -47,7 +47,8 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             SourceSide = sourceSide, DestinationSide = destinationSide,
             ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
             ExpectedDestinationLastModifiedUtc = action.ExpectedDestinationLastModifiedUtc,
-            ExpectedChecksum = action.ExpectedDestinationChecksum,
+            MetadataOnlyRemoval = action.Type == SyncActionType.Delete && job.Plan.MetadataOnlyRemovals,
+            ExpectedChecksum = job.Plan.MetadataOnlyRemovals ? null : action.ExpectedDestinationChecksum,
             ExpectedChecksumAlgorithm = action.ExpectedDestinationChecksumAlgorithm ?? "SHA-256"
         }).ToArray();
 
@@ -94,7 +95,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             var succeeded = MatchesResult(action, row) &&
                 string.Equals(target, row!.FinalDestinationPath, StringComparison.OrdinalIgnoreCase) &&
                 (action.Type != SyncActionType.Delete ||
-                string.Equals(action.ExpectedDestinationChecksum, row?.ActualChecksum, StringComparison.OrdinalIgnoreCase));
+                 MirrorActions.MatchesRemovalResult(job.Plan, action, row.ActualChecksum, row.StagedPayloadPath));
             await EmitAsync(job, action, ActionState.Approved, succeeded ? ActionState.Finalized : ActionState.Failed,
                 succeeded
                     ? row!.Message ?? $"{destinationEndpoint.Value} completed the reviewed mirror action."

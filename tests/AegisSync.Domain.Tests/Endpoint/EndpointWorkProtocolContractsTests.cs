@@ -151,6 +151,40 @@ public sealed class EndpointWorkProtocolContractsTests
     }
 
     [Fact]
+    public void TwoWayOverwriteRequiresTransferProofAndExplicitOldTargetPrecondition()
+    {
+        var item = new EndpointWorkItem
+        {
+            ActionId = "act-1", RelativePath = "file.bin", SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            DestinationPath = @"D:\Final\file.bin", StagedPayloadPath = @"D:\Stage\file.bin",
+            SourceProofPath = @"D:\Proof\file.json", ExpectedSizeBytes = 12, ExpectedLastModifiedUtc = Now,
+            FinalizationMode = FinalizationMode.Overwrite, ExpectedDestinationSizeBytes = 11, ExpectedDestinationLastModifiedUtc = Now
+        };
+        var request = new EndpointWorkRequest
+        {
+            SchemaVersion = EndpointWorkRequest.TwoWaySchemaVersion, OperationId = EndpointOperationId.Parse("dest-batch"),
+            OrchestratorId = OrchestratorIdentity.Parse("orchestrator"), EndpointId = ManagedEndpointRoles.ForSide(EndpointSide.Right),
+            OperationKind = EndpointOperationKind.DestinationVerifyFinalizeBatch, RunId = "run-1", RequestedAt = Now,
+            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right, RootPath = @"D:\Final",
+            ExpectedSyncRoot = new(@"D:\Final", "volume", true, "folder"),
+            SourceEndpointId = ManagedEndpointRoles.ForSide(EndpointSide.Left),
+            DestinationEndpointId = ManagedEndpointRoles.ForSide(EndpointSide.Right), Items = [item]
+        };
+        request.Validate();
+        Assert.Throws<ArgumentException>(() => (request with { Items = [item with { SourceProofPath = null }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [item with { ExpectedDestinationChecksum = "broken" }] }).Validate());
+        var sameSize = item with { ExpectedDestinationSizeBytes = 12 };
+        Assert.Throws<ArgumentException>(() => (request with { Items = [sameSize] }).Validate());
+        (request with { Items = [sameSize with { ExpectedDestinationChecksum = new string('a', 64) }] }).Validate();
+        var fast = sameSize with { MatchDestinationByMetadata = true };
+        (request with { Items = [fast] }).Validate();
+        Assert.Throws<ArgumentException>(() => (request with { Items = [fast with { SourceProofPath = null }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [fast with { ExpectedDestinationLastModifiedUtc = null }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [fast with { ExpectedDestinationChecksum = new string('a', 64) }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [fast with { FinalizationMode = FinalizationMode.CreateNew }] }).Validate());
+    }
+
+    [Fact]
     public void Progress_UsesMonotonicSequenceAndStatusWithoutStaleTimeout()
     {
         var progress = new EndpointWorkProgress

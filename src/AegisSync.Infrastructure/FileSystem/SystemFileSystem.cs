@@ -7,8 +7,11 @@ using Microsoft.Win32.SafeHandles;
 namespace AegisSync.Infrastructure;
 
 // Implements streaming copy, Windows identity and durable filesystem operations for application workflows.
-public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem
+public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem, IFileLockInspector
 {
+    bool IFileLockInspector.IsFileLocked(Exception error) => FileContention.IsLock(error);
+    string? IFileLockInspector.DescribeFileUsers(string path) => WindowsFileUsers.Describe(path);
+
     private const int BufferSize = 1024 * 1024;
     private static readonly WindowsVolumeIdentityResolver WindowsVolumes = new();
 
@@ -20,10 +23,13 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
     {
         using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: true);
         var info = new FileInfo(absolutePath);
-        if (!info.Exists) return null;
-        return new FileMetadataSnapshot(
-            info.Length,
-            new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        // FileInfo.Exists hides access errors. Only a genuinely missing path is absent.
+        try
+        {
+            return new FileMetadataSnapshot(info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     public FileObjectIdentity? TryGetFileIdentity(string absolutePath)

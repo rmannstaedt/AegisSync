@@ -78,6 +78,10 @@ public sealed class OrchestratorPlanSubmissionService
         {
             throw;
         }
+        catch (FileBusyException ex)
+        {
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
+        }
         catch (Exception ex)
         {
             return OrchestratorPlanSubmissionResult.Failure(
@@ -161,6 +165,11 @@ public sealed class OrchestratorPlanSubmissionService
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (FileBusyException ex) when (job is null)
+        {
+            // The gate is released. Recheck all admission conditions on the next attempt.
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
         }
         catch (Exception ex)
         {
@@ -305,7 +314,8 @@ public sealed class OrchestratorPlanSubmissionService
             return null;
 
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        foreach (var candidate in await _jobStore.InspectReservationsAsync(observedAt, cancellationToken))
+        var reservations = _jobStore.ReservationProbe;
+        foreach (var candidate in await reservations.InspectReservationsAsync(observedAt, cancellationToken))
         {
             if (candidate.Owner != JobOwner.Orchestrator || candidate.RunId == plan.RunIdCandidate)
                 continue;
@@ -313,13 +323,13 @@ public sealed class OrchestratorPlanSubmissionService
             if (JobStatuses.IsTerminal(candidate.Status) && candidate.LastUpdatedAt < observedAt)
                 continue;
 
-            var metadata = await _jobStore.ReadMetadataAsync(candidate.RunId, cancellationToken);
+            var metadata = await reservations.ReadMetadataAsync(candidate.RunId, cancellationToken);
             if (metadata.RunId != candidate.RunId || metadata.Owner != JobOwner.Orchestrator)
                 throw new InvalidDataException("The reservation owner changed during admission.");
             var proof = metadata.ExecutionDispatchProof;
             if (!JobStatuses.IsTerminal(metadata.Status))
             {
-                var incumbent = await _jobStore.LoadJobAsync(candidate.RunId, cancellationToken);
+                var incumbent = await reservations.LoadJobAsync(candidate.RunId, cancellationToken);
                 var reservedPlan = incumbent.Plan;
                 if (reservedPlan.RunIdCandidate != candidate.RunId || proof is null ||
                     PlanExecutionAdmission.CheckRevision(reservedPlan, proof.PlanRevision) is not null ||

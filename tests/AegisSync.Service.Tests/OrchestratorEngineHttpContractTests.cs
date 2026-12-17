@@ -118,7 +118,7 @@ public sealed class OrchestratorEngineHttpContractTests
     [InlineData(SyncMode.OneWayRightToLeft, false, false)]
     [InlineData(SyncMode.OneWayRightToLeft, true, false)]
     [InlineData(SyncMode.OneWayRightToLeft, false, true)]
-    public async Task Mirror_RequiresReviewedRemovalsAndPreservesADestinationFileChangedAfterReview(
+    public async Task Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata(
         SyncMode direction, bool changeDestination, bool emptySource)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -173,8 +173,8 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.True(File.Exists(destination));
         if (changeDestination)
         {
-            await File.WriteAllTextAsync(destination, "replaced", ct);
-            File.SetLastWriteTimeUtc(destination, lastWrite);
+            await File.WriteAllTextAsync(destination, direction == SyncMode.OneWayLeftToRight ? "replaced" : "different size", ct);
+            File.SetLastWriteTimeUtc(destination, direction == SyncMode.OneWayLeftToRight ? lastWrite.AddMinutes(1) : lastWrite);
         }
 
         var approval = new SubmitDto(review.PlanPath, true, "mirror", "Mirror", "pair-1", review.PlanRevision,
@@ -206,8 +206,9 @@ public sealed class OrchestratorEngineHttpContractTests
         if (changeDestination)
         {
             Assert.Equal(JobStatus.Failed, report.TerminalStatus);
-            Assert.Contains("checksum", removal.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Equal("replaced", await File.ReadAllTextAsync(destination, ct));
+            Assert.Contains("changed after review", removal.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(direction == SyncMode.OneWayLeftToRight ? "replaced" : "different size",
+                await File.ReadAllTextAsync(destination, ct));
         }
         else
         {
@@ -372,7 +373,7 @@ public sealed class OrchestratorEngineHttpContractTests
         var changedSurvivor = Path.Combine(right, "changed-survivor.txt");
         var verifiedWriteTime = File.GetLastWriteTimeUtc(changedSurvivor);
         await File.WriteAllTextAsync(changedSurvivor, "survivor was edited!", ct);
-        File.SetLastWriteTimeUtc(changedSurvivor, verifiedWriteTime);
+        File.SetLastWriteTimeUtc(changedSurvivor, verifiedWriteTime.AddMinutes(1));
         var review = await ReviewTwoWayAsync();
         AssertDirection("left.txt", EndpointSide.Left);
         AssertDirection("right.txt", EndpointSide.Right);
@@ -999,7 +1000,9 @@ public sealed class OrchestratorEngineHttpContractTests
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var drive = new DriveInfo(Path.GetPathRoot(host.JobsRoot)!);
-        var perPlanBytes = drive.AvailableFreeSpace / 2;
+        // Keep a margin for other fixtures allocating and releasing files during the HTTP call.
+        var available = drive.AvailableFreeSpace;
+        var perPlanBytes = available - available / 3;
         var firstPlan = Path.Combine(host.JobsRoot, "space-check-1.plan.json");
         var secondPlan = Path.Combine(host.JobsRoot, "space-check-2.plan.json");
         await WriteCopyPlanAsync(firstPlan, "space-check-1", Path.Combine(host.JobsRoot, "dest-a"), perPlanBytes);

@@ -7,6 +7,7 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
         TwoWaySnapshot snapshot, TwoWaySnapshot? head, CancellationToken ct)
     {
         var binding = snapshot.Metadata.Binding;
+        var comparison = new TwoWayComparison(snapshot.Metadata);
         var leftFiles = snapshot.Left.Entries.ToDictionary(file => file.RelativePath);
         var rightFiles = snapshot.Right.Entries.ToDictionary(file => file.RelativePath);
         var leftRoot = snapshot.Left.Header.ObservedRoot;
@@ -17,10 +18,9 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
             var left = leftFiles.GetValueOrDefault(path);
             var right = rightFiles.GetValueOrDefault(path);
             if (left is not null && right is not null)
-                return ManifestComparison.MatchContentProof(left, right) == false;
+                return !comparison.Matches(left, right);
             var present = (left ?? right)!;
-            return canCheckAbsence && present.Status == FileStatus.Ok &&
-                MirrorActions.IsSha256(present.Checksum, present.ChecksumAlgorithm);
+            return canCheckAbsence && present.Status == FileStatus.Ok;
         }).ToHashSet();
         if (remaining.Count == 0)
             return [];
@@ -146,7 +146,7 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
 
         var sameFolders = result.VerifiedCopyRoots is { } roots &&
             MatchesRoot(roots.Left, leftRoot) && MatchesRoot(roots.Right, rightRoot);
-        return new(action.RelativePath.Value, runId, action.ExpectedSizeBytes.Value, sha256, sameFolders);
+        return new(action.RelativePath.Value, runId, action.ExpectedSizeBytes.Value, sha256, sameFolders, action.ExpectedLastModifiedUtc);
 
         bool AgreesWith(string? expected) => expected is null || string.Equals(expected, sha256, StringComparison.OrdinalIgnoreCase);
     }

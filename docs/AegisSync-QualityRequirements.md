@@ -56,7 +56,8 @@ AegisSync shall avoid reading all destination file contents over the network for
 
 ### QR-PERF-001 — Fast compare remains lightweight
 
-Fast compare should rely on metadata and avoid unnecessary content reads.
+Fast preparation, Refresh and Review edits must perform zero file-content reads for comparison.
+The source and receiver still verify every transfer.
 
 ### QR-PERF-002 — Run with deep verify is allowed to be slow
 

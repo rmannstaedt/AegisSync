@@ -38,7 +38,8 @@ The internal model uses left/right terminology independent of machine names.
 
 ### BR-COMPARE-001 - Fast compare definition
 
-Fast compare uses file size plus modified timestamp when only metadata is available.
+Fast compares files at the same relative path using only file size and modified timestamp.
+Both values must match. Available checksums cannot override either result.
 
 ### BR-COMPARE-002 - No filesize-only compare mode
 
@@ -51,18 +52,17 @@ with matching sizes and comparable content hashes. Their modification times may 
 
 ### BR-COMPARE-004 - Fast comparison uses metadata
 
-One-way Fast preparation uses size and modified time without content hashing. Two-way Fast
-classifies changes with the same metadata and gathers checksums for differing files that may
-be written or removed. Review uses current content proof when available for both files.
-Execution still requires verified content proof.
+Fast preparation, Refresh and Review direction changes use metadata only in one-way and
+two-way jobs. Compare changes against earlier verified copies using size and modification
+time. Changing a direction must preserve unrelated timestamp differences. Every transfer,
+including an overwrite, requires verified content proof.
 
 ### BR-COMPARE-005 - Checksum preparation hashes only decision-relevant counterparts
 
-Ordinary one-way Checksum preparation hashes same-size counterparts when the hash can change the generated
-plan. Missing counterparts and size-different counterparts are already known mismatches and must
-not be hashed during preparation merely to prove that they differ. Same-size counterpart files are
-hashed even when only modified timestamp differs. Mirror also hashes destination-only candidates
-for safe removal. Two-way Checksum records the full inventory with hashes.
+One-way and two-way Checksum preparation hash only files with the same relative path and
+size on both sides, regardless of timestamp. For missing or differently sized counterparts,
+compare each survivor with its recorded size and modification time. A copy without a comparison
+digest produces its SHA-256 while staging. A file removal requires no content read.
 
 ### BR-VERIFY-001 - Verification is separate from compare
 
@@ -134,7 +134,8 @@ write targets its reviewed receiver and requires approval.
 
 One-way jobs plan destination-only removals using complete source and destination inventories.
 The operator can skip an entry before approving the included actions with **Run** in Review.
-Mirror preserves the parents of a retained destination-only item.
+Mirror preserves the parents of a retained destination-only item. Both comparison modes use the
+removal checks in [SR-FILE-006](AegisSync-SafetyRequirements.md#sr-file-006---destructive-operations-are-explicit).
 
 ## Two-way sync rules
 
@@ -213,6 +214,11 @@ copied files one at a time.
 Endpoint, orchestrator, or UI process restart does not by itself count as a row processing failure.
 Valid signed claimed work is recovered. Real row processing failures retry twice, for three total
 attempts, before the row becomes failed.
+
+Sharing and byte-range locks leave the ordinary attempt count unchanged. Each endpoint
+waits at least ten minutes per locked file and continues independent work in the signed
+batch. Once that work ends, only unresolved items whose waits have expired fail. Neither
+a different batch nor the availability of the Orchestrator extends this interval.
 
 ## Staging and finalization rules
 

@@ -1,8 +1,22 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-17
+Updated: 2026-12-18
 
 ## Current state
+
+Endpoints own lock waits for preparation, transfers and Mirror. Waits are scoped to one
+action in one batch. Never access a file for an expired action. A known job journal with
+temporarily unavailable metadata continues to protect reservations. See
+[ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry).
+
+Fast uses metadata only across preparation, direction changes, Refresh and history. The
+receiver verifies the staged payload for every copy and overwrite. See
+[ADR-027](decisions.md#adr-027---keep-fast-review-independent-of-transfer-verification).
+
+On 17 December the owner refined the comparison and removal rules after the scan plan.
+Deep hashes only same-size counterparts. New one-way and two-way removals verify path
+and metadata and retain identity and recovery checks. Transfers always require SHA-256.
+See [ADR-026](decisions.md#adr-026---approve-file-removals-by-path-and-metadata).
 
 On 17 December, `e532563d` captured the Jobs and Review changes, shared run folders, guides
 and regression tests. The standard Release suite passed 1,356 tests with 15 opt-in skips.

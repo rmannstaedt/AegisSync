@@ -58,11 +58,10 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
     public WizardTaskDto StartReviewDirectionChange(PlanApprovalRequestDto request)
     {
-        var preparation = _runPreparationDirector ?? throw new InvalidOperationException("Run preparation is unavailable.");
         var task = NewTask("ReviewDirectionChange", "Updating Review.");
         StartBackgroundTask(task.TaskId, async ct =>
         {
-            var plan = await preparation.SaveDirectionChoicesAsync(request, _workspace, ct, task.TaskId);
+            var plan = await _engine.SaveDirectionChoicesAsync(request, _workspace, ct);
             return RequireTask(task.TaskId) with
             {
                 Progress = new WizardTaskProgressDto("Review updated.", 0, 0, plan.TotalCopyBytes, null),

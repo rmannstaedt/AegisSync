@@ -25,6 +25,49 @@ public class OrchestratorJobReconciliationService
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
 
+    public EndpointFileWaits FileWaits { get; } = new();
+
+    // Mirror and two-way operations also publish waits but do not feed one-way timing estimates.
+    internal async Task ObserveOtherWaitsAsync(JobMetadata job, IReadOnlyList<string> roots, CancellationToken ct)
+    {
+        if (job.ExecutionDispatchProof is not { } proof)
+            return;
+        foreach (var id in proof.EndpointOperationIds)
+        {
+            var operation = EndpointOperationId.Parse(id);
+            if (operation == EndpointCopyBatchOperations.SourceFor(job.RunId) ||
+                operation == EndpointCopyBatchOperations.DestinationFor(job.RunId))
+                continue;
+            var route = proof.EndpointRoutes.FirstOrDefault(row => row.OperationId == id);
+            var endpoint = route is not null ? EndpointIdentity.Parse(route.EndpointId) :
+                ManagedEndpointRoles.ForSide(operation == EndpointMirrorOperations.SourceFor(job.RunId)
+                    ? proof.SourceSide : proof.SourceSide.Opposite());
+            var locations = RootsFor(endpoint, roots);
+            if (HasTerminalArtifact(operation, locations))
+            {
+                FileWaits.Update(job.RunId, operation, null);
+                continue;
+            }
+            foreach (var root in locations.Where(CanReadRoot))
+            {
+                var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(id));
+                try
+                {
+                    var progress = await _artifacts.ReadProgressAsync(path, ct);
+                    if (progress.OperationId == operation && progress.EndpointId == endpoint)
+                    {
+                        FileWaits.Update(job.RunId, operation, progress.FileWait);
+                        break;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // A missing progress sample says nothing about the durable outcome.
+                }
+            }
+        }
+    }
+
     // A hint for throttling repeated large-plan replay. Only full reconciliation can credit an action.
     internal int CountTerminalRoutes(JobExecutionDispatchProof proof, IReadOnlyList<string> roots) =>
         proof.EndpointRoutes.Count(route => HasTerminalArtifact(EndpointOperationId.Parse(route.OperationId),
@@ -67,6 +110,8 @@ public class OrchestratorJobReconciliationService
 
                 if (progress.OperationId != operation || progress.EndpointId != endpointId)
                     continue;
+                FileWaits.Update(runId, operation, progress.FileWait is not null && HasTerminalArtifact(operation, [root])
+                    ? null : progress.FileWait);
                 if (isCopy)
                     copy = progress.WorkerTiming;
                 else
@@ -292,7 +337,7 @@ public class OrchestratorJobReconciliationService
                         TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, sourceSide.Opposite()), action.RelativePath));
                     if (!string.Equals(item.DestinationPath, target, StringComparison.OrdinalIgnoreCase) ||
                         (action.Type == SyncActionType.Delete &&
-                         !string.Equals(item.ActualChecksum, action.ExpectedDestinationChecksum, StringComparison.OrdinalIgnoreCase)))
+                         !MirrorActions.MatchesRemovalResult(job.Plan, action, item.ActualChecksum, item.StagedPayloadPath)))
                         continue;
                 }
 
@@ -481,7 +526,8 @@ public class OrchestratorJobReconciliationService
         {
             EndpointWorkItemStatus.SourceProving or EndpointWorkItemStatus.StagingPayload => ActionState.CopyingToStaging,
             EndpointWorkItemStatus.PayloadStaged or EndpointWorkItemStatus.Succeeded => ActionState.CopiedToStaging,
-            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts => ActionState.Failed,
+            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts ||
+                itemState.LastFailureKind == EndpointFailureKind.FileLocked => ActionState.Failed,
             EndpointWorkItemStatus.Cancelled or EndpointWorkItemStatus.Rejected => ActionState.Failed,
             _ => null
         };
@@ -511,7 +557,8 @@ public class OrchestratorJobReconciliationService
             EndpointWorkItemStatus.DestinationFinalizing => ActionState.Finalizing,
             EndpointWorkItemStatus.Succeeded => ActionState.Finalized,
             EndpointWorkItemStatus.DestinationVerificationFailed => ActionState.DestinationVerificationFailed,
-            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts => ActionState.Failed,
+            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts ||
+                itemState.LastFailureKind == EndpointFailureKind.FileLocked => ActionState.Failed,
             EndpointWorkItemStatus.Cancelled or EndpointWorkItemStatus.Rejected => ActionState.Failed,
             _ => null
         };

@@ -246,6 +246,19 @@ public sealed class OrchestratorHostedService : BackgroundService
         try
         {
             var result = await _submissionService.ProcessAsync(request, ct);
+            var waits = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+            while (result.WaitingForFile is { } path)
+            {
+                if (waits.TryAdd(path, DateTimeOffset.UtcNow))
+                    Console.WriteLine($"[orchestrator] {request.RunId} {result.Message}");
+                if (DateTimeOffset.UtcNow - waits[path] >= FileBusyException.RecordLimit)
+                {
+                    result = result with { Message = $"Admission blocked by a file lock for two minutes. {result.Message}" };
+                    break;
+                }
+                await Task.Delay(FileBusyException.RecordInterval, ct);
+                result = await _submissionService.ProcessAsync(request, ct);
+            }
             await using var lease = await _workGate.EnterAsync(ct);
 
             if (!result.Succeeded)

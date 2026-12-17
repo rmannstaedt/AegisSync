@@ -3,8 +3,11 @@ using System.Security.Cryptography;
 namespace AegisSync.Infrastructure;
 
 // Hashes file content incrementally and checks for metadata drift before returning proof.
-public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? restrictedPaths = null) : IHashCalculator
+public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? restrictedPaths = null) : IHashCalculator, IFileLockInspector
 {
+    bool IFileLockInspector.IsFileLocked(Exception error) => FileContention.IsLock(error);
+    string? IFileLockInspector.DescribeFileUsers(string path) => WindowsFileUsers.Describe(path);
+
     private const int BufferSize = 1024 * 1024; // 1 MiB
 
     public string AlgorithmName => "SHA-256";

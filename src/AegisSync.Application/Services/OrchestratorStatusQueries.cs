@@ -9,7 +9,8 @@ public sealed class OrchestratorStatusQueries(
     IPerformanceHistoryStore historyStore,
     IFileSystem fileSystem,
     IClock clock,
-    JobProgressRepairQueue? progressRepairs = null)
+    JobProgressRepairQueue? progressRepairs = null,
+    EndpointFileWaits? fileWaits = null)
 {
     private readonly Dictionary<string, (JobExecutionProgressDto[] Inputs, JobExecutionProgressDto? Output)> _groupProgress =
         new(StringComparer.Ordinal);
@@ -78,7 +79,7 @@ public sealed class OrchestratorStatusQueries(
             count(ActionState.DestinationVerifying), count(ActionState.Finalized), count(ActionState.Skipped),
             count(ActionState.Failed), count(ActionState.DestinationVerificationFailed), control.IsPaused(metadata.RunId),
             control.IsCancelRequested(metadata.RunId), metadata.DisplayName, metadata.ProfileId,
-            progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null },
+            progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null, FileWait = fileWaits?.For(metadata) },
             (destination ?? []).DistinctBy(path => Path.GetPathRoot(path), StringComparer.OrdinalIgnoreCase)
             .SelectMany(DestinationFreeSpace).ToArray(), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
             metadata.JobDefinitionId, FolderPairId: metadata.FolderPairId);
@@ -130,7 +131,7 @@ public sealed class OrchestratorStatusQueries(
                     {
                         if (checkpoint is not null)
                             snapshots.Add(checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct))
-                                with { IsWritingFinalReports = metadata.PendingCompletion is not null });
+                                with { IsWritingFinalReports = metadata.PendingCompletion is not null, FileWait = fileWaits?.For(metadata) });
                         else
                         {
                             RequestProgressRepair(metadata);

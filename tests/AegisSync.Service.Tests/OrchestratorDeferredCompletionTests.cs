@@ -5,6 +5,57 @@ namespace AegisSync.Service.Tests;
 // Verifies orchestrator deferred completion behavior against its callers' expectations.
 public sealed class OrchestratorDeferredCompletionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus(bool sourceLock)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = limit.Token;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), endpointStartGate: gate.Task);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var (path, destination) = await WritePlanAsync(host.JobsRoot, "sharing", ct);
+        var initial = await new JsonSyncPlanReader().ReadAsync(path, ct);
+        var first = initial.Actions[0];
+        var secondPath = Path.Combine(initial.LeftRoot, "next.bin");
+        File.Copy(Path.Combine(initial.LeftRoot, "payload.bin"), secondPath);
+        var second = first with { ActionId = "act-0002", RelativePath = RelativeFilePath.Parse("next.bin"),
+            ExpectedLastModifiedUtc = File.GetLastWriteTimeUtc(secondPath) };
+        if (!sourceLock)
+        {
+            await File.WriteAllTextAsync(destination, "old", ct);
+            first = first with { Type = SyncActionType.CopyOverwrite, Reason = ActionReason.SizeDiffers,
+                ExpectedDestinationSizeBytes = 3, ExpectedDestinationLastModifiedUtc = File.GetLastWriteTimeUtc(destination) };
+        }
+        var plan = initial with { Actions = [first, second] };
+        await new JsonSyncPlanWriter().WriteAsync(plan, path, ct);
+        var receipt = await client.SubmitAsync(
+            new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct);
+        await WaitForAsync(() => Task.FromResult(host.EndpointJobRoots.Values.All(root =>
+            Directory.Exists(EndpointJobLayout.Incoming(root)) &&
+            Directory.EnumerateFiles(EndpointJobLayout.Incoming(root), "*.endpoint-work.json").Any())), ct);
+
+        var heldPath = sourceLock ? Path.Combine(initial.LeftRoot, "payload.bin") : destination;
+        using (File.Open(heldPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            gate.SetResult();
+            await WaitForAsync(() => Task.FromResult(File.Exists(Path.Combine(initial.RightRoot, "next.bin"))), ct);
+            await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.ExecutionProgress?.FileWait
+                ?.Contains("payload.bin", StringComparison.OrdinalIgnoreCase) == true, ct);
+            var active = await client.GetJobAsync(receipt.RunId, ct);
+            Assert.Equal(JobStatus.Running, active?.Status);
+            Assert.Equal(0, active?.Failed);
+            Assert.Contains("temporarily locked", active?.ExecutionProgress?.FileWait);
+        }
+        await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.Status == JobStatus.Completed, ct);
+        Assert.Null((await client.GetJobAsync(receipt.RunId, ct))?.ExecutionProgress?.FileWait);
+        Assert.Equal("Payload for sharing", await File.ReadAllTextAsync(destination, ct));
+        Assert.Equal("Payload for sharing", await File.ReadAllTextAsync(Path.Combine(initial.RightRoot, "next.bin"), ct));
+    }
+
     [Fact]
     public async Task ForeignSuccessCannotFinalizeTheCurrentRunOrItsReport()
     {
@@ -134,7 +185,7 @@ public sealed class OrchestratorDeferredCompletionTests
         async Task ReplaceMetadataAsync(string contents)
         {
             await File.WriteAllTextAsync(file + ".fixture", contents, ct);
-            File.Move(file + ".fixture", file, overwrite: true);
+            File.Replace(file + ".fixture", file, destinationBackupFileName: null);
         }
     }
 

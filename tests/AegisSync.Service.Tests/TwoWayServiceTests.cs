@@ -10,7 +10,7 @@ public sealed class TwoWayServiceTests
     private static readonly DateTimeOffset Stamp = new(2026, 12, 14, 8, 0, 0, TimeSpan.Zero);
 
     [Theory]
-    [InlineData(CompareMode.Fast, 1, 2, 1)]
+    [InlineData(CompareMode.Fast, 1, 1, 1)]
     [InlineData(CompareMode.Checksum, 2, 2, 2)]
     public async Task ScanEfficiency_TwoWayPreparationAndRootOnlySettlement(
         CompareMode mode, int unchangedWalks, int editedLeftWalks, int editedRightWalks)
@@ -39,8 +39,8 @@ public sealed class TwoWayServiceTests
         var edited = recorder.Since(checkpoint);
         AssertWalks(pair, edited, editedLeftWalks, editedRightWalks);
         var hashes = SuccessfulHashes(edited);
-        Assert.Equal(mode == CompareMode.Fast ? 1 : 5, hashes.Length);
-        Assert.Single(hashes, hash => hash.Path == Path.Combine(pair.LeftPath, "additional.txt") && hash.Bytes == 5);
+        Assert.Equal(mode == CompareMode.Fast ? 0 : 4, hashes.Length);
+        Assert.DoesNotContain(hashes, hash => hash.Path == Path.Combine(pair.LeftPath, "additional.txt"));
         var action = Assert.Single(plan.Actions);
         Assert.Equal("CopyNew", action.Type);
         Assert.Equal("additional.txt", action.RelativePath);
@@ -58,6 +58,9 @@ public sealed class TwoWayServiceTests
         Assert.NotNull(baseline);
         Assert.Equal(finished.GetProperty("baselineGeneration").GetString(), baseline.Metadata.Id);
         Assert.Equal(review.Metadata.SelectionStartedAt, baseline.Metadata.SelectionStartedAt);
+        var digest = Assert.Single(baseline.Left.Entries, file => file.RelativePath.Value == "additional.txt").Checksum;
+        Assert.Equal(64, digest?.Length);
+        Assert.Equal(digest, Assert.Single(baseline.Right.Entries, file => file.RelativePath.Value == "additional.txt").Checksum);
         foreach (var side in new[] { EndpointSide.Left, EndpointSide.Right })
         {
             var spool = host.EndpointJobRoots[ManagedEndpointRoles.ForSide(side).Value];
@@ -74,7 +77,7 @@ public sealed class TwoWayServiceTests
     [InlineData(SyncMode.OneWayRightToLeft, true, "extra")]
     [InlineData(SyncMode.OneWayLeftToRight, false, "extra")]
     [InlineData(SyncMode.OneWayLeftToRight, true, "")]
-    public async Task ScanEfficiency_MirrorTerminalSnapshotWithOneSelectedProof(SyncMode mode, bool hasMatch, string content)
+    public async Task ScanEfficiency_FastMirrorRemovesWithoutReadingContent(SyncMode mode, bool hasMatch, string content)
     {
         using var limit = Deadline();
         var ct = limit.Token;
@@ -95,24 +98,120 @@ public sealed class TwoWayServiceTests
         await PutAsync(receiverPath, "extra.txt", content, ct);
 
         var prepared = await client.PrepareRunAsync(new("Mirror scan", [ToRequest(pair)], DefinitionName, DefinitionName), ct);
-        AssertWalks(pair, recorder.Since(0), mode == SyncMode.OneWayLeftToRight ? 1 : 2,
-            mode == SyncMode.OneWayLeftToRight ? 2 : 1);
-        var proof = Assert.Single(SuccessfulHashes(recorder.Since(0)));
-        Assert.Equal(Path.Combine(receiverPath, "extra.txt"), proof.Path);
-        Assert.Equal(content.Length, proof.Bytes);
-        var action = Assert.Single(Assert.Single(prepared.Plans).Actions);
+        AssertWalks(pair, recorder.Since(0), 1, 1);
+        var plan = Assert.Single(prepared.Plans);
+        var action = Assert.Single(plan.Actions);
         Assert.Equal("Delete", action.Type);
         Assert.Equal("extra.txt", action.RelativePath);
-        Assert.True(File.Exists(proof.Path));
+        Assert.True(File.Exists(Path.Combine(receiverPath, "extra.txt")));
         var receiver = Assert.Single(prepared.Snapshot.Endpoints, endpoint => endpoint.Side == mode.DestinationSide().ToString());
         Assert.Equal((hasMatch ? 2L : 1L, (hasMatch ? 1000L : 0L) + content.Length),
             (receiver.MetadataFilesScanned, receiver.MetadataBytesScanned));
-        Assert.Equal((1L, (long)content.Length), (receiver.ContentFilesHashed, receiver.ContentBytesHashed));
-        Assert.Equal((1L, (long)content.Length), (prepared.Snapshot.ContentFilesHashed, prepared.Snapshot.ContentBytesHashed));
+        Assert.Equal((0L, 0L), (receiver.ContentFilesHashed, receiver.ContentBytesHashed));
+        Assert.Equal((0L, 0L), (prepared.Snapshot.ContentFilesHashed, prepared.Snapshot.ContentBytesHashed));
+        AssertCompleted(await RunAsync(host, client, pair, plan, ct));
+        Assert.False(File.Exists(Path.Combine(receiverPath, "extra.txt")));
+        Assert.Empty(SuccessfulHashes(recorder.Since(0)));
+    }
+
+    [Theory]
+    [InlineData(CompareMode.Fast, SyncMode.TwoWay)]
+    [InlineData(CompareMode.Checksum, SyncMode.TwoWay)]
+    [InlineData(CompareMode.Fast, SyncMode.OneWayLeftToRight)]
+    [InlineData(CompareMode.Checksum, SyncMode.OneWayLeftToRight)]
+    [InlineData(CompareMode.Checksum, SyncMode.OneWayRightToLeft)]
+    public async Task RemovalChecksMetadataWithoutRehashingAfterReview(CompareMode comparison, SyncMode mode)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", comparison, DeletePolicies.ForSavedPair(mode), mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        const string file = "obsolete.txt";
+        await PutBothAsync(pair, file, "old!", ct);
+        AssertCompleted(await RunAsync(host, client, pair, await PrepareAsync(client, pair, ct), ct));
+        var receiver = mode == SyncMode.TwoWay ? pair.RightPath : pair.LeftPath;
+        File.Delete(Path.Combine(mode == SyncMode.TwoWay ? pair.LeftPath : pair.RightPath, file));
+        var checkpoint = recorder.Checkpoint();
+        var plan = await PrepareAsync(client, pair, ct);
+        if (mode == SyncMode.OneWayLeftToRight)
+            plan = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
+                [new(file, false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.Equal("Delete", Assert.Single(plan.Actions).Type);
+        Assert.DoesNotContain(recorder.Since(checkpoint), observation => observation.Kind.Contains("hash"));
+
+        // The approved path still matches the reviewed size and timestamp, even though its bytes differ.
+        await PutAsync(receiver, file, "edit", ct);
+        checkpoint = recorder.Checkpoint();
+        var result = await RunAsync(host, client, pair, plan, ct);
+        AssertCompleted(result);
+        Assert.False(File.Exists(Path.Combine(receiver, file)));
+        Assert.DoesNotContain(recorder.Since(checkpoint), observation => observation.Kind.Contains("hash"));
+        var removal = Assert.Single(result.GetProperty("actions").EnumerateArray());
+        Assert.Null(removal.GetProperty("actualChecksum").GetString());
+        Assert.NotNull(removal.GetProperty("mirrorHoldingPath").GetString());
+        if (mode != SyncMode.OneWayRightToLeft)
+            Assert.NotNull(result.GetProperty("baselineGeneration").GetString());
+        Assert.Empty((await PrepareAsync(client, pair, ct)).Actions);
     }
 
     [Fact]
-    public async Task ScanEfficiency_FastMirrorRefreshAndExactPathReviewProof()
+    public async Task DeepAfterFastHashesOnlySameSizeCounterpartsAndStagesNewOrResizedCopies()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var fast = NewPair(roots.Root, "pair", CompareMode.Fast);
+        var deep = NewPair(roots.Root, "pair");
+        await SaveDefinitionAsync(host, DefinitionName, [fast], ct);
+        foreach (var name in new[] { "same", "resized", "removed", "conflict" })
+            await PutBothAsync(fast, name, "original", ct);
+        AssertCompleted(await RunAsync(host, client, fast, await PrepareAsync(client, fast, ct), ct));
+
+        await PutAsync(deep.LeftPath, "resized", "longer version", ct);
+        await PutAsync(deep.RightPath, "added", "new", ct);
+        File.Delete(Path.Combine(deep.LeftPath, "removed"));
+        File.Delete(Path.Combine(deep.RightPath, "conflict"));
+        File.SetLastWriteTimeUtc(Path.Combine(deep.LeftPath, "conflict"), Stamp.AddMinutes(-1).UtcDateTime);
+        var checkpoint = recorder.Checkpoint();
+        var plan = await PrepareAsync(client, deep, ct);
+        var hashed = SuccessfulHashes(recorder.Since(checkpoint));
+        Assert.Equal(2, hashed.Length);
+        Assert.All(hashed, proof => Assert.Equal("same", Path.GetFileName(proof.Path)));
+        var rows = plan.Actions.ToDictionary(action => action.RelativePath);
+        Assert.Equal("Delete", rows["removed"].Type);
+        Assert.True(rows["conflict"].NeedsResolution);
+        Assert.Equal("CopyOverwrite", rows["resized"].Type);
+        Assert.Equal("Left", rows["resized"].ReviewedSourceSide);
+        Assert.Equal("CopyNew", rows["added"].Type);
+        Assert.Equal("Right", rows["added"].ReviewedSourceSide);
+
+        var revised = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
+            [new("conflict", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        Assert.Equal(2, SuccessfulHashes(recorder.Since(checkpoint)).Length);
+        var result = await RunAsync(host, client, deep, revised, ct);
+        AssertCompleted(result);
+        var copies = result.GetProperty("actions").EnumerateArray()
+            .Where(item => item.GetProperty("type").GetString() is "CopyNew" or "CopyOverwrite").ToArray();
+        Assert.Equal(3, copies.Length);
+        Assert.All(copies, item =>
+        {
+            var actual = item.GetProperty("actualChecksum").GetString();
+            Assert.Equal(64, actual?.Length);
+            Assert.Equal(item.GetProperty("expectedChecksum").GetString(), actual);
+        });
+        Assert.Equal("longer version", await File.ReadAllTextAsync(Path.Combine(deep.RightPath, "resized"), ct));
+        Assert.Empty((await PrepareAsync(client, deep, ct)).Actions);
+    }
+
+    [Fact]
+    public async Task ScanEfficiency_FastMirrorRefreshAndReversalReadNoContent()
     {
         using var limit = Deadline();
         var ct = limit.Token;
@@ -124,12 +223,13 @@ public sealed class TwoWayServiceTests
         await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
         await PutBothAsync(pair, "keep.txt", "same", ct);
         await PutAsync(pair.LeftPath, "overwrite.txt", "new source", ct);
-        await PutAsync(pair.RightPath, "overwrite.txt", "old", ct);
+        await PutAsync(pair.RightPath, "overwrite.txt", "old source", ct);
+        File.SetLastWriteTimeUtc(Path.Combine(pair.RightPath, "overwrite.txt"), Stamp.AddMinutes(-1).UtcDateTime);
         await PutAsync(pair.RightPath, "extra.txt", "extra", ct);
 
         var request = new RunPreparationRequestDto("Mirror scan", [ToRequest(pair)], DefinitionName, DefinitionName);
         var initial = await client.PrepareRunAsync(request, ct);
-        AssertWalks(pair, recorder.Since(0), 1, 2);
+        AssertWalks(pair, recorder.Since(0), 1, 1);
         Assert.Equal("CopyOverwrite", Assert.Single(Assert.Single(initial.Plans).Actions,
             action => action.RelativePath == "overwrite.txt").Type);
 
@@ -137,9 +237,9 @@ public sealed class TwoWayServiceTests
         var refreshed = await client.PrepareRunAsync(request, ct);
         var plan = Assert.Single(refreshed.Plans);
         Assert.NotEqual(initial.Snapshot.RunId, refreshed.Snapshot.RunId);
-        Assert.Equal((1L, 5L), (refreshed.Snapshot.ContentFilesHashed, refreshed.Snapshot.ContentBytesHashed));
-        AssertWalks(pair, recorder.Since(checkpoint), 1, 2);
-        Assert.Single(SuccessfulHashes(recorder.Since(checkpoint)));
+        Assert.Equal((0L, 0L), (refreshed.Snapshot.ContentFilesHashed, refreshed.Snapshot.ContentBytesHashed));
+        AssertWalks(pair, recorder.Since(checkpoint), 1, 1);
+        Assert.Empty(SuccessfulHashes(recorder.Since(checkpoint)));
 
         checkpoint = recorder.Checkpoint();
         var revised = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
@@ -147,12 +247,155 @@ public sealed class TwoWayServiceTests
         Assert.Equal("Right", Assert.Single(revised.Actions, action => action.RelativePath == "overwrite.txt").ReviewedSourceSide);
         var reviewWork = recorder.Since(checkpoint);
         AssertWalks(pair, reviewWork, 0, 0);
-        Assert.Equal(2, SuccessfulHashes(reviewWork).Length);
-        Assert.All(SuccessfulHashes(reviewWork), proof =>
-        {
-            Assert.Equal("verified hash", proof.Kind);
-            Assert.Equal("overwrite.txt", Path.GetFileName(proof.Path));
-        });
+        Assert.Empty(SuccessfulHashes(reviewWork));
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    [InlineData(SyncMode.TwoWay)]
+    public async Task FastReviewKeepsTimestampRowsWhenSelectingAnUnrelatedDeletion(SyncMode mode)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Fast,
+            mode == SyncMode.TwoWay ? DeletePolicy.Ignore : DeletePolicy.Delete, mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "times.txt", "same", ct);
+        File.SetLastWriteTimeUtc(Path.Combine(pair.RightPath, "times.txt"), Stamp.AddHours(-1).UtcDateTime);
+        await PutAsync(pair.LeftPath, "album/track.flac", "left only", ct);
+
+        var initial = await PrepareAsync(client, pair, ct);
+        Assert.Contains(initial.Actions, item => item.RelativePath == "times.txt");
+        var changed = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+            [new("album", true, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.Equal("Delete", Assert.Single(changed.Actions, row => row.RelativePath == "album/track.flac").Type);
+        Assert.Contains(changed.Actions, item => item.RelativePath == "times.txt");
+        var resolved = await client.ChangeReviewDirectionsAsync(new(changed.PlanPath, [], changed.PlanRevision,
+            [new("times.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        Assert.Equal("CopyOverwrite", Assert.Single(resolved.Actions, row => row.RelativePath == "times.txt").Type);
+        AssertWalks(pair, recorder.Since(0), 1, 1);
+        Assert.Empty(SuccessfulHashes(recorder.Since(0)));
+        var refresh = await client.PrepareRunAsync(new("Refresh",
+            [ToRequest(pair) with { DirectionChoices = mode == SyncMode.TwoWay ? null : [] }],
+            DefinitionName, DefinitionName, new Dictionary<string, PlanApprovalRequestDto>
+            {
+                [pair.Id] = new(resolved.PlanPath, [], resolved.PlanRevision)
+            }), ct);
+        var retained = Assert.Single(refresh.Plans);
+        Assert.Equal("Fast", retained.CompareMode);
+        Assert.Equal("Left", Assert.Single(retained.Actions, row => row.RelativePath == "times.txt").ReviewedSourceSide);
+        Assert.Equal("Delete", Assert.Single(retained.Actions, row => row.RelativePath == "album/track.flac").Type);
+        Assert.Equal((0L, 0L), (refresh.Snapshot.ContentFilesHashed, refresh.Snapshot.ContentBytesHashed));
+        AssertWalks(pair, recorder.Since(0), 2, 2);
+        Assert.DoesNotContain(recorder.Since(0), item => item.Endpoint is null);
+        var result = await RunAsync(host, client, pair, retained, ct);
+        AssertCompleted(result);
+        var overwrite = Assert.Single(result.GetProperty("actions").EnumerateArray(),
+            item => item.GetProperty("type").GetString() == "CopyOverwrite");
+        var actual = overwrite.GetProperty("actualChecksum").GetString();
+        Assert.Equal(64, actual?.Length);
+        Assert.Equal(actual, overwrite.GetProperty("expectedChecksum").GetString());
+        Assert.Equal(Stamp.UtcDateTime, File.GetLastWriteTimeUtc(Path.Combine(pair.RightPath, "times.txt")));
+        Assert.False(File.Exists(Path.Combine(pair.LeftPath, "album", "track.flac")));
+        Assert.DoesNotContain(SuccessfulHashes(recorder.Since(0)), proof =>
+            Path.GetFileName(proof.Path) is "times.txt" or "track.flac");
+
+        var spool = Path.Combine(host.EndpointJobRoots[ManagedEndpointRoles.RightId], EndpointJobLayout.CompletedDir);
+        var workPath = Assert.Single(Directory.GetFiles(spool, "*-tw-left-copy-destination.endpoint-work.json", SearchOption.AllDirectories));
+        var signed = await new JsonEndpointWorkArtifactStore().ReadRequestAsync(workPath, ct);
+        var item = Assert.Single(signed.Items!);
+        Assert.True(item.MatchDestinationByMetadata);
+        Assert.Null(item.ExpectedDestinationChecksum);
+        Assert.Null(item.ExpectedChecksum);
+        Assert.NotEmpty(item.SourceProofPath!);
+        var trust = new HmacEndpointWorkTrustService("test-orchestrator", ManagedEndpointRoles.RightId, "test-key", "fixture-shared-secret");
+        Assert.True(trust.Validate(signed).IsAuthorized);
+        Assert.False(trust.Validate(signed with { Items = [item with { MatchDestinationByMetadata = false }] }).IsAuthorized);
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    [InlineData(SyncMode.TwoWay)]
+    public async Task FastOverwritePreservesOldFileOnStagedChecksumMismatch(SyncMode mode)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Fast,
+            mode == SyncMode.TwoWay ? DeletePolicy.Ignore : DeletePolicy.Delete, mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutAsync(pair.LeftPath, "item.txt", "left", ct);
+        await PutAsync(pair.RightPath, "item.txt", "rght", ct);
+        File.SetLastWriteTimeUtc(Path.Combine(pair.RightPath, "item.txt"), Stamp.AddMinutes(1).UtcDateTime);
+        var plan = await PrepareAsync(client, pair, ct);
+        if (mode == SyncMode.TwoWay)
+            plan = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
+                [new("item.txt", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.DoesNotContain(recorder.Since(0), item => item.Endpoint is null);
+        recorder.SimulateReceiverMismatch = true;
+        var report = await RunAsync(host, client, pair, plan, ct);
+        Assert.Equal("Failed", report.GetProperty("terminalStatus").GetString());
+        var failure = Assert.Single(report.GetProperty("actions").EnumerateArray());
+        Assert.Equal("DestinationVerificationFailed", failure.GetProperty("finalState").GetString());
+        Assert.True(File.Exists(failure.GetProperty("failedPayloadPath").GetString()));
+        Assert.Equal("left", await File.ReadAllTextAsync(Path.Combine(pair.LeftPath, "item.txt"), ct));
+        Assert.Equal("rght", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "item.txt"), ct));
+        Assert.Empty(Directory.GetFiles(host.JobsRoot, "current.json", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.OneWayRightToLeft)]
+    [InlineData(SyncMode.TwoWay)]
+    public async Task FastOverwriteUsesMetadataHistoryAndRejectsLateTargetChanges(SyncMode mode)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        var recorder = new PreparationScanRecorder();
+        await using var host = await StartMeasuredAsync(recorder);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "pair", CompareMode.Fast,
+            mode == SyncMode.TwoWay ? DeletePolicy.Ignore : DeletePolicy.Delete, mode);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        var source = mode == SyncMode.OneWayRightToLeft ? pair.RightPath : pair.LeftPath;
+        var receiver = source == pair.LeftPath ? pair.RightPath : pair.LeftPath;
+        Directory.CreateDirectory(receiver);
+        await PutAsync(source, "shared.txt", "same", ct);
+        var initial = await PrepareAsync(client, pair, ct);
+        if (mode == SyncMode.TwoWay)
+            initial = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+                [new("shared.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        AssertCompleted(await RunAsync(host, client, pair, initial, ct));
+
+        var checkpoint = recorder.Checkpoint();
+        var target = Path.Combine(receiver, "shared.txt");
+        File.SetLastWriteTimeUtc(target, Stamp.AddMinutes(1).UtcDateTime);
+        var proposal = await PrepareAsync(client, pair, ct);
+        Assert.Equal("CopyOverwrite", Assert.Single(proposal.Actions).Type);
+        var automatic = await client.ChangeReviewDirectionsAsync(new(proposal.PlanPath, [], proposal.PlanRevision,
+            [new("shared.txt", false, nameof(TwoWayChoice.TwoWay))]), ct);
+        Assert.Equal(receiver == pair.LeftPath ? "Left" : "Right", Assert.Single(automatic.Actions).ReviewedSourceSide);
+        Assert.DoesNotContain(recorder.Since(checkpoint), item => item.Endpoint is null);
+
+        // Check the unconverted one-way plan too. The target changed after the operator saw it.
+        var oldTarget = mode == SyncMode.TwoWay ? Path.Combine(source, "shared.txt") : target;
+        await File.WriteAllTextAsync(oldTarget, "late", ct);
+        File.SetLastWriteTimeUtc(oldTarget, Stamp.AddMinutes(2).UtcDateTime);
+        var report = await RunAsync(host, client, pair, proposal, ct);
+        Assert.Equal("Failed", report.GetProperty("terminalStatus").GetString());
+        Assert.Equal("late", await File.ReadAllTextAsync(oldTarget, ct));
+        Assert.DoesNotContain(SuccessfulHashes(recorder.Since(checkpoint)),
+            read => Path.GetFileName(read.Path) == "shared.txt");
     }
 
     [Theory]
@@ -233,7 +476,7 @@ public sealed class TwoWayServiceTests
             var prepared = await client.PrepareRunAsync(new("Mirror timing", [ToRequest(pair)], DefinitionName, DefinitionName), ct);
             elapsed.Stop();
             Assert.Equal("extra.txt", Assert.Single(Assert.Single(prepared.Plans).Actions).RelativePath);
-            AssertWalks(pair, recorder.Since(checkpoint), 1, 2);
+            AssertWalks(pair, recorder.Since(checkpoint), 1, 1);
             TestContext.Current.TestOutputHelper?.WriteLine($"{condition}: {elapsed.Elapsed.TotalMilliseconds:F0} ms");
         }
     }
@@ -573,8 +816,10 @@ public sealed class TwoWayServiceTests
         Assert.Equal(Assert.Single(review.Right.Entries),
             Assert.Single(baseline.Right.Entries, entry => entry.RelativePath.Value == "tracked.txt"));
         var transferred = Assert.Single(review.Left.Entries, entry => entry.RelativePath.Value == "transfer.txt");
-        Assert.NotNull(transferred.Checksum);
-        Assert.Contains(transferred, baseline.Right.Entries);
+        Assert.Null(transferred.Checksum);
+        var verified = Assert.Single(baseline.Right.Entries, entry => entry.RelativePath == transferred.RelativePath);
+        Assert.Equal(64, verified.Checksum?.Length);
+        Assert.Contains(verified, baseline.Left.Entries);
         foreach (var side in new[] { EndpointSide.Left, EndpointSide.Right })
         {
             var operation = TwoWayOperations.Scan(baseline.Metadata.SettlementRunId!, side, settling: true);
@@ -586,7 +831,15 @@ public sealed class TwoWayServiceTests
             Assert.Empty(probe.Directories);
         }
 
-        // A subsequent deletion on the left must conflict with the unreviewed edit on the right.
+        // Deep can detect a same-metadata edit while it has a same-size counterpart.
+        if (mode == CompareMode.Checksum)
+        {
+            var changed = Assert.Single((await PrepareAsync(client, pair, ct)).Actions);
+            Assert.Equal("Right", changed.ReviewedSourceSide);
+            Assert.Equal("CopyOverwrite", changed.Type);
+            File.SetLastWriteTimeUtc(survivor, Stamp.AddMinutes(1).UtcDateTime);
+        }
+        // With the counterpart gone, a metadata change must still force a conflict in either mode.
         File.Delete(Path.Combine(pair.LeftPath, "tracked.txt"));
         var next = await PrepareAsync(client, pair, ct);
         Assert.False(next.IsInitialTwoWayComparison);

@@ -469,14 +469,16 @@ public sealed record SyncPlanActionIdentity(
     string RightRoot,
     bool IsRightToLeft = false,
     bool IsTwoWay = false,
-    bool AllowsSkip = false)
+    bool AllowsSkip = false,
+    bool IsFastComparison = false)
 {
     // The plan sets AllowsSkip for a one-way pair promoted to directional Review.
     internal bool UsesTwoWayComparisonByDefault => IsTwoWay && !AllowsSkip;
 
     public static SyncPlanActionIdentity Single(PlanResultDto plan) =>
         new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot,
-            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay), plan.AllowsSkip);
+            PlanReviewDisplayFormatter.IsRightToLeft(plan.SyncMode), plan.SyncMode == nameof(SyncMode.TwoWay), plan.AllowsSkip,
+            plan.CompareMode == nameof(CompareMode.Fast));
 }
 
 // Exposes sync plan review plan state and commands to WPF.

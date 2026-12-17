@@ -102,10 +102,10 @@ terminal completed or failed result artifact.
 - Destructive operations require explicit planned actions and approval before execution.
 - Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another
   machine or backup set.
-- Fast compare uses file size and modified time when it has metadata alone. Matching content hashes
-  and sizes establish a match regardless of timestamps.
+- Fast compares each relative path by size and modification time only. Different timestamps
+  keep a file in Review, even if an earlier transfer recorded identical checksums.
 - Default verification is checksum verification of modified and new files.
-- Deep verification can checksum all files when needed.
+- Run with deep verify compares SHA-256 for matching paths of equal size in either direction.
 - Endpoint work requires a signed trusted-orchestrator request and terminal endpoint-work result
   evidence.
 - Receiver-side finalization requires successful destination-local checksum verification.

@@ -39,13 +39,16 @@ and the preparation result. Independently prepared pairs may still advance to re
 
 Deletes, overwrites, replacements, and quarantines must be explicit approved actions.
 
-For a mirror, the reviewed revision binds direction, the exact destination-only paths and the destination file size,
-modified timestamp and SHA-256 checksum. Every removal plan exposes its safety findings in Review.
+For a mirror or two-way removal, the reviewed revision binds direction, the exact destination-only paths,
+file size, modified timestamp and removal verification policy. Both Fast and Checksum approve a path
+with those metadata values. A content change that preserves both values can be removed. Neither mode
+requests a checksum solely for deletion. Every removal plan exposes its safety findings in Review.
 The same **Run** action approves the included removals and their findings. A missing, incomplete,
 or unreadable source inventory cannot authorize removals. The source endpoint checks the reviewed source paths
 again before the receiving endpoint receives signed mirror work.
 
-The receiving endpoint pins destination parents, checks the reviewed file, and moves that verified file into an
+The receiving endpoint pins destination parents, checks the reviewed metadata, records the current
+file identity in its intent and moves that same file into an
 endpoint-owned holding path on the same volume before disposal. The Recycle Bin can accept eligible
 files under that endpoint's Windows account. The permanent fallback operates on the verified held object.
 Directory removal uses the filesystem's empty-directory check. It cannot remove unreviewed contents.
@@ -56,8 +59,8 @@ reachable. A replaced volume, root identity change, name collision, or incomplet
 blocks planning or execution. In a delete-versus-edit conflict, selecting the missing version
 explicitly proposes a deletion. Changing a deletion to a copy back preserves its containing folders.
 For a deletion inferred from a verified one-way copy, Review requires both configured folders
-to retain the volume and directory IDs observed during that copy and the surviving file to
-match its verified SHA-256.
+to retain the volume and directory IDs observed during that verified copy. It compares the
+survivor's size and modification time with the recorded version. A mismatch requires a decision.
 The same-volume holding, verified disposal, and empty-directory protections apply in both directions.
 Suspicious copy and overwrite patterns are assessed for the whole plan and for each receiving
 endpoint when a pair writes in both directions.
@@ -193,6 +196,11 @@ Interrupted individual transfers may be redone from the beginning.
 Endpoint, orchestrator, UI, or host process restart must not by itself count as a per-row processing
 failure. Real row processing failures may retry twice, for three total attempts, before the row is
 marked failed.
+
+An endpoint must settle an expired file lock from stored evidence only, including after
+restart. No access to that file is permitted for the expired action, including diagnostics,
+cleanup, hashing and replacement. Any new sync requires its own authorization. An incomplete
+inventory cannot authorize changes. A busy job record cannot release a reservation.
 
 ### SR-JOB-005 - Cancellation and interruption are explicit
 

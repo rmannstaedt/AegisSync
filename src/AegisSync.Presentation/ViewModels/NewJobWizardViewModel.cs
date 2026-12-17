@@ -1499,7 +1499,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             PlanReviewStep.ApplyApprovalToRows(localRows, approval);
             return;
         }
-        var selection = PlanReviewStep.SelectedReviewRow?.Target;
         var revision = _draftRevision;
         var edit = BeginActivePreparation(ct);
         _savingTwoWayChoice = true;
@@ -1535,8 +1534,6 @@ public partial class NewJobWizardViewModel : ObservableObject
                 RememberReviewedPlan(updated, originalPath);
             LoadCombinedPlanReviewFromReviewedPlans(retainView: true);
             PlanPath = PlanReviewStep.PlanPath;
-            if (selection is not null)
-                PlanReviewStep.SelectedReviewRow = PlanReviewStep.ReviewRows.FirstOrDefault(row => row.Target == selection);
             SetSubmitMessage(null);
             await RefreshDestinationSpaceBlockAsync(edit.Cts.Token);
         }

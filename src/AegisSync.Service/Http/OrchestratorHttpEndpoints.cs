@@ -10,6 +10,18 @@ public static class OrchestratorHttpEndpoints
 
     public static void MapAll(WebApplication app)
     {
+        app.Use(async (context, next) =>
+        {
+            try { await next(context); }
+            catch (FileBusyException ex) when (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.Headers.RetryAfter = "1";
+                await context.Response.WriteAsJsonAsync(new { error = "file-busy", message = ex.Message },
+                    context.RequestAborted);
+            }
+        });
+
         app.MapGet("/health", GetHealth);
 
         app.MapGet("/jobs", async (OrchestratorStatusQueries queries, CancellationToken ct) =>

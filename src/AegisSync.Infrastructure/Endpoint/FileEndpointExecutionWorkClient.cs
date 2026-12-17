@@ -313,7 +313,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 FinalizationMode = item.FinalizationMode,
                 ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
                 ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
-                ExpectedDestinationChecksum = item.ExpectedDestinationChecksum
+                ExpectedDestinationChecksum = item.ExpectedDestinationChecksum,
+                MatchDestinationByMetadata = item.MatchDestinationByMetadata
             }).ToArray()
         };
 

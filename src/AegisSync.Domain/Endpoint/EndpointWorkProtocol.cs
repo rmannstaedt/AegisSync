@@ -24,6 +24,9 @@ public sealed record EndpointWorkItem
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
     public string? ExpectedDestinationChecksum { get; init; }
     public SyncActionType? MirrorAction { get; init; }
+    public bool MetadataOnlyRemoval { get; init; }
+    // Applies only to the old target. The staged replacement still requires independent verification.
+    public bool MatchDestinationByMetadata { get; init; }
 
     public RelativeFilePath ParseMirrorPath() => RelativePath == "." &&
         MirrorAction is SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory
@@ -33,6 +36,13 @@ public sealed record EndpointWorkItem
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        if (MatchDestinationByMetadata && (operationKind != EndpointOperationKind.DestinationVerifyFinalizeBatch ||
+            FinalizationMode != Domain.FinalizationMode.Overwrite || ExpectedDestinationChecksum is not null ||
+            string.IsNullOrWhiteSpace(SourceProofPath)))
+            throw new ArgumentException("A metadata target check requires an overwrite with a source proof.");
+        if (MetadataOnlyRemoval && (operationKind is not (EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply) ||
+            MirrorAction != SyncActionType.Delete || ExpectedChecksum is not null || ExpectedDestinationChecksum is not null))
+            throw new ArgumentException("Only a file removal without a content checksum can request metadata-only verification.");
         switch (operationKind)
         {
             case EndpointOperationKind.SourceTransferBatch:
@@ -75,8 +85,8 @@ public sealed record EndpointWorkItem
                     throw new ArgumentException("Mirror items require a valid directory or removal action.");
                 if (MirrorAction == SyncActionType.Delete &&
                     (ExpectedDestinationSizeBytes is null or < 0 || ExpectedDestinationLastModifiedUtc is null ||
-                     string.IsNullOrWhiteSpace(ExpectedChecksum)))
-                    throw new ArgumentException("File removal requires destination size, timestamp and checksum evidence.");
+                     (!MetadataOnlyRemoval && string.IsNullOrWhiteSpace(ExpectedChecksum))))
+                    throw new ArgumentException("File removal requires destination size, timestamp and the authorized verification method.");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, "Endpoint operation kind does not support batch items.");
@@ -184,7 +194,8 @@ public sealed record EndpointWorkRequest
             throw new ArgumentException("Selected checksum proofs require unique, safe paths inside a verified root.");
         if (SchemaVersion == TwoWaySchemaVersion && !TrackSyncRoot)
             ValidateTwoWayWrite();
-        else if (ExpectedSyncRoot is not null || Items?.Any(item => item.ExpectedDestinationChecksum is not null || item.RelativePath == ".") == true)
+        else if (ExpectedSyncRoot is not null || Items?.Any(item =>
+                     item.ExpectedDestinationChecksum is not null || item.MatchDestinationByMetadata || item.RelativePath == ".") == true)
             throw new ArgumentException("Two-way write evidence requires the two-way endpoint schema.");
 
         switch (OperationKind)
@@ -286,10 +297,15 @@ public sealed record EndpointWorkRequest
             EndpointId != (source ? SourceEndpointId : DestinationEndpointId) ||
             Items is not { Count: > 0 } || Items.Any(item => item.SourceSide != SourceSide || item.DestinationSide != DestinationSide))
             throw new ArgumentException("Two-way work requires an authorized root and matching per-item endpoint roles.");
+        // Equal-size overwrites require the reviewed digest unless the signed request explicitly
+        // selects the Fast metadata precondition. Older approvals retain their original contract.
+        // Verification of the incoming payload always requires its own checksum or source proof.
         if (OperationKind == EndpointOperationKind.DestinationVerifyFinalizeBatch &&
             Items.Any(item => item.FinalizationMode == Domain.FinalizationMode.Overwrite &&
-                (item.ExpectedDestinationChecksum is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))))
-            throw new ArgumentException("Two-way replacement requires the reviewed destination SHA-256.");
+                (item.ExpectedDestinationChecksum is { } digest
+                    ? digest.Length != 64 || !digest.All(Uri.IsHexDigit)
+                    : !item.MatchDestinationByMetadata && item.ExpectedSizeBytes == item.ExpectedDestinationSizeBytes)))
+            throw new ArgumentException("Two-way replacement lacks a valid reviewed destination SHA-256.");
     }
 
     private void ValidateTransferEndpointIds()
@@ -356,6 +372,7 @@ public sealed record EndpointWorkProgress
     public long? TotalBytesExpected { get; init; }
     public string? CurrentActionId { get; init; }
     public string? CurrentPath { get; init; }
+    public string? FileWait { get; init; }
     public string? Message { get; init; }
     public IReadOnlyList<EndpointWorkResultItem>? Items { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
@@ -451,6 +468,7 @@ public sealed record EndpointWorkItemState
     public int AttemptCount { get; init; }
     public int StorageRetryCount { get; init; }
     public DateTimeOffset? RetryAfterUtc { get; init; }
+    public DateTimeOffset? LockedSinceUtc { get; init; }
     public EndpointFailureKind? LastFailureKind { get; init; }
     public string? LastFailureMessage { get; init; }
     public string? CompletionMessage { get; init; }
@@ -479,6 +497,9 @@ public sealed record EndpointWorkItemState
             throw new ArgumentOutOfRangeException(nameof(AttemptCount), AttemptCount, "Attempt count cannot be negative.");
         if (StorageRetryCount < 0 || (Status == EndpointWorkItemStatus.WaitingForStorage && RetryAfterUtc is null))
             throw new InvalidDataException("A storage wait requires a valid retry schedule.");
+        if (Status == EndpointWorkItemStatus.WaitingForStorage && LastFailureKind == EndpointFailureKind.FileLocked &&
+            LockedSinceUtc is null)
+            throw new InvalidDataException("A locked file requires the original observation time.");
         if (LastFailureKind is not null)
             EndpointWorkRequest.ValidateEnum(LastFailureKind.Value, nameof(LastFailureKind));
         ValidateOptionalText(LastFailureMessage, nameof(LastFailureMessage));

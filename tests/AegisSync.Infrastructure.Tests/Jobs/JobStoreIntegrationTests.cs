@@ -27,6 +27,55 @@ public sealed class JobStoreIntegrationTests : IDisposable
         ]
     };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MetadataAndReservationsSurviveBriefPublicationGaps(bool locked)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("read-while-publishing"), cancellationToken: ct);
+        var path = Path.Combine(job.JobFolder, "job.json");
+        using var held = locked ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+        if (!locked)
+            File.Move(path, path + ".publishing");
+
+        var read = store.ReadMetadataAsync(job.RunId, ct);
+        var inspect = store.InspectReservationsAsync(DateTimeOffset.UtcNow, ct);
+        if (locked)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+            Assert.False(read.IsCompleted);
+            Assert.False(inspect.IsCompleted);
+        }
+        held?.Dispose();
+        if (!locked)
+            File.Move(path + ".publishing", path);
+
+        Assert.Equal(job.RunId, (await read).RunId);
+        Assert.Equal(job.RunId, Assert.Single(await inspect).RunId);
+    }
+
+    [Fact]
+    public async Task ContendedMetadataReadHonorsCancellationAndMissingJournalStillBlocks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("locked-read"), cancellationToken: ct);
+        var path = Path.Combine(job.JobFolder, "job.json");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var pending = store.ReadMetadataAsync(job.RunId, stop.Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        File.Move(path, path + ".lost");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.InspectReservationsAsync(DateTimeOffset.UtcNow, ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadMetadataAsync(job.RunId, ct));
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => store.ReadMetadataAsync("unknown", ct));
+    }
+
     [Fact]
     public async Task CreateJob_WritesExpectedFolderStructure()
     {

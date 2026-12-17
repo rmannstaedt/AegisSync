@@ -214,7 +214,8 @@ public sealed record EndpointDestinationVerifyFinalizeItem(
     DateTimeOffset? ExpectedLastModifiedUtc = null,
     string? SourceProofPath = null,
     EndpointTransferPathView? SourcePathView = null,
-    string? ExpectedDestinationChecksum = null)
+    string? ExpectedDestinationChecksum = null,
+    bool MatchDestinationByMetadata = false)
 {
     public EndpointDestinationVerifyFinalizeItem Validate()
     {

@@ -251,7 +251,10 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                 item.Action.ExpectedLastModifiedUtc!.Value,
                  item.SourceProofPath,
                  item.SourceView == item.DestinationView ? null : item.SourceView,
-                 snapshot is null ? null : item.Action.ExpectedDestinationChecksum)).ToArray();
+                 snapshot is null ? null : item.Action.ExpectedDestinationChecksum,
+                 MatchDestinationByMetadata: snapshot?.Metadata.ComparisonRules == ReviewComparisonRules.ModeSpecific &&
+                     job.Plan.CompareMode == CompareMode.Fast && item.FinalizationMode == FinalizationMode.Overwrite &&
+                     item.Action.ExpectedDestinationChecksum is null)).ToArray();
         var destinationRequest = new EndpointDestinationVerifyFinalizeBatchRequest(
             destinationOperationId,
             sourceEndpoint,

@@ -119,9 +119,10 @@ recycling is unavailable, that endpoint permanently deletes the approved files. 
 directly. The run report records the outcome for each item. For a recycled file, Windows restores it to
 the holding path shown in the report. Move the restored file from there to its original destination path.
 
-One-way jobs use checksums to prove safe file removal, including in Fast compare. Preparation blocks missing or
+One-way and two-way removals require the reviewed path, size and modification time in both modes.
+A content change that preserves these values can be deleted. One-way preparation blocks missing or
 unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
-on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
+on the same volume, outside the mirrored tree. The endpoint tracks the file by identity through disposal.
 
 ### Synchronising a folder pair
 
@@ -130,9 +131,9 @@ on the same volume, outside the mirrored tree. A destination file that changes a
    Review lists proposed removals, which can occur on either side.
 2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
    on each differing file. Later comparisons propose the changes from either side since the last
-   verified run. Fast compares sizes and modification times when only metadata is available.
-   Matching sizes and content hashes keep a file out of Review in every sync type.
-   After a Fast baseline, **Run with deep verify** starts a fresh comparison. When the two
+   verified run. Fast uses size and modification time only. If just the timestamp differs,
+   Fast shows the file and Deep checks whether the contents match.
+   After a Fast baseline, **Run with deep verify** starts a fresh comparison of same-size files. When the two
    copies differ and the previous contents are unknown, choose a direction in Review.
 3. Select one or more files or folders in Review and click an action icon on a selected row.
    The left and right arrows choose the source side. The double arrow uses the normal two-way
@@ -171,9 +172,9 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
-- One-way Checksum hashes same-size counterparts. Mirror also hashes destination-only files. Two-way
-  Checksum captures hashes for the complete file inventory. Two-way Fast hashes differing files
-  for potential overwrites or removals after comparing their metadata.
+- Checksum hashes only same-path, same-size counterparts. Fast never requests comparison hashes.
+  For absent or differently sized counterparts, compare each side with its
+  recorded size and modification time. Copies without a digest obtain SHA-256 during staging.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
 - Destination buckets wait for source proof/payload and must not finalize from source proof alone.
@@ -182,6 +183,9 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 - Endpoint work must be signed by the trusted orchestrator and match the local endpoint id.
 - Optional restricted-path policy fails closed before endpoint-local I/O.
 - Endpoint/process restart recovery does not count as a row processing failure attempt.
+- File locks defer dependent work locally for at least ten minutes per file. Once the endpoint
+  has finished other work, expiry permanently bars file access for that operation. See
+  [recovery rules](AegisSync-ResumeRecoveryDesign.md).
 - Real row processing failures retry twice, for three total attempts, before the row is marked
   failed.
 - Failed endpoint work writes durable evidence.

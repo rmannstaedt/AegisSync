@@ -143,10 +143,11 @@ record. The worker verifies the snapshot and any approved suspicious-batch findi
 signing work. For one-way execution the job's dispatch proof records the authoritative side.
 For two-way execution it records the endpoint for each approved operation.
 An attended Review override on a one-way pair uses this per-operation routing too. Preparation
-retains both imported inventories with the ordinary plan revision. A direction edit reuses them,
-requests only missing checksums for the revised plan, and binds the saved one-way defaults to
-the comparison snapshot. The endpoints hash the requested paths under the observed roots,
-and the Orchestrator checks their metadata against the retained inventory before revising Review.
+retains both imported inventories with the ordinary plan revision. The wizard engine checks
+the pair, roots, direction and mode before rebuilding the plan from these inventories.
+It binds the one-way defaults to the comparison snapshot without scheduling endpoint work.
+Deep requires complete comparison evidence for same-size pairs. If that evidence is missing,
+the operator must refresh the comparison.
 Admission validates the saved pair, reserves both roots and proves the receiver for each approved
 effect. The saved definition continues to supply defaults on future runs.
 
@@ -227,7 +228,16 @@ The Orchestrator's Jobs root contains `_two-way`. Captured inventories are kept 
 The Orchestrator applies verified action results to these inventories and stages the next baseline
 under `settlements`. Root identity checks at completion read no file contents. The snapshot metadata
 preserves the Orchestrator's selection start time across hash passes, Review and publication.
-Per-file comparisons use the sizes, timestamps and available hashes in the inventory.
+New snapshots set `selectiveComparison` and record `comparisonRules` as `ModeSpecific`.
+Older reviews replay their original rules. Fast uses only path, size and modification time,
+including when Review switches direction or uses a verified copy from history. Deep compares
+content only for same-path, same-size pairs. Review edits operate on captured inventories.
+
+Overwrites check the current target's metadata and filesystem identity. For two-way Fast
+overwrites the signed destination item selects `matchDestinationByMetadata` and requires
+source proof. A same-size Deep two-way overwrite also checks its reviewed target digest.
+Fast hashes the source while staging. The receiver independently verifies the closed staged
+payload before replacement. Settlement retains the verified digest on both sides.
 Each snapshot contains `snapshot.json`
 and the `left.jsonl` and `right.jsonl` inventories. A stable job and folder-pair key selects the
 pair directory under `pairs`. Its `current.json` points to the immutable generation in `generations`.
@@ -311,7 +321,9 @@ source roots. The reservation survives pause, deferment, and restart and ends at
 The Orchestrator records skipped actions as skipped. A saved one-way pair has an exclusive receiving
 tree for its approved writes. The Orchestrator runs the approved copies
 first, checks the mirror actions on the authoritative endpoint, and then signs and dispatches changes
-to the receiving endpoint. File removal uses destination-local checksum and identity verification. Mirror removal
+to the receiving endpoint. File removal checks destination size, timestamp and filesystem identity.
+The reviewed plan binds `metadataOnlyRemovals` and the signed delete item binds `metadataOnlyRemoval`.
+Absent flags retain the legacy checksum requirement. Deploy matching service builds. Mirror removal
 does not credit capacity to the copy batch.
 
 Admission also checks each write parent in the Orchestrator's filesystem view and rejects a
@@ -381,6 +393,8 @@ Endpoint recovery:
 - recovers a destination rename using the verified file identity recorded before the move;
 - recovers valid claimed work without counting process-down recovery as a row failure attempt;
 - skips rows already durably completed;
+- schedules locked rows locally, preserving the first observation across restart and
+  reporting expiry from stored evidence without further file access
 - retries real per-row processing failures up to three total attempts before marking the row failed;
 - revalidates trust and path policy before local I/O;
 - publishes terminal failure when work cannot safely resume.

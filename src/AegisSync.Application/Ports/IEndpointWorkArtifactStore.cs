@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Persists endpoint requests, progress, proofs, recovery state and results at their protocol locations.
-public interface IEndpointWorkArtifactStore
+public interface IEndpointWorkArtifactStore : IEndpointLockJournal
 {
     EndpointRequestStamp? GetRequestStamp(string path) => null;
 

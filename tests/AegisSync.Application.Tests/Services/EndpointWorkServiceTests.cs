@@ -322,6 +322,219 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(0, state.AttemptCount);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LockedFirstFileDoesNotPreventIndependentTransferAndResumesAfterRestart(bool source)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = source ? SourceBatchRequest("op-lock-source") : DestinationBatchRequest("op-lock-dest");
+        if (!source)
+            draft = draft with
+            {
+                Items = draft.Items!.Select(item => item with
+                {
+                    ExpectedChecksum = null,
+                    SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-proof", item.ActionId)
+                }).ToArray()
+            };
+        var request = Sign(draft);
+        if (!source)
+            foreach (var item in request.Items!)
+                await artifacts.WriteSourceProofAsync(SourceProofFor(request, item, "abc"), item.SourceProofPath!);
+        var first = request.Items![0];
+        var second = request.Items[1];
+        var hash = new FakeHashCalculator("abc");
+        var locked = true;
+        var error = new FileBusyException("a.bin", new IOException("Sharing violation"));
+        if (source)
+        {
+            fs.AddFile(first.SourcePath!, "alpha"u8.ToArray(), Now);
+            fs.AddFile(second.SourcePath!, "beta"u8.ToArray(), Now);
+            fs.BeforeCopyAsync = _ => locked && fs.CopyWithHashCallCount == 1
+                ? Task.FromException(error) : Task.CompletedTask;
+        }
+        else
+        {
+            fs.AddFile(first.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+            fs.AddFile(second.StagedPayloadPath!, "beta"u8.ToArray(), Now);
+            hash.OnCompute = (path, _) =>
+            {
+                if (locked && path == first.StagedPayloadPath) throw error;
+            };
+        }
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        var pending = await BuildService(fs, artifacts, hash).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Running, pending?.Status);
+        Assert.Contains("lock", pending!.Message, StringComparison.OrdinalIgnoreCase);
+        var state = await artifacts.TryReadItemStateAsync(
+            EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, request.OperationId.Value, first.ActionId));
+        Assert.NotNull(state);
+        Assert.Equal(0, state.AttemptCount);
+        Assert.True(fs.HasFile(source ? second.StagedPayloadPath! : second.DestinationPath!));
+        Assert.False(fs.HasFile(source ? first.StagedPayloadPath! : first.DestinationPath!));
+        locked = false;
+        var restarted = BuildService(fs, artifacts, hash, clock: new FakeClock(Now.AddSeconds(35)));
+        var done = await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Succeeded, done?.Status);
+        Assert.Equal(3, source ? fs.CopyWithHashCallCount : hash.RequestedPaths.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SingleFileRequestCannotTouchExpiredFileOnRestart(bool source)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(source ? SourceRequest("op-held-source") : DestinationRequest("op-held-target"));
+        var hash = new FakeHashCalculator("abc");
+        var error = new FileBusyException("file.bin", new IOException("Sharing violation"));
+        fs.AddFile(source ? request.SourcePath! : request.StagedPayloadPath!, "payload"u8.ToArray(), Now);
+        fs.BeforeCopyAsync = _ => Task.FromException(error);
+        hash.OnCompute = (_, _) => throw error;
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        var waiting = await BuildService(fs, artifacts, hash).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Running, waiting?.Status);
+        fs.BeforeCopyAsync = null;
+        hash.OnCompute = null;
+        var scheduler = new RecordingEndpointVolumeWorkScheduler();
+        var restarted = BuildService(fs, artifacts, hash, volumeScheduler: scheduler, clock: new FakeClock(Now.AddMonths(6)));
+        var result = await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, new PathAllowlist([@"C:\unrelated"]));
+        Assert.Empty(scheduler.Items);
+        Assert.Equal(EndpointOperationStatus.Failed, result?.Status);
+        Assert.Equal(EndpointFailureKind.FileLocked, Assert.Single(artifacts.Results.Values).FailureKind);
+        Assert.Equal(1, source ? fs.CopyWithHashCallCount : hash.RequestedPaths.Count);
+        Assert.False(fs.HasFile(request.DestinationPath!));
+    }
+
+    private sealed class BatchClock : IClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = Now;
+    }
+
+    [Fact]
+    public async Task EachFileGetsItsOwnDeadlineAndANewOperationCanUseTheSamePath()
+    {
+        var clock = new BatchClock();
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(SourceBatchRequest("op-stagger"));
+        var first = request.Items![0];
+        var second = request.Items[1];
+        fs.AddFile(first.SourcePath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(second.SourcePath!, "beta"u8.ToArray(), Now);
+        fs.BeforeCopyAsync = _ =>
+        {
+            if (fs.CopyWithHashCallCount == 2)
+                clock.UtcNow = Now.AddMinutes(5);
+            throw new FileBusyException("held", new IOException("Sharing violation"));
+        };
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        Queue(artifacts, fs, request);
+        var worker = BuildService(fs, artifacts, clock: clock);
+        await worker.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        clock.UtcNow = Now.AddMinutes(10);
+        fs.BeforeCopyAsync = null;
+        await worker.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        var done = await worker.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Failed, done?.Status);
+        Assert.False(fs.HasFile(first.StagedPayloadPath!));
+        Assert.True(fs.HasFile(second.StagedPayloadPath!));
+        var result = Assert.Single(artifacts.Results.Values);
+        Assert.Equal(1, result.ErrorCount);
+        Assert.Equal(EndpointFailureKind.FileLocked, result.Items![0].FailureKind);
+        Assert.Equal(3, fs.CopyWithHashCallCount);
+
+        var next = Sign(SourceBatchRequest("op-fresh") with { RunId = "run-2", Items = [first] });
+        Queue(artifacts, fs, next);
+        Assert.Equal(EndpointOperationStatus.Succeeded,
+            (await worker.ProcessOneAsync(JobsRoot, next.EndpointId, policy))?.Status);
+        Assert.True(fs.HasFile(first.StagedPayloadPath!));
+    }
+
+    [Fact]
+    public async Task LockCanResolveWhileOtherRowsAreStillRunningAfterFourHours()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var clock = new BatchClock();
+        var batch = SourceBatchRequest("op-long-batch");
+        var third = batch.Items![1] with
+        {
+            ActionId = "act-0003", RelativePath = "c.bin", SourcePath = @"C:\Left\c.bin",
+            DestinationPath = @"H:\Right\c.bin", StagedPayloadPath = @"H:\.AegisSyncStaging\c.bin"
+        };
+        var request = Sign(batch with { Items = [.. batch.Items, third] });
+        fs.AddFile(batch.Items[0].SourcePath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(batch.Items[1].SourcePath!, "beta"u8.ToArray(), Now);
+        fs.AddFile(third.SourcePath!, "beta"u8.ToArray(), Now);
+        fs.BeforeCopyAsync = _ =>
+        {
+            if (fs.CopyWithHashCallCount == 1)
+                throw new FileBusyException("a.bin", new IOException("Sharing violation"));
+            if (fs.CopyWithHashCallCount == 2)
+                clock.UtcNow = Now.AddHours(4);
+            return Task.CompletedTask;
+        };
+        Queue(artifacts, fs, request);
+        var done = await BuildService(fs, artifacts, clock: clock)
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(EndpointOperationStatus.Succeeded, done?.Status);
+        Assert.Equal(4, fs.CopyWithHashCallCount);
+        Assert.Equal(request.Items!.Select(row => row.ActionId),
+            Assert.Single(artifacts.Results.Values).Items!.Select(row => row.ActionId));
+    }
+
+    [Theory]
+    [InlineData(true, 10)]
+    [InlineData(false, 10)]
+    [InlineData(false, 260000)]
+    public async Task ExpiredLockSettlesFromEvidenceWithoutOpeningTheFileAgain(bool source, int minutes)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(source ? SourceBatchRequest("op-expired-source") : DestinationBatchRequest("op-expired-dest"));
+        var first = request.Items![0];
+        var second = request.Items[1];
+        var hash = new FakeHashCalculator("abc");
+        var error = new FileBusyException("a.bin", new IOException("Sharing violation"));
+        if (source)
+        {
+            fs.AddFile(first.SourcePath!, "alpha"u8.ToArray(), Now);
+            fs.AddFile(second.SourcePath!, "beta"u8.ToArray(), Now);
+            fs.BeforeCopyAsync = _ => fs.CopyWithHashCallCount == 1 ? Task.FromException(error) : Task.CompletedTask;
+        }
+        else
+        {
+            fs.AddFile(first.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+            fs.AddFile(second.StagedPayloadPath!, "beta"u8.ToArray(), Now);
+            hash.OnCompute = (path, _) =>
+            {
+                if (path == first.StagedPayloadPath) throw error;
+            };
+        }
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        await BuildService(fs, artifacts, hash).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, request.OperationId.Value, first.ActionId);
+        Assert.Equal(Now, (await artifacts.TryReadItemStateAsync(path))?.LockedSinceUtc);
+        hash.OnCompute = null;
+        var restarted = BuildService(fs, artifacts, hash, clock: new FakeClock(Now.AddMinutes(minutes)));
+        await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        var failed = await artifacts.TryReadItemStateAsync(path);
+        Assert.Equal(EndpointWorkItemStatus.Failed, failed?.Status);
+        Assert.Equal(EndpointFailureKind.FileLocked, failed?.LastFailureKind);
+        var done = await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Failed, done?.Status);
+        Assert.Equal(2, source ? fs.CopyWithHashCallCount : hash.RequestedPaths.Count);
+        Assert.False(fs.HasFile(source ? first.StagedPayloadPath! : first.DestinationPath!));
+        Assert.True(fs.HasFile(source ? second.StagedPayloadPath! : second.DestinationPath!));
+    }
+
     [Fact]
     public async Task ProcessOneAsync_SourceBatchWaitsForStorageAcrossRestartWithoutRepeatingCompletedRows()
     {
@@ -1979,6 +2192,15 @@ public sealed class EndpointWorkServiceTests
     // Provides a controllable endpoint work artifact store so the test can exercise its caller in isolation.
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
+        private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
+        public Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct) =>
+            Task.FromResult(_locks.GetValueOrDefault(path) ?? []);
+        public Task SaveLocksAsync(string path, EndpointFileLock[] locks, CancellationToken ct)
+        {
+            _locks[path] = locks;
+            return Task.CompletedTask;
+        }
+
         public Dictionary<string, EndpointFinalizationIntent> FinalizationIntents { get; } = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, EndpointRecoveredClaim> _recoveredClaims = new(StringComparer.OrdinalIgnoreCase);
         public Action<EndpointWorkResult>? AfterWriteResult { get; set; }

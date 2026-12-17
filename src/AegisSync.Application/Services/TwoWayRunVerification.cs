@@ -48,7 +48,7 @@ public sealed class TwoWayRunVerification(
 
         captured = await BindCreatedRootsAsync(job, captured, ct);
         var roots = await ObserveRootsAsync(job, captured, settling: true, ct);
-        var settled = TwoWayBaselineBuilder.Build(captured, job.Plan, generation, job.RunId, roots[0], roots[1], ct);
+        var settled = TwoWayBaselineBuilder.Build(captured, job.Plan, report, generation, roots[0], roots[1], ct);
         await store.SaveSettlementAsync(settled, ct);
         return generation;
     }
@@ -68,6 +68,8 @@ public sealed class TwoWayRunVerification(
             settled.Metadata.Binding != captured.Metadata.Binding ||
             settled.Metadata.PreviousGeneration != captured.Metadata.PreviousGeneration ||
             settled.Metadata.CompareMode != captured.Metadata.CompareMode ||
+            settled.Metadata.ComparisonRules != captured.Metadata.ComparisonRules ||
+            settled.Metadata.SelectiveComparison != captured.Metadata.SelectiveComparison ||
             settled.Metadata.Defaults != captured.Metadata.Defaults ||
             settled.Metadata.SelectionStartedAt != captured.Metadata.SelectionStartedAt)
             throw new InvalidDataException("Stored settlement evidence does not belong to the approved run.");

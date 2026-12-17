@@ -236,6 +236,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton(options);
         var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock, endpointJobRoots);
         builder.Services.AddSingleton(reconciliation);
+        builder.Services.AddSingleton(reconciliation.FileWaits);
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();

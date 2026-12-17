@@ -3,11 +3,13 @@ namespace AegisSync.Application;
 // Reads durable source failure evidence so destination work can settle without waiting for a missing proof.
 internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore artifacts)
 {
+    internal bool SourceDeferred { get; private set; }
     private readonly Dictionary<string, BatchFailure?> _batches = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<EndpointWorkResultItem?> ReadAsync(
         EndpointWorkRequest request, EndpointWorkItem item, CancellationToken cancellationToken)
     {
+        SourceDeferred = false;
         var proofPath = item.SourceProofPath!;
         var proofName = Path.GetFileName(proofPath);
         var suffix = $".{item.ActionId}.endpoint-source-proof.json";
@@ -31,13 +33,15 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             string.Equals(state.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
                 StringComparison.OrdinalIgnoreCase))
         {
+            SourceDeferred = state.LockedSinceUtc is not null;
             if (state.Status == EndpointWorkItemStatus.Cancelled)
                 return Negative(item, EndpointOperationStatus.Cancelled, EndpointFailureKind.Cancelled,
                     state.LastFailureMessage, state.AttemptCount);
             if (state.Status == EndpointWorkItemStatus.Rejected)
                 return Negative(item, EndpointOperationStatus.Rejected, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
-            if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= 3 })
+            if (state.Status == EndpointWorkItemStatus.Failed &&
+                (state.AttemptCount >= 3 || state.LastFailureKind == EndpointFailureKind.FileLocked))
                 return Negative(item, EndpointOperationStatus.Failed, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
         }
@@ -90,7 +94,8 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             Message = message ?? "Source work ended without a usable payload.",
             StagedPayloadPath = item.StagedPayloadPath,
             DestinationPath = item.DestinationPath,
-            AttemptCount = status == EndpointOperationStatus.Failed ? Math.Max(3, attempts) : attempts
+            AttemptCount = status == EndpointOperationStatus.Failed && failure != EndpointFailureKind.FileLocked
+                ? Math.Max(3, attempts) : attempts
         };
 
     // Caches terminal source batch evidence for destination rows awaiting proof.

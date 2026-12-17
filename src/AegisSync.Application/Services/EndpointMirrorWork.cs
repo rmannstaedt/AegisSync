@@ -133,7 +133,7 @@ internal sealed class EndpointMirrorWork(
     private async Task<MirrorResult> RemoveFileAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
         string path, MirrorPathKind kind, EndpointMirrorIntent? intent, IPathAllowlist policy, CancellationToken cancellationToken)
     {
-        if (!MirrorActions.IsSha256(item.ExpectedChecksum, item.ExpectedChecksumAlgorithm))
+        if (!item.MetadataOnlyRemoval && !MirrorActions.IsSha256(item.ExpectedChecksum, item.ExpectedChecksumAlgorithm))
             throw new InvalidDataException("Mirror file removal requires SHA-256 evidence.");
         var fs = MirrorFileSystem;
         var expected = new FileMetadataSnapshot(item.ExpectedDestinationSizeBytes!.Value, item.ExpectedDestinationLastModifiedUtc!.Value);
@@ -211,6 +211,9 @@ internal sealed class EndpointMirrorWork(
                                   fileSystem.TryGetMetadata(path) == expected.Metadata;
         if (!MatchesMetadata())
             throw new IOException($"Destination file '{path}' changed after review.");
+        // Previously signed work still requires its original content check, including on recovery.
+        if (item.MetadataOnlyRemoval)
+            return;
         var hash = await hashes.ComputeAsync(path, cancellationToken);
         if (hash.Status != FileStatus.Ok || !MatchesMetadata() ||
             !string.Equals(hash.Hash, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase) ||

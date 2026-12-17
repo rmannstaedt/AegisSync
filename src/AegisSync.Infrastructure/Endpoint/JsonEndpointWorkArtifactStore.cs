@@ -14,6 +14,19 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
+    public async Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            using var doc = await ReadDocumentAsync(path, ct);
+            return doc.Deserialize<EndpointFileLock[]>(Options) ?? throw new InvalidDataException("Invalid file lock journal..");
+        }
+        catch (FileNotFoundException) { return []; }
+    }
+
+    public Task SaveLocksAsync(string path, EndpointFileLock[] locks, CancellationToken ct) =>
+        WriteJsonAtomicAsync(path, locks, ct, flushToDisk: true);
+
     public EndpointRequestStamp? GetRequestStamp(string path)
     {
         var file = new FileInfo(path);
@@ -29,7 +42,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     public async Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        using var doc = await OpenDocumentAsync(path, cancellationToken);
         var root = doc.RootElement;
         EnsureSchema(root, "Endpoint work request");
 
@@ -82,11 +95,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         EndpointWorkProgress progress,
         string path,
         CancellationToken cancellationToken = default) =>
-        await WriteJsonAtomicAsync(path, ProgressDto(progress.Validate()), cancellationToken);
+        await WriteJsonAtomicAsync(path, ProgressDto(progress.Validate()), cancellationToken, progressOnly: true);
 
     public async Task<EndpointWorkProgress> ReadProgressAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        using var doc = await OpenDocumentAsync(path, cancellationToken);
         var root = doc.RootElement;
         EnsureSchema(root, "Endpoint work progress");
 
@@ -103,6 +116,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             TotalBytesExpected = ReadNullableLong(root, "totalBytesExpected"),
             CurrentActionId = ReadNullableString(root, "currentActionId"),
             CurrentPath = ReadNullableString(root, "currentPath"),
+            FileWait = ReadNullableString(root, "fileWait"),
             Message = ReadNullableString(root, "message"),
             Items = ReadResultItems(root),
             UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset(),
@@ -195,7 +209,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     public async Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        using var doc = await OpenDocumentAsync(path, cancellationToken);
         var root = doc.RootElement;
         EnsureSchema(root, "Endpoint work result");
 
@@ -344,6 +358,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             AttemptCount = ReadNullableInt(root, "attemptCount") ?? 0,
             StorageRetryCount = ReadNullableInt(root, "storageRetryCount") ?? 0,
             RetryAfterUtc = ReadNullableDateTimeOffset(root, "retryAfterUtc"),
+            LockedSinceUtc = ReadNullableDateTimeOffset(root, "lockedSinceUtc"),
             LastFailureKind = ReadNullableEnum<EndpointFailureKind>(root, "lastFailureKind"),
             LastFailureMessage = ReadNullableString(root, "lastFailureMessage"),
             CompletionMessage = ReadNullableString(root, "completionMessage"),
@@ -422,7 +437,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static async Task<JsonDocument> ReadDocumentAsync(string path, CancellationToken cancellationToken)
+    // Request intake and progress/result observation have their own non-blocking polling loops.
+    // Only durable reads with no such owner wait here.
+    private static Task<JsonDocument> ReadDocumentAsync(string path, CancellationToken cancellationToken) =>
+        FileContention.RetryAsync(path, () => OpenDocumentAsync(path, cancellationToken), cancellationToken);
+
+    private static async Task<JsonDocument> OpenDocumentAsync(string path, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(
             path,
@@ -435,7 +455,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     }
 
     private static async Task WriteJsonAtomicAsync(
-        string path, object dto, CancellationToken cancellationToken, bool flushToDisk = false)
+        string path, object dto, CancellationToken cancellationToken, bool flushToDisk = false, bool progressOnly = false)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
@@ -459,10 +479,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             }
 
             // On Windows an open reader can block move-with-overwrite even when it shares deletes.
-            if (File.Exists(path))
-                File.Replace(tempPath, path, destinationBackupFileName: null);
+            // A locked observation can be superseded by the next snapshot without stalling the batch.
+            if (progressOnly)
+                FileContention.Publish(tempPath, path);
             else
-                File.Move(tempPath, path);
+                await FileContention.PublishAsync(tempPath, path, cancellationToken);
         }
         finally
         {
@@ -573,7 +594,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedDestinationSizeBytes = ReadNullableLong(item, "expectedDestinationSizeBytes"),
             ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedDestinationLastModifiedUtc"),
             ExpectedDestinationChecksum = ReadNullableString(item, "expectedDestinationChecksum"),
-            MirrorAction = ReadNullableEnum<SyncActionType>(item, "mirrorAction")
+            MatchDestinationByMetadata = ReadNullableBool(item, "matchDestinationByMetadata") ?? false,
+            MirrorAction = ReadNullableEnum<SyncActionType>(item, "mirrorAction"),
+            MetadataOnlyRemoval = ReadNullableBool(item, "metadataOnlyRemoval") ?? false
         }).ToArray();
     }
 
@@ -676,7 +699,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         expectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
         expectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
         expectedDestinationChecksum = item.ExpectedDestinationChecksum,
-        mirrorAction = item.MirrorAction?.ToString()
+        matchDestinationByMetadata = item.MatchDestinationByMetadata,
+        mirrorAction = item.MirrorAction?.ToString(),
+        metadataOnlyRemoval = item.MetadataOnlyRemoval
     };
 
     private static object ProgressDto(EndpointWorkProgress progress) => new
@@ -692,6 +717,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         totalBytesExpected = progress.TotalBytesExpected,
         currentActionId = progress.CurrentActionId,
         currentPath = progress.CurrentPath,
+        fileWait = progress.FileWait,
         message = progress.Message,
         items = progress.Items?.Select(ResultItemDto).ToArray(),
         workerTiming = progress.WorkerTiming,
@@ -724,6 +750,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         attemptCount = state.AttemptCount,
         storageRetryCount = state.StorageRetryCount,
         retryAfterUtc = state.RetryAfterUtc,
+        lockedSinceUtc = state.LockedSinceUtc,
         lastFailureKind = state.LastFailureKind?.ToString(),
         lastFailureMessage = state.LastFailureMessage,
         completionMessage = state.CompletionMessage,

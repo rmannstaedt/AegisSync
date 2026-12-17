@@ -7,7 +7,8 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
 
     public static EndpointWorkResultItem? Terminal(EndpointWorkItem item, EndpointWorkItemState? state) =>
         state is not null && EndpointWorkItemStatusRules.IsTerminal(state.Status) &&
-        (state.Status != EndpointWorkItemStatus.Failed || state.AttemptCount >= MaxItemAttempts)
+        (state.Status != EndpointWorkItemStatus.Failed || state.AttemptCount >= MaxItemAttempts ||
+         state.LastFailureKind == EndpointFailureKind.FileLocked)
             ? ItemFromState(item, state)
             : null;
 
@@ -23,12 +24,18 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
                 request.RunId!, item.ActionId, item.RelativePath, item.SourceSide!.Value))
             throw InvalidRow(item);
 
+        if (request.OperationKind == EndpointOperationKind.MirrorSourceCheck)
+        {
+            if (state.Status != EndpointWorkItemStatus.Queued && state.LockedSinceUtc is null)
+                throw InvalidRow(item);
+            return state;
+        }
+
         if (request.OperationKind == EndpointOperationKind.MirrorDestinationApply)
         {
             if (state.Status == EndpointWorkItemStatus.Succeeded &&
                 (!SamePath(state.FinalDestinationPath, Path.GetFullPath(Path.Combine(request.RootPath!, item.RelativePath))) ||
-                 item.MirrorAction == SyncActionType.Delete &&
-                 !EndpointCompletionEvidence.MatchesChecksum(item.ExpectedChecksum, state.ExpectedChecksum, state.ActualChecksum)))
+                 item.MirrorAction == SyncActionType.Delete && !MatchesRemoval(item, state)))
                 throw InvalidRow(item);
             return state;
         }
@@ -118,10 +125,15 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
             DestinationPath = state.FinalDestinationPath ?? item.DestinationPath,
             ExpectedChecksum = state.ExpectedChecksum ?? item.ExpectedChecksum,
             ActualChecksum = state.ActualChecksum,
-            ChecksumAlgorithm = state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
+            ChecksumAlgorithm = item.MetadataOnlyRemoval ? null : state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
             FinalSizeBytes = state.FinalSizeBytes,
             VerifiedCopyRoots = state.VerifiedCopyRoots
         };
+
+    private static bool MatchesRemoval(EndpointWorkItem item, EndpointWorkItemState state) =>
+        item.MetadataOnlyRemoval
+            ? state.ExpectedChecksum is null && state.ActualChecksum is null && !string.IsNullOrWhiteSpace(state.StagedPayloadPath)
+            : EndpointCompletionEvidence.MatchesChecksum(item.ExpectedChecksum, state.ExpectedChecksum, state.ActualChecksum);
 
     public static bool SourceProofMatches(
         EndpointWorkRequest request,

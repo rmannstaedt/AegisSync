@@ -4,6 +4,7 @@ namespace AegisSync.Application;
 public sealed record OrchestratorPlanSubmissionResult
 {
     public required bool Succeeded { get; init; }
+    public string? WaitingForFile { get; init; }
     public bool IsDeferred { get; init; }
     public required string RunId { get; init; }
     public string? JobFolder { get; init; }

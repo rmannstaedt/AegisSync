@@ -299,7 +299,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                             startedAt,
                             current.UpdatedAt,
                             BytesDiscovered: current.TotalBytesExpected,
-                            CurrentPath: current.CurrentPath);
+                            CurrentPath: current.CurrentPath, FileWait: current.FileWait);
                         progress?.Report(lastProgress);
                     }
                 }
@@ -513,7 +513,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                     if (previous.Status == EndpointOperationStatus.Succeeded)
                         return;
                     if (preserveCounters)
-                        progress = previous with { Status = progress.Status, UpdatedAt = progress.UpdatedAt, CurrentPath = null, Activities = null };
+                        progress = previous with { Status = progress.Status, UpdatedAt = progress.UpdatedAt, CurrentPath = null, Activities = null, FileWait = null };
                 }
                 _roots[progress.OperationId.Value] = progress;
                 if (progress.Activities is { Count: > 0 })
@@ -565,7 +565,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 updatedAt,
                 BytesDiscovered: bytesDiscovered,
                 CurrentPath: currentPath,
-                Activities: activities);
+                Activities: activities,
+                FileWait: EndpointFileWaits.Combine(roots.Select(root => root.FileWait)));
         }
     }
 }

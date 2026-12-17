@@ -2,6 +2,67 @@
 
 ## Current Objective
 
+### 2026-12-18 · File access resilience
+
+[ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry) records Ruben's
+decisions. Endpoints own per-file waits within a signed batch. Independent files can
+continue. An expired action must never touch its file again, even if an endpoint
+restarts after a long outage. Never add a final probe. A different approved sync may
+access the path. Temporary locks appear during preparation and execution. Candidate
+local processes are observations only. Scan expiry blocks the affected comparison.
+
+Job record sharing conflicts get two minutes of retries at roughly 50 ms intervals.
+Admission probes release the shared gate between attempts. Missing metadata in a known
+journal blocks admission. An active reservation prevents overlapping writes or reuse
+of capacity already allocated to another run. Report-only work needs no such reservation.
+
+Use matching builds. This change includes the Fast Review and UI work described below.
+Installer and installed services are unchanged. The Markdown user manual
+includes the lock workflow. Its standalone PDF has not been refreshed for this change.
+
+The [implementation log](../implementation-plans/completed/2026-12-17-file-access-resilience.md)
+records verification and manual acceptance steps. Release built cleanly. All 1,418
+noninteractive tests passed with performance checks enabled. The 15 opt-in desktop
+tests and live two-host acceptance remain pending. The isolated Windows stress probe
+passed 150 reservation and 80 deferred completion repetitions with no failures.
+
+### 2026-12-17 · Fast Review and transfer verification
+
+Fast uses only relative path, size and modified time for preparation, Review, Refresh
+and history. Direction edits now use the wizard engine and retained inventories without
+access to an endpoint worker. Deep remains selective. An approved Fast transfer hashes
+the source while staging and checks the closed payload on the destination. Overwrites
+check prior metadata and identity at commit without first hashing the old file.
+See [ADR-027](decisions.md#adr-027---keep-fast-review-independent-of-transfer-verification).
+
+Use matching builds of the Orchestrator and endpoints. New two-way overwrite work signs
+`matchDestinationByMetadata`. Reload pre-upgrade Review sessions with Refresh. Old approvals
+keep their original rules for validation and recovery. No installer or service installation
+was changed. Attended two-host testing is still pending.
+
+The final Release build had no warnings or errors. All 1,415 tests passed with the
+desktop and performance suites enabled. Earlier intermittent reservation and deferred
+status failures passed on rerun. See the local audit in
+`artifacts/reviews/AegisSync-Fast-Review-2026-12-17.md` for details.
+
+### 2026-12-17 · Selective Deep comparison and approved removals
+
+The owner refined the scan rules after the six-stage plan. Both directions now skip comparison
+hashes for missing and differently sized counterparts. Deep hashes same-path, same-size pairs.
+Two-way history uses the recorded size and modification time for other files, including after
+a Fast baseline. Source staging supplies a missing copy digest and the destination always
+verifies the payload. New approvals bind removals to path, size and time. See
+[ADR-026](decisions.md#adr-026---approve-file-removals-by-path-and-metadata).
+
+The Fast mirror fixture now takes 1/1 walks and hashes zero files. With a new left file the
+two-way fixture takes 1/1 walks in Fast and 2/2 in Deep. The scan plan measurements below
+describe the earlier revision. Use matching Orchestrator and endpoint builds for the new signed
+removal items. The Release build passed with zero warnings and errors. All 1,403 tests passed
+with desktop and performance tests enabled. The installed services and installer have not been
+updated. Attended two-host acceptance remains pending.
+
+## Previous milestones
+
 ### 2026-12-17 · Scan efficiency and progress accuracy
 
 All six stages of the [scan plan](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
@@ -17,8 +78,6 @@ with 16 opt-in skips. Full verification passed 1,392 tests with zero skips, incl
 performance and the 2 GiB disk sample. See `artifacts/scan-plan/standard` and `artifacts/scan-plan/full`.
 The installer predates this work. For a matched desktop and service build, use the
 [acceptance walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
-
-## Previous milestones
 
 ### 2026-12-16 · Run history and report folders
 

@@ -15,7 +15,7 @@ public static class JobExecutionProgressAggregator
                         s.TotalVerifyBytes > 0 ||
                         s.VerifiedBytes > 0 ||
                         s.RemainingVerifyBytes > 0 || s.RemainingCopyFiles > 0 || s.RemainingVerifyFiles > 0 ||
-                        s.IsWritingFinalReports)
+                        s.IsWritingFinalReports || s.FileWait is not null)
             .ToArray();
         if (list.Length == 0)
             return null;
@@ -89,7 +89,8 @@ public static class JobExecutionProgressAggregator
             RemainingVerifyFiles: list.Sum(s => s.RemainingVerifyFiles),
             IsWritingFinalReports: list.Any(s => s.IsWritingFinalReports),
             CopyEstimateSource: list.Select(s => s.CopyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine),
-            VerifyEstimateSource: list.Select(s => s.VerifyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine));
+            VerifyEstimateSource: list.Select(s => s.VerifyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine),
+            FileWait: EndpointFileWaits.Combine(list.Select(item => item.FileWait)));
     }
 
     private static double? SumRequiredPhase(IEnumerable<double?> values)

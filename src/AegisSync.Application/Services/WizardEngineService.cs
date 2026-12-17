@@ -12,6 +12,7 @@ public sealed class WizardEngineService
     private readonly IClock _clock;
     private readonly EndpointPathNamespaces _endpointPaths;
     private readonly TwoWayReviewService? _twoWayReview;
+    private readonly IReviewInventoryStore? _reviewInventories;
 
     public WizardEngineService(
         IManifestReader manifestReader,
@@ -22,7 +23,8 @@ public sealed class WizardEngineService
         IFileSystem fileSystem,
         IClock clock,
         EndpointPathNamespaces? endpointPaths = null,
-        TwoWayReviewService? twoWayReview = null)
+        TwoWayReviewService? twoWayReview = null,
+        IReviewInventoryStore? reviewInventories = null)
     {
         _manifestReader = manifestReader;
         _planWriter = planWriter;
@@ -33,6 +35,7 @@ public sealed class WizardEngineService
         _clock = clock;
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
         _twoWayReview = twoWayReview;
+        _reviewInventories = reviewInventories;
     }
 
     public async Task<PlanResultDto> PlanAsync(
@@ -110,7 +113,7 @@ public sealed class WizardEngineService
             defaults, directions, selectionStartedAt);
     }
 
-    internal async Task<PlanResultDto> PlanTwoWayFromInventoriesAsync(FolderPair pair, string? definitionId,
+    private async Task<PlanResultDto> PlanTwoWayFromInventoriesAsync(FolderPair pair, string? definitionId,
         ManifestDocument left, ManifestDocument right, SyncPlan? earlier, WizardWorkspaceOptions workspace, CancellationToken ct,
         DirectionalReviewDefaults? defaults, IReadOnlyList<TwoWayChoiceDto>? directions, DateTimeOffset? selectionStartedAt)
     {
@@ -137,7 +140,31 @@ public sealed class WizardEngineService
         return await WriteReviewAsync(updated, workspace, cancellationToken);
     }
 
-    internal async Task<SyncPlan> ReadReviewedPlanAsync(PlanApprovalRequestDto request, CancellationToken ct)
+    // Direction edits have no endpoint worker. They can only use the inventories behind this plan revision.
+    internal async Task<PlanResultDto> SaveDirectionChoicesAsync(PlanApprovalRequestDto request,
+        WizardWorkspaceOptions workspace, CancellationToken ct)
+    {
+        var plan = await ReadReviewedPlanAsync(request, ct);
+        if (plan.SyncMode == SyncMode.TwoWay)
+            return await ReviseTwoWayReviewAsync(plan, request, workspace, ct);
+
+        if (!plan.SyncMode.IsOneWay() || request.Actions.Count != 0 ||
+            plan.ReviewedDeletePolicy != DeletePolicy.Delete || _reviewInventories is null ||
+            await _reviewInventories.ReadAsync(request.PlanPath, request.PlanRevision!, ct) is not { } evidence ||
+            evidence.Pair.CompareMode != plan.CompareMode || evidence.Pair.SyncMode != plan.SyncMode ||
+            evidence.Pair.Id != plan.ReviewedFolderPairId ||
+            !TwoWayReviewService.PathEquals(evidence.Pair.LeftPath, plan.LeftRoot) ||
+            !TwoWayReviewService.PathEquals(evidence.Pair.RightPath, plan.RightRoot))
+            throw new WizardEngineValidationException("review-inventory-unavailable",
+                "The saved comparison is unavailable. Select Refresh in Review before changing directions.");
+
+        var left = await _manifestReader.ReadAsync(evidence.LeftManifest, ct);
+        var right = await _manifestReader.ReadAsync(evidence.RightManifest, ct);
+        return await PlanTwoWayFromInventoriesAsync(evidence.Pair, plan.JobDefinitionId, left, right, earlier: null,
+            workspace, ct, new(plan.SyncMode, DeletePolicy.Delete), request.TwoWayChoices, evidence.SelectionStartedAt);
+    }
+
+    private async Task<SyncPlan> ReadReviewedPlanAsync(PlanApprovalRequestDto request, CancellationToken ct)
     {
         var plan = await _planReader.ReadAsync(request.PlanPath, ct);
         if (PlanExecutionAdmission.CheckRevision(plan, request.PlanRevision) is { } rejection)
@@ -145,7 +172,7 @@ public sealed class WizardEngineService
         return plan;
     }
 
-    internal async Task<PlanResultDto> ReviseTwoWayReviewAsync(SyncPlan plan, PlanApprovalRequestDto request,
+    private async Task<PlanResultDto> ReviseTwoWayReviewAsync(SyncPlan plan, PlanApprovalRequestDto request,
         WizardWorkspaceOptions workspace, CancellationToken ct)
     {
         if (request.Actions.Count != 0)

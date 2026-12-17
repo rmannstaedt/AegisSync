@@ -62,6 +62,8 @@ public static class EndpointWorkTrustCanonicalizer
             Number(item.ExpectedDestinationSizeBytes),
             Instant(item.ExpectedDestinationLastModifiedUtc)]) +
             (item.MirrorAction is { } mirrorAction ? Frame([mirrorAction.ToString()]) : "") +
+            (item.MetadataOnlyRemoval ? Frame(["metadata-only-removal"]) : "") +
+            (item.MatchDestinationByMetadata ? Frame(["match-destination-by-metadata"]) : "") +
             (item.ExpectedDestinationChecksum is { } digest ? Frame(["destination-sha256", digest]) : "");
         static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
             values is null ? "" : Frame(values.Select(Item));

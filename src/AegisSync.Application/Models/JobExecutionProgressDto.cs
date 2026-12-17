@@ -28,7 +28,8 @@ public sealed record JobExecutionProgressDto(
     long RemainingVerifyFiles = 0,
     bool IsWritingFinalReports = false,
     ProgressEstimateSource CopyEstimateSource = ProgressEstimateSource.None,
-    ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None);
+    ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None,
+    string? FileWait = null);
 
 // Expresses how much evidence supports a time estimate.
 public enum EstimateConfidence

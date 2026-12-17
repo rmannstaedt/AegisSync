@@ -87,7 +87,7 @@ Work:
 
 Status: implemented in the managed left-to-right workflow.
 
-Saved left-to-right pairs propose removal of right-only items. Complete endpoint inventories and checksum evidence feed
+Saved left-to-right pairs propose removal of right-only items. Complete endpoint inventories and file metadata feed
 explicit right-side file and directory actions into Review. **Run** approves the included actions and
 the associated safety assessment. FIREBIRD checks the reviewed source paths, and AEGIS verifies and
 removes the approved destination items. Recycled files and permanent fallback have distinct outcomes
@@ -101,7 +101,7 @@ and [mirror recovery design](AegisSync-ResumeRecoveryDesign.md#mirror-removal-re
 Status: implemented. Live acceptance is pending.
 
 Right-to-left defaults to using the version on AEGIS and applying changes on FIREBIRD.
-It supports reviewed destination-only removals, destination-local checksum verification, and the same approval and recovery
+It supports reviewed destination-only removals, destination-local checksum verification of transfers, and the same approval and recovery
 workflow as left-to-right. Mixed-direction jobs use each pair's own receiver for capacity and staging.
 See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md).
 
@@ -112,7 +112,7 @@ See the [Phase 11 verification plan](../.agents/implementation-plans/active/2026
 The first comparison captures both sides of a two-way pair using the run's Fast or Checksum selection.
 Review shows differences, supports choices at folder and file level, and offers **Refresh**. All conflicts
 must be resolved before the run can start. Switching a Fast pair to Checksum without a valid checksum
-baseline starts a fresh baseline comparison. See the
+baseline starts a fresh comparison of equal-size counterparts. Other files use recorded metadata. See the
 [Phase 12 and 13 decisions](../.agents/implementation-plans/completed/2026-12-14-two-way-sync.md#recorded-decisions).
 
 ### Phase 13 - Two-way plan generation and execution

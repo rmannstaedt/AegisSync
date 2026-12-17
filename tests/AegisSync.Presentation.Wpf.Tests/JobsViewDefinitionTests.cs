@@ -71,6 +71,47 @@ public sealed class JobsViewDefinitionTests
         });
 
     [UiFact]
+    public Task AddJobFocusesJobNameOnEachOpen() =>
+        RunOnStaThreadAsync(async () =>
+        {
+            using var temp = new TempDirectory();
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var editor = new ProfileEditorViewModel(client);
+            var view = new JobsView(new UiLayoutStore(Path.Combine(temp.Root, "layout.json")),
+                (_, _, _) => MessageBoxResult.Cancel)
+            {
+                DataContext = new JobsListViewModel(client, definitionEditor: editor)
+            };
+            var owner = new Window { Content = view, Width = 1200, Height = 800, Opacity = 0, ShowInTaskbar = false };
+            try
+            {
+                owner.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var button = Assert.Single(Descendants<Button>(view),
+                    item => AutomationProperties.GetAutomationId(item) == "Jobs.AddDefinition");
+
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var dialog = Assert.Single(owner.OwnedWindows.Cast<Window>());
+                    var content = Assert.IsType<JobDefinitionEditorView>(dialog.Content);
+                    var name = Assert.IsType<TextBox>(content.FindName("JobNameTextBox"));
+                    Assert.Same(name, FocusManager.GetFocusedElement(dialog));
+                    if (dialog.IsActive)
+                        Assert.True(name.IsKeyboardFocused);
+                    Assert.Empty(name.Text);
+                    name.SetCurrentValue(TextBox.TextProperty, "Discarded draft");
+                    dialog.Close();
+                }
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+
+    [UiFact]
     public async Task SyncPickerHoverEditsOnlyItsPairAndStillOpensWithTheKeyboard()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

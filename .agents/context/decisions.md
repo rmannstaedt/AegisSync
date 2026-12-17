@@ -198,8 +198,7 @@ Implications:
 For named jobs on the desktop, `Run` selects Fast and `Run with deep verify` selects Checksum for
 all enabled pairs. Refresh retains the selection. Neither button changes the saved definition.
 
-One-way Fast uses size and modification time to select copies. Both modes also hash files proposed
-for mirror removal to identify the reviewed content before deletion. One-way Checksum hashes
+One-way and two-way Fast use size and modification time to select copies. One-way and two-way Checksum hash
 same-size counterpart files where the hash can affect whether the generated plan contains a copy or
 no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
 hashed during preparation merely to prove that they differ.
@@ -216,12 +215,10 @@ Implications:
   modified timestamp differs.
 - Run with deep verify uses the same normal plan-review path with checksum compare temporarily
   applied to every enabled folder pair.
-- Two-way Checksum records the full inventory with hashes. Two-way Fast classifies from metadata
-  and hashes differing files whose reviewed actions may write or remove data.
-- Review omits counterparts with matching sizes and comparable content hashes regardless of
-  modification times. Fast Review uses SHA-256 evidence when both current versions have it.
-  New two-way Review snapshots use version 7 UUIDs within the existing format so older
-  version 4 snapshots can replay the previous comparison exactly.
+- Fast preserves timestamp differences even if transfer hashes are available. When a file is absent
+  or sizes differ, both modes compare survivors with their recorded size and time.
+- Deep Review omits counterparts with matching sizes and comparable content hashes regardless of
+  modification times. See [ADR-027](#adr-027---keep-fast-review-independent-of-transfer-verification).
 
 ## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
 
@@ -385,6 +382,44 @@ On 16 December 2026 the owner chose to remove the final full scan for both Fast 
 A run verifies the approved operations. Unrelated edits during Review or a transfer belong to
 the next comparison. Preserve the selection start time and per-file metadata through publication.
 Only apply finalized changes backed by the execution journal, including matching SHA-256 evidence
-for copies and file removals. Check both root identities without enumerating their contents.
+for copies and recorded holding paths for removals. Check both root identities without enumerating their contents.
 Retain the prior generation if evidence is missing or the run fails or is cancelled.
 See [two-way settlement](../../docs/AegisSync-ResumeRecoveryDesign.md#two-way-settlement-and-recovery).
+
+## ADR-026 - Approve file removals by path and metadata
+
+On 17 December 2026 the owner chose the same deletion policy for Fast and Deep in either direction.
+An approved removal applies to the path with its reviewed size and timestamp. A replacement with
+identical metadata can be removed. Retain the source absence check, identity checks, verified move,
+holding journal, recovery and safety gates. Bind this choice to new plans and signed endpoint items.
+Older approvals retain their content checks. See [SR-FILE-006](../../docs/AegisSync-SafetyRequirements.md#sr-file-006---destructive-operations-are-explicit).
+
+## ADR-027 - Keep Fast Review independent of transfer verification
+
+On 17 December 2026 the owner confirmed that Fast uses only relative path, size and
+modification time. This applies to one-way and two-way preparation, Refresh, history and
+direction overrides. Direction edits use captured inventories without contacting endpoints.
+Only Deep compares content during Review preparation. A previous transfer's digest cannot
+hide a Fast difference or turn equal metadata into a difference.
+
+Fast verifies the transferred bytes by hashing during staging and independently checking the
+closed staged payload on the receiver. An overwrite checks the old target's reviewed metadata
+and filesystem identity at replacement. Fast does no preliminary read of its contents.
+Edits preserving both size and timestamp can escape Fast detection. For two-way overwrites
+the signed request explicitly authorizes this target check. Deep retains any required
+reviewed target hash. Saved reviews record comparison rules explicitly. Older approvals
+replay their original UUID v4 or v7 rules until Refresh creates a new review.
+
+## ADR-028 - Endpoints own file lock expiry
+
+Ruben chose independent waits per endpoint batch. Defer only dependent operations and
+report observed paths and possible local file users. Allow ten minutes per file and
+continue retries during other work. Expire unresolved waits as soon as both conditions
+hold. No component may reopen an expired file for that action, even to check whether
+it has become accessible. A new sync requires its own approval and identity.
+
+Persist the original observation. The Orchestrator observes and reconciles results.
+An expired scan blocks the affected comparison. Transfer checksums, signed requests,
+reviewed preconditions, restricted paths and durable commit evidence remain mandatory.
+Internal job records have a separate two-minute contention budget with about 50 ms
+between attempts. Always protect reservations when a journal cannot be read.

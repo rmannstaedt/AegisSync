@@ -2723,6 +2723,27 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("Modified time differs.", vm.SelectedDetails.DifferenceText);
     }
 
+    [Theory]
+    [InlineData("OneWayRightToLeft", "Fast", false)]
+    [InlineData("TwoWay", "Fast", false)]
+    [InlineData("TwoWay", "Checksum", true)]
+    public void PlanReviewStep_ShowsHashDifferencesOnlyForContentComparison(string mode, string comparison, bool showHashes)
+    {
+        var vm = new PlanReviewStepViewModel();
+        var modified = new DateTimeOffset(2026, 12, 17, 8, 0, 0, TimeSpan.Zero);
+        vm.Load(new PlanResultDto("p", @"D:\Left", @"E:\Right", mode, comparison, 1, 0, 1, 0, 10,
+            [new("row", "test.txt", "CopyOverwrite", showHashes ? "HashDiffers" : "NewerRight", 10,
+                ExpectedDestinationSizeBytes: 10, ExpectedLastModifiedUtc: modified,
+                ExpectedDestinationLastModifiedUtc: modified.AddHours(-1), ReviewedSourceSide: "Right",
+                ExpectedChecksum: new string('a', 64), ExpectedChecksumAlgorithm: "SHA-256",
+                ExpectedDestinationChecksum: new string('b', 64), ExpectedDestinationChecksumAlgorithm: "SHA-256")]));
+        var row = Assert.Single(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+        vm.SelectedReviewRow = row;
+        Assert.Contains("Modified time differs", vm.SelectedDetails!.DifferenceText);
+        Assert.Equal(showHashes, vm.SelectedDetails.DifferenceText.Contains("Hash differs", StringComparison.Ordinal));
+        Assert.Equal(showHashes, row.Action.ReasonHoverInfoText.Contains("Hash differs", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void PlanReviewStep_Load_ZeroActionPlan_AllowsAdvanceWithoutApproval()
     {

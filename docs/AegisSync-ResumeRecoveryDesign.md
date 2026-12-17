@@ -104,9 +104,11 @@ completion, including after a restart. It matches the pending rows against the s
 and checks for publication in the receiving endpoint's queue or results. A saved request alone
 does not prove publication. Observation does not repeat the source check or reapprove paths that
 the receiver is removing. A missing target alone cannot prove success. The result must match the
-reviewed action and destination, including the reviewed checksum for a file removal.
+reviewed action and destination. New file removals require a recorded holding path. The reviewed
+plan and signed endpoint item explicitly select metadata checks. Older approvals and signed
+requests retain their required checksum checks, including during recovery.
 
-If the receiving endpoint restarts after moving a file, it can recover the held object by identity and checksum and
+If the receiving endpoint restarts after moving a file, it can recover the held object by identity, size and modification time and
 complete its disposal. A recorded disposal is reused during recovery. If the file is absent and the
 disposition could not be recorded, the outcome needs inspection. If another item appears at the original
 path, the worker preserves it. Keep the intent, report and holding path when investigating an interruption.
@@ -125,7 +127,7 @@ resume, and cancel address the saved operation routes even when the Orchestrator
 Completed rows retain their outcomes and a resumed request uses the original signed batch.
 
 After all approved actions succeed, the Orchestrator checks their journaled outcomes against the
-plan, including matching SHA-256 evidence for copies and file removals. Each endpoint confirms
+plan, including matching SHA-256 evidence for copies and holding evidence for removals. Each endpoint confirms
 the identity and presence of its configured root without listing or hashing files. A root created
 by the job must match its recorded creation identity. A removed root must be absent.
 
@@ -205,6 +207,30 @@ Preserve the measured evidence and the failed payload location, including the or
 archive move fails. Other rows can continue. Long staging names use a digest of run, action and path
 when the normal component and overwrite backup suffix would exceed 255 characters. Recovery uses
 the approved paths.
+
+A sharing violation or byte-range lock starts a separate wait on the affected endpoint.
+A batch row records `WaitingForStorage`, `lockedSinceUtc`, the next retry time and the
+observed error. Source proof consumers may pass that gap to process later ready rows.
+A dependent directory removal waits for its children. The destination cursor covers
+only the contiguous settled prefix. Replay checks every later row against its evidence.
+
+An endpoint gives each file ten minutes from the first observed lock. It can continue
+retrying while independent work in the same batch is proceeding. When only waits
+remain, each one expires at its own deadline. A recovered wait already past its deadline
+is closed to further access. The endpoint records `FileLocked` from saved evidence alone.
+There is no final probe, lock-owner lookup, cleanup or replacement of that file. Pause,
+restart and loss of Orchestrator contact cannot grant a new wait. A new approved sync
+has its own operation identity.
+
+Preparation and single-file transfers keep operation-specific `.scan-locks.json` and
+`.transfer-locks.json` records in the endpoint working directory. A failed scan cannot
+publish a successful comparison for the affected pair. Never convert unresolved paths
+into an empty inventory.
+
+Job metadata has a separate policy. Reads and atomic publication retry sharing conflicts
+at roughly 50 ms intervals for two minutes. Admission releases its shared gate between
+probes. A known journal with missing metadata blocks admission even if the temporary
+publication gap outlasts its retry window. Status may report temporary unavailability.
 
 If the source endpoint loses access to destination staging during a copy, the source item records
 `WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that

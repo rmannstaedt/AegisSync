@@ -13,7 +13,7 @@ internal static class ExecutionProgressDisplayFormatter
          progress.RemainingVerifyBytes > 0 ||
          progress.RemainingCopyFiles > 0 ||
          progress.RemainingVerifyFiles > 0 ||
-         progress.IsWritingFinalReports);
+         progress.IsWritingFinalReports || progress.FileWait is not null);
 
     public static double? HashProofProgressPercent(JobExecutionProgressDto? progress)
     {
@@ -33,6 +33,8 @@ internal static class ExecutionProgressDisplayFormatter
 
     public static string FormatCompactProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
+        if (!isLastReported && progress.FileWait is { Length: > 0 } wait)
+            return wait;
         var percent = HashProofProgressPercent(progress);
         if (isLastReported)
             return percent is { } measured ? $"Overall {measured:N0}% · Last reported" : "Last reported progress";

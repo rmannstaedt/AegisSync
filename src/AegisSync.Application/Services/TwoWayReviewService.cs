@@ -17,19 +17,19 @@ public sealed class TwoWayReviewService(
             !PathEquals(pair.LeftPath, left.Header.RootPath) || !PathEquals(pair.RightPath, right.Header.RootPath))
             throw new InvalidDataException("The inventories do not bind the managed endpoints to the configured pair.");
 
-        var leftRoot = new TwoWayInventory(left, pair.CompareMode).Root;
-        var rightRoot = new TwoWayInventory(right, pair.CompareMode).Root;
+        var leftRoot = new TwoWayInventory(left).Root;
+        var rightRoot = new TwoWayInventory(right).Root;
         var binding = new TwoWayPairBinding(
             definitionId, pair.Id, endpointPaths.Revision ?? "", left.Header.RootPath, right.Header.RootPath,
             leftRoot.PhysicalPath, rightRoot.PhysicalPath, leftRoot.VolumeIdentity, rightRoot.VolumeIdentity);
         var head = await store.ReadCurrentAsync(binding, ct);
         var capturedAt = clock.UtcNow;
-        // Version 7 identifies reviews prepared with the current comparison rules. Version 4
-        // reviews still reconstruct their original actions, including after an upgrade.
+        // Record the comparison rules independently of the snapshot identifier.
         var snapshot = new TwoWaySnapshot(
             new(TwoWaySnapshotMetadata.CurrentVersion, Guid.CreateVersion7(capturedAt).ToString("N"), head?.Metadata.Id,
                 SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults,
-                selectionStartedAt ?? (left.Header.ScannedAt < right.Header.ScannedAt ? left.Header.ScannedAt : right.Header.ScannedAt)),
+                selectionStartedAt ?? (left.Header.ScannedAt < right.Header.ScannedAt ? left.Header.ScannedAt : right.Header.ScannedAt))
+                { SelectiveComparison = true, ComparisonRules = ReviewComparisonRules.ModeSpecific },
             left, right);
         var usable = UsableBaseline(snapshot, head);
         if (history is not null)
@@ -191,7 +191,8 @@ public sealed class TwoWayReviewService(
         // Only a confirmed absence can enter deletion comparison without a continuing directory ID.
         RequireContinuity(snapshot.Left.Header.ObservedRoot, head.Left.Header.ObservedRoot);
         RequireContinuity(snapshot.Right.Header.ObservedRoot, head.Right.Header.ObservedRoot);
-        if (snapshot.Metadata.CompareMode == CompareMode.Checksum && head.Metadata.CompareMode != CompareMode.Checksum)
+        if (!snapshot.Metadata.SelectiveComparison &&
+            snapshot.Metadata.CompareMode == CompareMode.Checksum && head.Metadata.CompareMode != CompareMode.Checksum)
             return null;
 
         return head;

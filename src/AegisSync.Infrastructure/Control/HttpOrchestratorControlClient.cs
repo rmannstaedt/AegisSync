@@ -34,6 +34,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
                 ? WindowsLocalControlChannel.CreateClient(new Uri(WindowsLocalControlChannel.LocalAddress(baseAddress)).Port)
                 : throw new PlatformNotSupportedException("Local Orchestrator control requires Windows.")
             : new HttpClient { BaseAddress = address };
+        _http.Timeout = FileBusyException.RecordLimit + TimeSpan.FromSeconds(30);
         _ownsHttp = true;
         _diagnosticsLog = diagnosticsLog;
     }

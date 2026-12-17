@@ -2261,6 +2261,13 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
         Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
+        var sample = Assert.IsType<JobExecutionProgressDto>(vm.PlanReviewStep.RunExecutionProgress);
+        const string waiting = "1 temporarily locked. Waiting for access to example.bin";
+        vm.PlanReviewStep.SetRunExecutionProgress(sample with { FileWait = waiting });
+        Assert.Equal(waiting, vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        vm.PlanReviewStep.SetRunExecutionProgress(sample);
+        Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("Verify 0 bytes of 100 MB", vm.PlanReviewStep.RunExecutionVerifyProgressText);

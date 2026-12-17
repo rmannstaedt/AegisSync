@@ -7,7 +7,8 @@ public sealed record TwoWaySnapshot(TwoWaySnapshotMetadata Metadata, ManifestDoc
 }
 
 // Records a common file version proved by a finalized one-way copy.
-public sealed record OneWayCopyProof(string Path, string RunId, long SizeBytes, string Sha256, bool SameFolders = false);
+public sealed record OneWayCopyProof(string Path, string RunId, long SizeBytes, string Sha256, bool SameFolders = false,
+    DateTimeOffset? LastModifiedUtc = null);
 
 // Separates immutable Review evidence from the current verified generation of a pair.
 public interface ITwoWayBaselineStore

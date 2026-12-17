@@ -1,6 +1,6 @@
 # AegisSync User Manual
 
-**0.98 beta** | Windows x64 | 16 December 2026
+**0.98 beta** | Windows x64 | 17 December 2026
 
 Use this manual at the control computer to set up a job, decide which files should change and check the result. For a first run, start with two empty practice folders and a copy of one small file.
 
@@ -80,18 +80,18 @@ Choose how to find differences when you start the job. The choice applies to eve
 | Choice | How to use it |
 | --- | --- |
 | **Run** | Uses Fast comparison. A file with the same size and modification time can be skipped even if its contents changed. |
-| **Run with deep verify** | Uses Checksum comparison. One-way jobs hash same-size counterparts. Two-way jobs hash the full inventory. |
+| **Run with deep verify** | Compares SHA-256 checksums for files with the same relative path and size, even if the timestamps match. |
 
-Files with matching sizes and matching content hashes need no copy just because their times differ. Missing files and different sizes can establish a difference without reading both files in full.
+Fast shows files with different timestamps, even when their contents match. Changing direction in Review keeps this rule. Deep checks equal-size files at the same path and hides matching content. If one file is missing or the sizes differ, both modes can show the difference without reading the files.
 
 **Every transfer is verified with SHA-256.** The receiver checks the temporary file before putting it in place.
 
-**Removals get a separate check.** Even on a Fast run, AegisSync records a checksum for each file proposed for removal. If someone replaces it with different content after Review, AegisSync stops that removal and leaves the replacement in place.
+**Check removals carefully.** Both modes check the file’s path, size and modification time before removal. A change to the contents that preserves the size and time can go undetected. The file at that path can still be removed.
 
 ### Read the preparation result
 
 1. Check **Preflight checks** for a wrong path, unavailable storage or a configuration problem. A blocking error must be resolved before proceeding.
-2. During **Build plan**, the endpoints scan metadata and hash the content needed for Review. The preparation summary shows how many files and bytes they hashed.
+2. During **Build plan**, Fast reads only metadata. Deep also reads file contents for comparison. The preparation summary shows how many files and bytes the endpoints hashed.
 3. Expand **Details** to read warnings. Compare the number of prepared pairs with the number you expected. A failed pair can be omitted from an otherwise reviewable job. A two-way problem can block the whole run.
 4. If a pair is missing, restore access or correct the job, save and **Refresh**. Only proceed with a partial plan if you intend to run just the pairs shown.
 
@@ -146,7 +146,7 @@ A **baseline** records what the scan found on each side, updated with the change
 
 Select **Synchronise**, save the job and choose **Run**. Decide which side should supply each difference. If the trees match, approve the baseline run to record the starting point without copying files.
 
-After a Fast run, **Run with deep verify** starts a fresh comparison. The previous size and date alone cannot identify which version changed. Check both versions before choosing a direction.
+After a Fast run, **Run with deep verify** starts a fresh checksum comparison. If same-size copies differ, inspect both before choosing a direction. When one copy is missing or the sizes differ, both modes compare each remaining file’s size and modification time with its previous record. An edited survivor needs a decision.
 
 AegisSync checks both folder roots at completion without scanning the files again. If someone edits an unrelated file during Review or a transfer, the next comparison can pick up that edit.
 
@@ -189,6 +189,17 @@ A safety warning may flag many overwrites, a large data volume or a wave of new 
 | Skipped, failed or cancelled | Inspect the reason and the report. An intentional skip differs from a safety failure. |
 
 Expand progress details to see copying and verification separately. The time estimate can change as different drives and file sizes come into play. A completion sound can also signal failure or cancellation. Read the final status.
+
+### When a file is temporarily locked
+
+AegisSync shows the waiting file while other files continue. If an application is listed,
+check whether you have the file open. Save your changes and close it normally if appropriate.
+A listed application was using the file when the wait began. It may have released it since.
+
+Each endpoint waits at least ten minutes per file and can keep retrying while it works
+on other files in the same batch. If a lock expires, the old action can never touch that file
+again. A locked file during scanning can block the folder pair so that missing data cannot
+be mistaken for a deletion. After resolving the lock, start a fresh sync and review its plan.
 
 ### If you need to stop
 

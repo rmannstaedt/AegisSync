@@ -103,7 +103,7 @@ aegissync compare --left <left.jsonl> --right <right.jsonl> --mode <fast|checksu
 | --- | --- | --- |
 | `--left` | yes | Left manifest file. |
 | `--right` | yes | Right manifest file. |
-| `--mode` | yes | `fast` uses size and modified time when the manifests lack comparable SHA-256 evidence. `checksum` requires comparable hashes for same-size files. Matching sizes and hashes establish a match regardless of timestamps. |
+| `--mode` | yes | `fast` uses size and modified time at each relative path, ignoring any manifest hashes. `checksum` requires comparable hashes for same-size files and accepts matching content regardless of timestamps. |
 | `--out` | no | Optional JSON diff output path. |
 
 Both manifests must end with a completion footer whose counts match the records. An incomplete
@@ -128,7 +128,8 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|onewa
 `plan` requires complete, error-free manifests and returns exit code `2` if either scan is
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
-Files with matching sizes and comparable hashes require no action.
+Fast requires matching size and modification time at the same path to omit a file.
+Checksum comparison omits files with matching sizes and comparable hashes.
 Use `verify` to check both trees. Manifest-only drafts have no saved folder-pair binding.
 Prepare a saved one-way job through Review to approve destination-only removals.
 
@@ -482,4 +483,8 @@ AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
   finalization.
 - Process restart is not a row processing failure attempt. Valid signed claimed work is recovered;
   real row processing failures retry twice, for three total attempts, before a row is failed.
+- Endpoint progress may include `fileWait`. Sharing and byte-range locks defer dependent work
+  for at least ten minutes per file while independent work continues. An expired action records
+  `FileLocked` without any further access to that file. Incomplete scans block the pair.
+- A busy job record can return HTTP 503 after retries. Its reservations remain protected.
 - Failed endpoint work writes structured failure artifacts and may preserve failed payload evidence.

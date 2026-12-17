@@ -10,4 +10,7 @@ public sealed record ScanProgress(
     long? CurrentItemTotalBytes = null,
     long? TotalBytesExpected = null,
     int? TotalFilesExpected = null,
-    string? Stage = null);
+    string? Stage = null)
+{
+    public string? FileWait { get; init; }
+}

@@ -396,7 +396,8 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationLastUpdatedText()
         : "";
     public bool HasLastUpdatedText => !string.IsNullOrWhiteSpace(LastUpdatedText);
-    public string ProgressText => IsDeepVerification
+    public string ProgressText => Status?.ExecutionProgress?.FileWait ?? ActionProgressText;
+    private string ActionProgressText => IsDeepVerification
         ? DeepVerificationProgressText()
         : Status is null
         ? RunId is null ? "" : "Waiting for live run status..."
@@ -664,6 +665,7 @@ public partial class JobDetailsViewModel : ObservableObject
     private static string? DeepVerificationActivityDisplayState(string state) =>
         state switch
         {
+            "Waiting for access" => "Waiting for access",
             "Hashing" => "Hashing",
             "Checked" => "OK",
             "Failed" => "Failed",

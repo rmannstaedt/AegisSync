@@ -67,7 +67,8 @@ public sealed record EndpointPreparationProgress(
     EndpointFailureClassification? Failure = null,
     long? BytesDiscovered = null,
     string? CurrentPath = null,
-    IReadOnlyList<EndpointWorkActivity>? Activities = null);
+    IReadOnlyList<EndpointWorkActivity>? Activities = null,
+    string? FileWait = null);
 
 // Identifies a published endpoint manifest and the counts used to corroborate it.
 public sealed record EndpointManifestResult(
@@ -175,7 +176,8 @@ public sealed record RunPreparationSnapshotDto(
     long? MetadataBytesExpected = null,
     long ContentFilesHashed = 0,
     long ContentBytesHashed = 0,
-    long? ContentBytesExpected = null);
+    long? ContentBytesExpected = null,
+    string? FileWait = null);
 
 // Projects preparation phases and workload for one endpoint.
 public sealed record RunPreparationEndpointSnapshotDto(

@@ -23,6 +23,12 @@ public sealed class FileSystemJobStore : IJobStore
     private readonly string _root;
     private readonly IClock _clock;
     private readonly JobOwner _owner;
+    private readonly bool _underAdmissionGate;
+    public IJobStore ReservationProbe => new FileSystemJobStore(_root, _clock, _owner, true);
+
+    private FileSystemJobStore(string root, IClock clock, JobOwner owner, bool underAdmissionGate)
+        : this(root, clock, owner) => _underAdmissionGate = underAdmissionGate;
+
     private readonly JsonSyncPlanWriter _planWriter = new();
     private readonly JsonSyncPlanReader _planReader = new();
 
@@ -117,7 +123,7 @@ public sealed class FileSystemJobStore : IJobStore
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
 
         var metadata = await ReadJobJsonAsync(jobFolder, cancellationToken);
-        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken);
+        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken, _underAdmissionGate);
         return new JobHandle
         {
             RunId = runId,
@@ -199,7 +205,7 @@ public sealed class FileSystemJobStore : IJobStore
     }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(EnumerateSummaries(filter: null, ct: cancellationToken));
+        EnumerateSummariesAsync(filter: null, ct: cancellationToken);
 
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(JobFolder(runId), cancellationToken);
@@ -213,14 +219,14 @@ public sealed class FileSystemJobStore : IJobStore
     }
 
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(EnumerateSummaries(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status)));
+        EnumerateSummariesAsync(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status), ct: cancellationToken);
 
     public Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
-        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status) ||
-            s.LastUpdatedAt is null || s.LastUpdatedAt >= observedAt, maintenance: true, ct));
+        EnumerateSummariesAsync(s => !JobStatuses.IsTerminal(s.Status) ||
+            s.LastUpdatedAt is null || s.LastUpdatedAt >= observedAt, maintenance: true, ct);
 
     public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken));
+        EnumerateSummariesAsync(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken);
 
     public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
@@ -489,7 +495,7 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
-    private IReadOnlyList<JobSummary> EnumerateSummaries(
+    private async Task<IReadOnlyList<JobSummary>> EnumerateSummariesAsync(
         Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default)
     {
         var summaries = new List<JobSummary>();
@@ -500,22 +506,20 @@ public sealed class FileSystemJobStore : IJobStore
         {
             var jobJsonPath = Path.Combine(jobFolder, "job.json");
             ct.ThrowIfCancellationRequested();
-            if (maintenance)
-            {
-                if (!MaintenanceRecords.Exists(jobFolder, directory: true))
-                    throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
-                if (!MaintenanceRecords.Exists(jobJsonPath))
-                {
-                    if (MaintenanceRecords.Exists(Path.Combine(jobFolder, "action-events.jsonl")) ||
-                        MaintenanceRecords.Exists(Path.Combine(jobFolder, "plan.json")))
-                        throw new InvalidDataException("Job journal has no metadata.");
-                    continue;
-                }
-            }
-            else if (!File.Exists(jobJsonPath)) continue;
+            if (maintenance && !MaintenanceRecords.Exists(jobFolder, directory: true))
+                throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
             try
             {
-                using var doc = ReadJobJsonDocument(jobJsonPath, maintenance);
+                if (!File.Exists(jobJsonPath) && !(maintenance && MaintenanceRecords.Exists(jobJsonPath)) &&
+                    !HasJournal(jobFolder))
+                    continue;
+
+                using var doc = await FileContention.RetryAsync(jobJsonPath, () =>
+                {
+                    if (maintenance && !MaintenanceRecords.Exists(jobJsonPath))
+                        throw new FileNotFoundException("Missing job metadata.", jobJsonPath);
+                    return Task.FromResult(ReadJobJsonDocument(jobJsonPath, maintenance));
+                }, ct, () => HasJournal(jobFolder), _underAdmissionGate);
                 var root = doc.RootElement;
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
@@ -555,7 +559,12 @@ public sealed class FileSystemJobStore : IJobStore
             {
                 throw new InvalidDataException("Unreadable job metadata during maintenance inspection.", ex);
             }
-            catch when (!maintenance)
+            catch (FileNotFoundException ex) when (maintenance || HasJournal(jobFolder))
+            {
+                throw new InvalidDataException("Job journal has no metadata.", ex);
+            }
+            catch (FileBusyException) { throw; }
+            catch when (!maintenance && !ct.IsCancellationRequested)
             {
                 // Skip unreadable job folders.
             }
@@ -628,10 +637,7 @@ public sealed class FileSystemJobStore : IJobStore
             await writeTempFileAsync(tempPath);
             ct.ThrowIfCancellationRequested();
 
-            if (File.Exists(path))
-                File.Replace(tempPath, path, destinationBackupFileName: null);
-            else
-                File.Move(tempPath, path);
+            await FileContention.PublishAsync(tempPath, path, ct);
         }
         finally
         {
@@ -639,6 +645,10 @@ public sealed class FileSystemJobStore : IJobStore
                 File.Delete(tempPath);
         }
     }
+
+    private static bool HasJournal(string folder) =>
+        MaintenanceRecords.Exists(Path.Combine(folder, "action-events.jsonl")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "plan.json"));
 
     private static JsonDocument ReadJobJsonDocument(string path, bool maintenance)
     {
@@ -662,10 +672,23 @@ public sealed class FileSystemJobStore : IJobStore
         return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowDuplicateProperties = false }, ct);
     }
 
+    private async Task<JsonDocument> ReadKnownJobDocumentAsync(string path, string folder, CancellationToken ct)
+    {
+        try
+        {
+            return await FileContention.RetryAsync(path, () => ReadJobJsonDocumentAsync(path, ct), ct,
+                () => HasJournal(folder), _underAdmissionGate);
+        }
+        catch (FileNotFoundException ex) when (HasJournal(folder))
+        {
+            throw new InvalidDataException("Job journal has no metadata.", ex);
+        }
+    }
+
     private async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
     {
         var path = Path.Combine(jobFolder, "job.json");
-        using var doc = await ReadJobJsonDocumentAsync(path, ct);
+        using var doc = await ReadKnownJobDocumentAsync(path, jobFolder, ct);
         var root = doc.RootElement;
         ValidateJobSchema(root);
         if (!string.Equals(JobFolder(root.GetProperty("runId").GetString()!), jobFolder, StringComparison.OrdinalIgnoreCase))

@@ -112,8 +112,22 @@ public sealed class TwoWayBaselineTests : IDisposable
         };
         await review.ValidateAsync(plan, ct);
 
+        // A later legacy version hid the matching content. Replaying that approval must not
+        // acquire a new overwrite simply because the current rules would show the row.
+        var v7 = Guid.CreateVersion7(Stamp).ToString("N");
+        await store.SaveReviewAsync(snapshot with
+        {
+            Metadata = snapshot.Metadata with { Id = v7, SelectiveComparison = true }
+        }, ct);
+        await review.ValidateAsync(plan with
+        {
+            RunIdCandidate = v7,
+            TwoWayReview = plan.TwoWayReview! with { SnapshotId = v7, Resolutions = [] },
+            Actions = []
+        }, ct);
+
         var refreshed = await review.PrepareAsync(pair, "job", left, right, plan, ct);
-        Assert.Empty(refreshed.Actions);
+        Assert.Equal(ActionReason.NewerLeft, Assert.Single(refreshed.Actions).Reason);
         await review.ValidateAsync(refreshed, ct);
         await Assert.ThrowsAsync<WizardEngineValidationException>(() =>
             review.ValidateAsync(refreshed with { Actions = plan.Actions }, ct));
@@ -124,23 +138,27 @@ public sealed class TwoWayBaselineTests : IDisposable
     [InlineData(CompareMode.Fast, SyncMode.OneWayLeftToRight)]
     [InlineData(CompareMode.Checksum, null)]
     [InlineData(CompareMode.Checksum, SyncMode.OneWayRightToLeft)]
-    public async Task ReviewOmitsProvenMatchesWhenAnotherFileIsReversed(CompareMode mode, SyncMode? defaultMode)
+    public async Task ReviewKeepsComparisonModeWhenAnotherFileIsReversed(CompareMode mode, SyncMode? defaultMode)
     {
         var (_, review, original) = Fixture();
         var pair = new FolderPair { Id = original.Id, LeftPath = original.LeftPath, RightPath = original.RightPath,
             SyncMode = SyncMode.TwoWay, CompareMode = mode };
         var ct = TestContext.Current.CancellationToken;
-        var left = Document(pair, EndpointSide.Left, File("times.txt", 'A'), File("reverse.txt", 'B'));
+        var left = Document(pair, EndpointSide.Left, File("times.txt", 'A'), File("reverse.txt", 'B'), File("hidden.txt", 'D'));
         var right = Document(pair, EndpointSide.Right, File("times.txt", 'A') with { LastModifiedUtc = Stamp.AddHours(-1) },
-            File("reverse.txt", 'C') with { LastModifiedUtc = Stamp.AddHours(1) });
+            File("reverse.txt", 'C') with { LastModifiedUtc = Stamp.AddHours(1) }, File("hidden.txt", 'E'));
         var defaults = defaultMode is { } direction ? new DirectionalReviewDefaults(direction, DeletePolicy.Ignore) : null;
         var plan = await review.PrepareAsync(pair, "definition", left, right, null, ct, defaults);
-        Assert.Equal("reverse.txt", Assert.Single(plan.Actions).RelativePath.Value);
+        var expected = mode == CompareMode.Fast ? "times.txt" : "hidden.txt";
+        Assert.Equal(2, plan.Actions.Count);
+        Assert.Contains(plan.Actions, item => item.RelativePath.Value == expected);
 
         var choice = defaultMode == SyncMode.OneWayRightToLeft ? TwoWayChoice.LeftToRight : TwoWayChoice.RightToLeft;
         var updated = await review.ReviseAsync(plan, [new("reverse.txt", false, choice.ToString())], ct);
-        var copy = Assert.Single(updated.Actions);
-        Assert.Equal("reverse.txt", copy.RelativePath.Value);
+        Assert.Equal(2, updated.Actions.Count);
+        Assert.Contains(updated.Actions, item => item.RelativePath.Value == expected);
+        var copy = Assert.Single(updated.Actions, item => item.RelativePath.Value == "reverse.txt");
+        Assert.Equal(mode == CompareMode.Fast ? ActionReason.NewerRight : ActionReason.HashDiffers, copy.Reason);
         Assert.Equal(SyncActionType.CopyOverwrite, copy.Type);
         Assert.Equal(choice, copy.TwoWayReview?.Choice);
         await review.ValidateAsync(updated, ct);
@@ -282,6 +300,18 @@ public sealed class TwoWayBaselineTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => review.PrepareAsync(pair, "definition",
             side == EndpointSide.Left ? replacement : left, side == EndpointSide.Right ? replacement : right, null, ct));
         Assert.False((await review.PrepareAsync(pair, "definition", left, right, null, ct)).TwoWayReview!.IsInitialComparison);
+    }
+
+    [Fact]
+    public async Task DeepComparisonCannotTreatTwoMissingDigestsAsMatchingContent()
+    {
+        var (_, review, pair) = Fixture();
+        var file = File("same-size", 'A') with { Checksum = null, ChecksumAlgorithm = null };
+        var left = Document(pair, EndpointSide.Left, file);
+        var right = Document(pair, EndpointSide.Right, file);
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            review.PrepareAsync(pair, "definition", left, right, null, TestContext.Current.CancellationToken));
+        Assert.Contains("SHA-256", failure.Message);
     }
 
     [Fact]

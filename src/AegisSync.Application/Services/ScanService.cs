@@ -113,7 +113,8 @@ public sealed class ScanService
         var inventory = request.IncludeDirectories
             ? _reader.EnumerateTreeAsync(request.RootPath, cancellationToken)
             : _reader.EnumerateAsync(request.RootPath, cancellationToken);
-        await foreach (var entry in inventory)
+        var waits = new ScanFileWaits(request, _clock, _hashCalculator, _reader, progressState.ReportWait);
+        await foreach (var entry in waits.ReadAsync(inventory, cancellationToken))
         {
             if (entry.IsError)
             {
@@ -178,6 +179,11 @@ public sealed class ScanService
                 catch (OperationCanceledException)
                 {
                     throw;
+                }
+                catch (Exception ex) when (waits.IsLocked(ex))
+                {
+                    await waits.ParkAsync(entry, ex, cancellationToken);
+                    continue;
                 }
                 catch (Exception ex)
                 {
@@ -247,13 +253,20 @@ public sealed class ScanService
         var files = 0;
         var bytes = 0L;
         var state = new ScanProgressState(progress);
-        foreach (var value in request.HashRelativePaths!)
+        var waits = new ScanFileWaits(request, _clock, _hashCalculator, _reader, state.ReportWait);
+        await foreach (var entry in waits.ReadAsync(SelectedEntriesAsync(request), ct))
         {
-            ct.ThrowIfCancellationRequested();
-            var path = RelativeFilePath.Parse(value);
-            if (path.Value.Split('/').Any(segment => !EndpointJobLayout.IsSafeSegment(segment)))
-                throw new InvalidDataException($"Invalid Review proof path '{path}'.");
-            var hash = await _hashCalculator.ComputeVerifiedPathAsync(Path.Combine(request.RootPath, path.Value), ct);
+            var path = entry.RelativePath;
+            HashOutcome hash;
+            try
+            {
+                hash = await _hashCalculator.ComputeVerifiedPathAsync(entry.AbsolutePath, ct);
+            }
+            catch (Exception ex) when (waits.IsLocked(ex))
+            {
+                await waits.ParkAsync(entry, ex, ct);
+                continue;
+            }
             if (hash.Status != FileStatus.Ok || hash.ObservedMetadata is not { } metadata ||
                 !MirrorActions.IsSha256(hash.Hash, hash.AlgorithmName))
                 throw new InvalidDataException($"The endpoint could not prove a stable file at '{path}'.");
@@ -279,6 +292,18 @@ public sealed class ScanService
             CompletedAt = _clock.UtcNow
         }, ct);
         return new ScanSummary(files, 0, bytes);
+    }
+
+    private static async IAsyncEnumerable<FileSystemEntry> SelectedEntriesAsync(ScanRequest request)
+    {
+        await Task.CompletedTask;
+        foreach (var value in request.HashRelativePaths!)
+        {
+            var path = RelativeFilePath.Parse(value);
+            if (path.Value.Split('/').Any(segment => !EndpointJobLayout.IsSafeSegment(segment)))
+                throw new InvalidDataException($"Invalid Review proof path '{path}'.");
+            yield return new FileSystemEntry(path, Path.Combine(request.RootPath, path.Value), 0, default);
+        }
     }
 
     public async Task<ScanSummary> WriteEmptyManifestAsync(
@@ -352,6 +377,23 @@ public sealed class ScanService
             }
         }
 
+        private string? _fileWait;
+
+        public void ReportWait(string path, string? message)
+        {
+            lock (_gate)
+            {
+                _fileWait = message;
+                if (message is not null)
+                    progress?.Report(BuildSnapshot() with
+                    {
+                        CurrentPath = path, Stage = message, CurrentItemBytesProcessed = 0, CurrentItemTotalBytes = null
+                    });
+                else
+                    progress?.Report(BuildSnapshot());
+            }
+        }
+
         public void ReportEstimate(int totalFilesExpected, long totalBytesExpected)
         {
             if (progress is null)
@@ -375,6 +417,6 @@ public sealed class ScanService
                 _currentItemTotalBytes,
                 _totalBytesExpected,
                 _totalFilesExpected,
-                "Scanning...");
+                "Scanning...") { FileWait = _fileWait };
     }
 }

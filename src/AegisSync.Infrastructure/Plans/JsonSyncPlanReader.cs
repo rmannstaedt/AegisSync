@@ -3,9 +3,14 @@ namespace AegisSync.Infrastructure;
 // Reads reviewed plan fields and rejects unsupported safety-sensitive values.
 public sealed class JsonSyncPlanReader : ISyncPlanReader
 {
-    public async Task<SyncPlan> ReadAsync(
-        string sourcePath,
-        CancellationToken cancellationToken = default)
+    public Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
+        ReadAsync(sourcePath, cancellationToken, underAdmissionGate: false);
+
+    internal Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken, bool underAdmissionGate) =>
+        FileContention.RetryAsync(sourcePath, () => ReadCoreAsync(sourcePath, cancellationToken), cancellationToken,
+            underAdmissionGate: underAdmissionGate);
+
+    private static async Task<SyncPlan> ReadCoreAsync(string sourcePath, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(
             sourcePath,
@@ -76,6 +81,7 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             EndpointPathRevision = ReadNullableString(root, "endpointPathRevision"),
             JobDefinitionId = ReadNullableString(root, "jobDefinitionId"),
             ReviewedFolderPairId = ReadNullableString(root, "reviewedFolderPairId"),
+            MetadataOnlyRemovals = root.TryGetProperty("metadataOnlyRemovals", out var metadataOnly) && metadataOnly.GetBoolean(),
             ReviewedDeletePolicy = ReadNullableString(root, "reviewedDeletePolicy") is { } policy
                 ? StrictEnumParser.Parse<DeletePolicy>(policy, "reviewedDeletePolicy") : null,
             SyncMode = mode,

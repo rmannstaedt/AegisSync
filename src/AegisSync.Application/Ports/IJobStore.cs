@@ -3,6 +3,9 @@ namespace AegisSync.Application;
 // Owns run storage, the exclusive writer lease and publication of durable terminal outcomes.
 public interface IJobStore
 {
+    // Reads under the shared admission gate may signal contention for retry outside the gate.
+    IJobStore ReservationProbe => this;
+
     Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult<JobProgressCheckpoint?>(null);
 

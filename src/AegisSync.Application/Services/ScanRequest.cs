@@ -10,4 +10,9 @@ public sealed record ScanRequest(
     IReadOnlyList<string>? HashRelativePaths = null,
     bool IncludeDirectories = false,
     ObservedSyncRoot? ObservedRoot = null,
-    bool RootObservationOnly = false);
+    bool RootObservationOnly = false)
+{
+    internal Func<TimeSpan, Task>? YieldLane { get; init; }
+    internal IEndpointLockJournal? LockJournal { get; init; }
+    internal string? LockJournalPath { get; init; }
+}

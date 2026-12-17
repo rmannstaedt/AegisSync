@@ -40,61 +40,6 @@ public sealed class RunPreparationDirector
         _reviewInventories = reviewInventories;
     }
 
-    public async Task<PlanResultDto> SaveDirectionChoicesAsync(PlanApprovalRequestDto request,
-        WizardWorkspaceOptions workspace, CancellationToken ct, string wizardTaskId)
-    {
-        var plan = await _wizardEngine.ReadReviewedPlanAsync(request, ct);
-        if (plan.SyncMode == SyncMode.TwoWay)
-            return await _wizardEngine.ReviseTwoWayReviewAsync(plan, request, workspace, ct);
-
-        if (!plan.SyncMode.IsOneWay() || request.Actions.Count != 0 ||
-            plan.ReviewedDeletePolicy != DeletePolicy.Delete ||
-            _reviewInventories is null ||
-            await _reviewInventories.ReadAsync(request.PlanPath, request.PlanRevision!, ct) is not { } evidence)
-            throw new WizardEngineValidationException("review-inventory-unavailable",
-                "The saved comparison is unavailable. Select Refresh in Review before changing directions.");
-
-        var pair = evidence.Pair;
-        var left = await _manifestReader.ReadAsync(evidence.LeftManifest, ct);
-        var right = await _manifestReader.ReadAsync(evidence.RightManifest, ct);
-        var leftInventory = new TwoWayInventory(left, CompareMode.Fast);
-        var rightInventory = new TwoWayInventory(right, CompareMode.Fast);
-        TwoWayInventory.CheckCompatible(leftInventory, rightInventory);
-        var runId = CreateRunId();
-        var completed = await Task.WhenAll(
-            CompleteProofsAsync(EndpointSide.Left, left, leftInventory, rightInventory),
-            CompleteProofsAsync(EndpointSide.Right, right, rightInventory, leftInventory));
-
-        return await _wizardEngine.PlanTwoWayFromInventoriesAsync(pair, plan.JobDefinitionId, completed[0], completed[1], earlier: null,
-            workspace, ct, new(plan.SyncMode, DeletePolicy.Delete), request.TwoWayChoices, evidence.SelectionStartedAt);
-
-        async Task<ManifestDocument> CompleteProofsAsync(
-            EndpointSide side, ManifestDocument original, TwoWayInventory current, TwoWayInventory other)
-        {
-            var paths = ReviewInventoryProofs.MissingChecksums(current, other, pair.CompareMode);
-            if (paths.Length == 0)
-                return original;
-            var endpoint = ManagedEndpointRoles.ForSide(side);
-            var work = BuildEndpointRequest(runId, "review-proof", endpoint.Value, side,
-                [new(pair, side, paths, TrackReviewInventory: true, HashSelectedPathsOnly: true)],
-                workspace.ResolveScratchFolder(), hash: false)
-                with { WizardTaskId = wizardTaskId };
-            var result = await _endpointWorker.PrepareAsync(work, cancellationToken: ct);
-            if (result.Status != EndpointOperationStatus.Succeeded)
-                throw new WizardEngineValidationException("review-proof-unavailable",
-                    result.Failure?.Message ?? $"Could not verify the selected files on the {side} endpoint.");
-            if (result.OperationId != work.OperationId || result.EndpointId != endpoint || result.Side != side ||
-                result.Manifests.Count != 1)
-                throw new InvalidDataException("Review proof belonged to a different endpoint operation or folder pair.");
-            var manifest = result.Manifests[0];
-            if (manifest.OperationId != PreparationRootOperation.For(work.OperationId, 0) ||
-                manifest.FolderPairId != pair.Id || manifest.EndpointId != endpoint || manifest.Side != side)
-                throw new InvalidDataException("Review proof belonged to a different endpoint operation or folder pair.");
-            var proved = await _manifestImporter.ReadVerifiedAsync(manifest, ct);
-            return ReviewInventoryProofs.Merge(original, proved, paths);
-        }
-    }
-
     // A pair can advance once its own evidence is ready, independently of other endpoint roots.
     public async Task<RunPreparationResultDto> PrepareAsync(
         RunPreparationRequestDto request,
@@ -761,7 +706,7 @@ public sealed class RunPreparationDirector
             failure.Message);
 
     private static bool NeedsHashSelection(FolderPair pair) =>
-        pair.CompareMode != CompareMode.Fast || pair.SyncMode == SyncMode.TwoWay || pair.DeletePolicy == DeletePolicy.Delete;
+        pair.CompareMode == CompareMode.Checksum;
 
     private async Task<IReadOnlyList<PreparationHashWork>> BuildSelectiveHashRequestsAsync(
         string runId,
@@ -773,91 +718,38 @@ public sealed class RunPreparationDirector
     {
         var leftImport = RequireImport(imports, pair.Id, EndpointSide.Left);
         var rightImport = RequireImport(imports, pair.Id, EndpointSide.Right);
-        if (pair.SyncMode == SyncMode.TwoWay && pair.CompareMode == CompareMode.Checksum)
-        {
-            return [
-                CreateWork(EndpointSide.Left, null, leftImport.FileCount, leftImport.TotalBytes),
-                CreateWork(EndpointSide.Right, null, rightImport.FileCount, rightImport.TotalBytes)
-            ];
-        }
-
         var left = await _manifestReader.ReadAsync(leftImport.ImportedManifestPath, cancellationToken);
         var right = await _manifestReader.ReadAsync(rightImport.ImportedManifestPath, cancellationToken);
         var requests = new List<PreparationHashWork>(2);
+        IReadOnlyDictionary<RelativeFilePath, ManifestFileEntry> leftFiles, rightFiles;
         if (pair.SyncMode == SyncMode.TwoWay)
         {
-            var leftInventory = new TwoWayInventory(left, CompareMode.Fast);
-            var rightInventory = new TwoWayInventory(right, CompareMode.Fast);
+            var leftInventory = new TwoWayInventory(left);
+            var rightInventory = new TwoWayInventory(right);
             TwoWayInventory.CheckCompatible(leftInventory, rightInventory);
-            AddSelectedWork(EndpointSide.Left, ChangedFiles(leftInventory, rightInventory));
-            AddSelectedWork(EndpointSide.Right, ChangedFiles(rightInventory, leftInventory));
+            leftFiles = leftInventory.Files;
+            rightFiles = rightInventory.Files;
         }
         else
         {
-            var selection = SelectHashPaths(left.Entries, right.Entries,
-                pair.CompareMode == CompareMode.Checksum,
-                pair.DeletePolicy == DeletePolicy.Delete ? pair.SyncMode.DestinationSide() : null);
-            AddSelectedWork(EndpointSide.Left, selection.Left);
-            AddSelectedWork(EndpointSide.Right, selection.Right);
+            leftFiles = left.Entries.ToDictionary(file => file.RelativePath);
+            rightFiles = right.Entries.ToDictionary(file => file.RelativePath);
         }
 
+        AddSelectedWork(EndpointSide.Left, ChecksumComparer.Counterparts(leftFiles, rightFiles));
+        AddSelectedWork(EndpointSide.Right, ChecksumComparer.Counterparts(rightFiles, leftFiles));
         return requests;
 
         void AddSelectedWork(EndpointSide side, IReadOnlyList<ManifestFileEntry> selected)
         {
-            if (selected.Count > 0)
-                requests.Add(CreateWork(side, selected.Select(entry => entry.RelativePath.Value).ToArray(),
-                    selected.Count, selected.Sum(entry => entry.SizeBytes)));
-        }
-
-        PreparationHashWork CreateWork(EndpointSide side, IReadOnlyList<string>? paths, int files, long bytes)
-        {
+            if (selected.Count == 0)
+                return;
+            var paths = selected.Select(entry => entry.RelativePath.Value).ToArray();
             var root = new EndpointHashRootSelection(pair, side, paths, retainReviewInventory);
-            var request = BuildEndpointRequest(runId, paths is null ? "inventory-hash" : "selective-hash",
-                EndpointIdForRoot(root), side, [root], scratch, hash: paths is null);
-            return new(request, files, bytes);
+            var request = BuildEndpointRequest(runId, "selective-hash",
+                EndpointIdForRoot(root), side, [root], scratch, hash: false);
+            requests.Add(new(request, selected.Count, selected.Sum(entry => entry.SizeBytes)));
         }
-
-        static ManifestFileEntry[] ChangedFiles(TwoWayInventory current, TwoWayInventory other)
-        {
-            // Fast classifies from metadata. Hash differing versions for explicit overwrites or removals in Review.
-            return current.Files.Where(item =>
-                    !TwoWayInventory.Matches(item.Value, other.Files.GetValueOrDefault(item.Key), CompareMode.Fast))
-                .OrderBy(item => item.Key.Value, StringComparer.OrdinalIgnoreCase).Select(item => item.Value).ToArray();
-        }
-    }
-
-    private static HashPathSelection SelectHashPaths(
-        IReadOnlyList<ManifestFileEntry> left,
-        IReadOnlyList<ManifestFileEntry> right,
-        bool hashCounterparts,
-        EndpointSide? mirrorDestination)
-    {
-        var leftPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var rightPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        var leftByPath = left.ToDictionary(entry => entry.RelativePath, entry => entry);
-        var rightByPath = right.ToDictionary(entry => entry.RelativePath, entry => entry);
-
-        foreach (var (path, l) in leftByPath)
-        {
-            if (!rightByPath.TryGetValue(path, out var r))
-                continue;
-
-            if (hashCounterparts && l.SizeBytes == r.SizeBytes)
-            {
-                leftPaths.Add(path.Value);
-                rightPaths.Add(path.Value);
-            }
-        }
-
-        if (mirrorDestination == EndpointSide.Left)
-            leftPaths.UnionWith(leftByPath.Keys.Where(path => !rightByPath.ContainsKey(path)).Select(path => path.Value));
-        if (mirrorDestination == EndpointSide.Right)
-            rightPaths.UnionWith(rightByPath.Keys.Where(path => !leftByPath.ContainsKey(path)).Select(path => path.Value));
-
-        return new HashPathSelection(
-            leftPaths.Select(path => leftByPath[RelativeFilePath.Parse(path)]).ToArray(),
-            rightPaths.Select(path => rightByPath[RelativeFilePath.Parse(path)]).ToArray());
     }
 
     private static EndpointManifestImportResult RequireImport(
@@ -924,8 +816,7 @@ public sealed class RunPreparationDirector
                 HashRelativePaths: root.HashRelativePaths,
                 IncludeDirectories: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay ||
                     root.Pair.DeletePolicy == DeletePolicy.Delete,
-                TrackSyncRoot: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay,
-                HashSelectedPathsOnly: root.HashSelectedPathsOnly))
+                TrackSyncRoot: root.TrackReviewInventory || root.Pair.SyncMode == SyncMode.TwoWay))
             .ToArray();
 
         return new EndpointRunPreparationRequest(
@@ -1049,13 +940,7 @@ public sealed class RunPreparationDirector
         FolderPair Pair,
         EndpointSide Side,
         IReadOnlyList<string>? HashRelativePaths,
-        bool TrackReviewInventory = false,
-        bool HashSelectedPathsOnly = false);
-
-    // Keeps hash path selection information together while run preparation director processes it.
-    private sealed record HashPathSelection(
-        IReadOnlyList<ManifestFileEntry> Left,
-        IReadOnlyList<ManifestFileEntry> Right);
+        bool TrackReviewInventory = false);
 
     private sealed record PreparationHashWork(EndpointRunPreparationRequest Request, int ExpectedFiles, long ExpectedBytes);
 
@@ -1205,7 +1090,8 @@ public sealed class RunPreparationDirector
                     isContentHashRequest ? hashedBytes : existing.ContentBytesHashed,
                     existing.ContentBytesExpected,
                     progress.UpdatedAt,
-                    progress.Failure);
+                    progress.Failure,
+                    progress.FileWait);
             }
         }
 
@@ -1312,7 +1198,9 @@ public sealed class RunPreparationDirector
                     endpoints.Sum(endpoint => endpoint.ContentBytesHashed),
                     complete || _pendingHashSelections == 0
                         ? SumKnown(endpoints.Select(endpoint => endpoint.ContentBytesExpected))
-                        : null);
+                        : null,
+                    complete ? null : EndpointFileWaits.Combine(_operations.Values
+                        .Where(row => !EndpointOperationStatusRules.IsTerminal(row.Status)).Select(row => row.FileWait)));
                 if (complete)
                     _completed = result;
                 progress?.Report(result);
@@ -1440,5 +1328,6 @@ public sealed class RunPreparationDirector
         long ContentBytesHashed,
         long? ContentBytesExpected,
         DateTimeOffset UpdatedAt,
-        EndpointFailureClassification? Failure);
+        EndpointFailureClassification? Failure,
+        string? FileWait = null);
 }

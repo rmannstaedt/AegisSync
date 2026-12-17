@@ -10,7 +10,8 @@ internal sealed class EndpointPreparationWork(
             ? EndpointVolumeWorkLaneKind.ContentHash
             : EndpointVolumeWorkLaneKind.MetadataEnumeration;
 
-    public async Task<PreparationResult?> ExecuteAsync(string jobsRoot, EndpointWorkRequest request, CancellationToken ct)
+    public async Task<PreparationResult?> ExecuteAsync(string jobsRoot, EndpointWorkRequest request, CancellationToken ct,
+        Func<TimeSpan, Task> yieldLane)
     {
         var mirror = request.TrackSyncRoot
             ? fs as IMirrorFileSystem ?? throw new NotSupportedException("Verified root tracking is unavailable.")
@@ -35,10 +36,21 @@ internal sealed class EndpointPreparationWork(
             RootPath: request.RootPath!, OutputPath: manifestPath, FolderPairId: request.FolderPairId!,
             RunId: request.OperationId.Value, ComputeHash: request.ComputeHash, HashRelativePaths: request.HashRelativePaths,
             IncludeDirectories: request.IncludeDirectories,
-            ObservedRoot: observedRoot, RootObservationOnly: request.ObserveRootOnly);
+            ObservedRoot: observedRoot, RootObservationOnly: request.ObserveRootOnly)
+        {
+            YieldLane = yieldLane,
+            LockJournal = artifacts,
+            LockJournalPath = Path.Combine(EndpointJobLayout.Working(jobsRoot), request.OperationId.Value + ".scan-locks.json")
+        };
         ScanSummary summary;
         if (!rootExists || request.ObserveRootOnly)
+        {
+            var unresolved = await artifacts.ReadLocksAsync(scan.LockJournalPath, ct);
+            if (unresolved.Length > 0)
+                throw new IOException("Cannot treat a scan with unresolved locks as empty. " +
+                    string.Join(" ", unresolved.Select(row => row.Detail)));
             summary = await scanService.WriteEmptyManifestAsync(scan, ct);
+        }
         else
         {
             var progress = new ScanToEndpointWorkProgressAdapter(jobsRoot, request, artifacts, clock, time, ct);
@@ -107,6 +119,12 @@ internal sealed class EndpointPreparationWork(
             lock (_gate)
             {
                 _latest = value;
+                if (value.FileWait is { } stage && stage == value.Stage)
+                {
+                    AddActivity(value.CurrentPath!, "Waiting for access", stage);
+                    Publish();
+                    return;
+                }
                 if (value.CurrentPath is { Length: > 0 } path &&
                     (_request.ComputeHash || _hashRelativePaths?.Contains(path) == true))
                 {
@@ -156,6 +174,7 @@ internal sealed class EndpointPreparationWork(
                     TotalBytesExpected = value.TotalBytesExpected,
                     CurrentPath = value.CurrentPath,
                     Message = value.Stage,
+                    FileWait = value.FileWait,
                     UpdatedAt = _clock.UtcNow
                 }, _progressPath, _cancellationToken).GetAwaiter().GetResult();
             }

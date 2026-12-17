@@ -603,16 +603,17 @@ public partial class JobsView : UserControl
         if (!await vm.PrepareEmptyDefinitionForEditingAsync())
             return;
 
-        OpenDefinitionEditorWindow(vm, editor, "Add job", selectSavedDefinition: true);
+        OpenDefinitionEditorWindow(vm, editor, "Add job", isNewDefinition: true);
     }
 
     private void OpenDefinitionEditorWindow(
         JobsListViewModel vm,
         ProfileEditorViewModel editor,
         string title,
-        bool selectSavedDefinition = false)
+        bool isNewDefinition = false)
     {
         var owner = Window.GetWindow(this);
+        var editorView = new JobDefinitionEditorView { DataContext = editor };
         var window = new Window
         {
             Title = title,
@@ -627,11 +628,14 @@ public partial class JobsView : UserControl
             WindowStartupLocation = owner is null
                 ? WindowStartupLocation.CenterScreen
                 : WindowStartupLocation.CenterOwner,
-            Content = new JobDefinitionEditorView { DataContext = editor }
+            Content = editorView
         };
+        if (isNewDefinition)
+            FocusManager.SetFocusedElement(window, editorView.JobNameTextBox);
+
         window.Closed += async (_, _) =>
         {
-            var savedName = selectSavedDefinition ? editor.ProfileName : null;
+            var savedName = isNewDefinition ? editor.ProfileName : null;
             try { await vm.RefreshAsync(); }
             catch
             {

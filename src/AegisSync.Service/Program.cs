@@ -507,6 +507,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(reconciliation);
+    builder.Services.AddSingleton(reconciliation.FileWaits);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
     builder.Services.AddSingleton<OrchestratorHostedService>();

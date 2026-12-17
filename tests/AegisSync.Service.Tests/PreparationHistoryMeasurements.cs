@@ -99,17 +99,19 @@ public sealed class PreparationHistoryMeasurements
         public string? UnreadableRun { get; set; }
         public Action? BeforeList { get; set; }
 
-        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken ct = default)
+        public async Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken ct = default)
         {
             BeforeList?.Invoke();
             Listings++;
             var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var started = Stopwatch.GetTimestamp();
-            // FileSystemJobStore lists synchronously. Each returned summary read its own job.json.
-            var result = storage.ListJobsAsync(ct);
+            // The uncontended pass stays synchronous. A file wait can resume on another thread.
+            var listingThread = Environment.CurrentManagedThreadId;
+            var result = await storage.ListJobsAsync(ct);
             ListTime += Stopwatch.GetElapsedTime(started);
-            ListAllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-            SummaryReads += result.Result.Count;
+            if (listingThread == Environment.CurrentManagedThreadId)
+                ListAllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+            SummaryReads += result.Count;
             return result;
         }
 

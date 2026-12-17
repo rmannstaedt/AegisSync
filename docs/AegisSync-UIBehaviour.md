@@ -40,7 +40,8 @@ discarded explicitly or kept open for editing. A valid draft can also be saved b
 
 ### UI-JOBDEF-004 — New named jobs and copies are explicit
 
-The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
+The primary `Add job` action always starts an empty job editor with keyboard focus in **Job name**.
+A selected named job can be cloned
 with an explicit `Copy` command so the user can create a similar job without editing the original.
 A selected named job can be removed with `Delete`, but only after a confirmation prompt.
 Confirming deletion also discards that job's unsaved folder-pair edits in the Jobs pane.
@@ -176,7 +177,9 @@ selected rows. The small down arrow inside the action button indicates that it o
 Both menus show the **Mirror left to right**, **Mirror right to left**, and **Synchronise** arrows
 with their labels. The hover menu leaves keyboard focus in place. Click the action icon or activate
 it with the keyboard to open the keyboard-navigable menu. Choose an arrow to apply it to the
-selection across pairs. The saved direction supplies the defaults for other rows.
+selection across pairs. Review keeps the selected rows that remain visible after applying a
+direction or Skip, so another choice can be applied to those rows. The saved direction supplies
+the defaults for other rows.
 The separate **–** button skips an item where available. Either direction chooses which side
 supplies the result, and **Synchronise** uses the baseline comparison. Selecting a folder
 applies the direction or Skip to its contents, including nested items hidden by a filter. A later
@@ -184,16 +187,15 @@ file choice applies only to that file. Review shows the resulting receiver, over
 **Synchronise** can use a verified copy from a previous one-way run for that pair and file.
 If both files are present and exactly one version matches the verified copy, Review proposes
 copying from the changed side. If one file is missing, Review can propose removing the surviving
-copy when both folder IDs still match and the surviving checksum matches the verified copy.
+copy when both folder IDs still match and the survivor's size and modification time match the verified copy.
 Choose the direction from the surviving side to copy it back.
 For copies and overwrites, a single arrow shows a direction set by the job or chosen in Review.
 Double chevrons point in the direction determined by the two-way comparison.
 **Run** waits for remaining conflicts to be resolved.
 
 Direction edits use the observations already captured for Review and keep the grid and its filters
-visible. When a one-way comparison needs additional checksum proof for the revised plan, the
-Orchestrator requests just the missing file proofs from the affected endpoints. A folder with
-approved actions in both directions shows the green two-way arrow.
+visible. When the saved comparison is unavailable or incomplete, Review requires Refresh.
+A folder with approved actions in both directions shows the green two-way arrow.
 
 Before submission, **Refresh** reloads the saved folder pairs and prepares a fresh revision.
 Items no longer eligible for Review disappear. Skip choices and applicable directions stay with
@@ -306,12 +308,18 @@ On the Jobs page, `Run` selects Fast comparison and `Run with deep verify` selec
 comparison for every enabled pair. Button tooltips explain both choices and the mandatory SHA-256
 transfer check. Refresh keeps the selected mode. Neither button saves that choice to the job.
 Both start preflight, comparison and mandatory Review. Only Run in Review authorizes changes.
+Fast keeps files with different timestamps in Review even if verified hashes exist. Changing
+direction or skipping a row uses the current inventory without starting another content read.
 
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage
 
 The UI shows whether work is scanning, comparing, awaiting approval, copying, awaiting endpoint verification, verifying, finalizing, reporting, or complete.
+
+While a file is locked, show the waiting path alongside current preparation or execution
+progress. Include the observation time and possible local applications when known.
+Clear the wait when resolved. Only expired waits count as lock failures.
 
 ### UI-STATUS-002 — Per-action state is visible when useful
 
@@ -391,6 +399,7 @@ until fresh progress is available.
 On the review plan grid, the `Action` column shows the planned action and must remain stable before,
 during, and after execution. The `State` column shows the plan reason before submission, then shows
 per-action execution state while a retained plan is running or after it has completed.
+The bottom status area emphasizes the final success or failure beyond routine progress messages.
 
 For active copy and verify operations, the State cell may show an inline progress bar. Short
 operations should show only text such as `Copying` or `Verifying`. If the operation is estimated to

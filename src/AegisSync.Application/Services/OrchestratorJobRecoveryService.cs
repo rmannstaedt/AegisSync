@@ -123,7 +123,12 @@ public class OrchestratorJobRecoveryService
             return new RecoveredJob(runId, RecoveryOutcome.SkippedOwnership, "The run does not have Orchestrator ownership.");
 
         if (JobStatuses.IsTerminal(metadata.Status))
+        {
             _twoWayPolls.TryRemove(runId, out _);
+            _reconciliation.FileWaits.Clear(runId);
+        }
+        else if (waitForBatchResults)
+            await _reconciliation.ObserveOtherWaitsAsync(metadata, endpointRoots, ct);
         var intent = _jobControl?.CurrentIntent(runId);
         if (metadata.PendingCompletion is null && intent is { Mode: JobControlMode.Pause } or { Acknowledged: false })
             return new RecoveredJob(runId, RecoveryOutcome.Running, intent!.Phase ?? "Waiting for operator control.");

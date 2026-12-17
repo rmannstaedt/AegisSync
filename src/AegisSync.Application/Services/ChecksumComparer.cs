@@ -5,6 +5,14 @@ namespace AegisSync.Application;
 // a manifest corruption, or tampering. Treat it as a hard failure (SR-FILE).
 public sealed class ChecksumComparer
 {
+    // Missing or differently sized counterparts are already conclusive without opening either file.
+    internal static ManifestFileEntry[] Counterparts(
+        IReadOnlyDictionary<RelativeFilePath, ManifestFileEntry> current,
+        IReadOnlyDictionary<RelativeFilePath, ManifestFileEntry> other) =>
+        current.Values.Where(file => other.TryGetValue(file.RelativePath, out var counterpart) &&
+                file.SizeBytes == counterpart.SizeBytes)
+            .OrderBy(file => file.RelativePath.Value, StringComparer.OrdinalIgnoreCase).ToArray();
+
     public DiffResult Compare(
         IEnumerable<ManifestFileEntry> left,
         IEnumerable<ManifestFileEntry> right) =>

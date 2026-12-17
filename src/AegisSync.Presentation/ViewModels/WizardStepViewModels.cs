@@ -950,6 +950,8 @@ public partial class CompareStepViewModel : ObservableObject
                 statusLines.Add(discoveredTotalStatus);
             }
 
+            if (task.PreparationSnapshot?.FileWait is { Length: > 0 } wait)
+                statusLines.Insert(0, wait);
             statusLines.Add($"Errors: {progress.ErrorCount:N0}");
             if (endpointStatusText is not null)
             {
@@ -1907,6 +1909,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.CreateTypeFilters();
     public ObservableCollection<string> ReasonFilters { get; } = [];
+    public event EventHandler? ReviewActionRowsChanging;
+    public event EventHandler? ReviewActionRowsChanged;
 
     public PlanReviewStepViewModel()
     {
@@ -1929,6 +1933,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public void LoadCombined(IReadOnlyList<SyncPlanReviewSource> sources, bool retainView = false)
     {
         var reason = ReasonFilter;
+        var selectedTarget = retainView ? SelectedReviewRow?.Target : null;
+        if (retainView)
+            ReviewActionRowsChanging?.Invoke(this, EventArgs.Empty);
+
         Review.Load(sources);
         Plan = Review.Plans.Count == 1 ? Review.Plans[0].Plan : null;
         ClearActions();
@@ -1952,7 +1960,18 @@ public partial class PlanReviewStepViewModel : ObservableObject
         UpdateRunExecutionProgress(current: null, displayed: null);
         _approvalRevision = 0;
         ApplyFilters();
+        if (retainView)
+        {
+            SelectedReviewRow = ReviewRows.FirstOrDefault(row => row.Target == selectedTarget);
+            ReviewActionRowsChanged?.Invoke(this, EventArgs.Empty);
+        }
         NotifyPlanStatsChanged();
+    }
+
+    public IReadOnlyList<SyncPlanRowViewModel> MatchVisibleReviewRows(IEnumerable<SyncPlanRowViewModel> previousRows)
+    {
+        var targets = previousRows.Select(row => row.Target).ToHashSet();
+        return ReviewRows.Where(row => targets.Contains(row.Target)).ToArray();
     }
 
     public void Reset()
@@ -2190,7 +2209,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
             _suspendActionFilterRefresh = false;
         }
 
+        ReviewActionRowsChanging?.Invoke(this, EventArgs.Empty);
         ApplyFilters();
+        ReviewActionRowsChanged?.Invoke(this, EventArgs.Empty);
         NotifyApprovalsChanged();
     }
 
@@ -2564,6 +2585,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     private bool _stateProgressBarUnlocked;
     private bool _showStateProgressBar;
     private double _stateProgressPercent;
+    private readonly bool _isFastComparison;
 
     public PlanActionReviewViewModel(PlanActionDto action)
         : this(action, null)
@@ -2572,6 +2594,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
 
     public PlanActionReviewViewModel(PlanActionDto action, SyncPlanActionIdentity? identity)
     {
+        _isFastComparison = identity?.IsFastComparison == true;
         ActionId = action.ActionId;
         RelativePath = action.RelativePath;
         Type = action.Type;
@@ -3020,7 +3043,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 : "Modified time differs");
         }
 
-        if (!string.IsNullOrWhiteSpace(LeftChecksum) &&
+        if (!_isFastComparison && !string.IsNullOrWhiteSpace(LeftChecksum) &&
             !string.IsNullOrWhiteSpace(RightChecksum) &&
             !string.Equals(LeftChecksum, RightChecksum, StringComparison.OrdinalIgnoreCase))
         {

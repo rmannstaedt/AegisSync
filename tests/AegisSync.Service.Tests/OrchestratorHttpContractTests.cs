@@ -334,7 +334,8 @@ public sealed class OrchestratorHttpContractTests
         var admitted = Assert.Single(outcomes, outcome => outcome.IsDeferred);
         var rejected = Assert.Single(outcomes, outcome => !outcome.Succeeded);
         var warning = competeForCapacity ? "insufficient unreserved space" : "conflicting path reservation";
-        Assert.Contains(warning, rejected.Message);
+        Assert.True(rejected.Message?.Contains(warning, StringComparison.Ordinal) == true,
+            $"Expected '{warning}'. Admission returned '{rejected.Message}'.");
         Assert.Equal(1, executor.DispatchCount);
 
         var reopenedStore = new FileSystemJobStore(host.JobsRoot, clock);
@@ -351,7 +352,8 @@ public sealed class OrchestratorHttpContractTests
             var blocked = await Processor(reopenedStore).ProcessAsync(conflicting);
             Assert.False(blocked.Succeeded);
             Assert.Equal(1, executor.DispatchCount);
-            Assert.Empty(await reopenedStore.ListNonTerminalJobsAsync());
+            Assert.Equal(Path.Combine(host.JobsRoot, admitted.RunId, "job.json"), blocked.WaitingForFile);
+            await Assert.ThrowsAsync<FileBusyException>(() => reopenedStore.ReservationProbe.ListNonTerminalJobsAsync());
         }
         var metadataPath = Path.Combine(host.JobsRoot, admitted.RunId, "job.json");
         var original = await File.ReadAllTextAsync(metadataPath);
