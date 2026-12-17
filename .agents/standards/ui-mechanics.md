@@ -51,6 +51,11 @@ verification, endpoint finalization, durable job execution, or resume logic.
 
 ## Execution and progress behaviour
 
+- Keep preparation metadata and content counters distinct through polling and completion.
+  Metadata describes the complete inventory. Content uses observed bytes and completed digests
+  during work and validated manifest digests in the preparation summary. Use a single preparation
+  ETA for discovered work, and leave the aggregate target open while more pairs can request hashes.
+
 - Execution starts only from an approved plan.
 - Execution is submitted to the orchestrator service.
 - UI remains responsive during long-running work.

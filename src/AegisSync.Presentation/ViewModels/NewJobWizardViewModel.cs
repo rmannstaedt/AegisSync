@@ -334,6 +334,12 @@ public partial class NewJobWizardViewModel : ObservableObject
             else
                 parts.Add(FormatCount(actionCount, "action", "actions"));
             parts.Add($"data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(totalBytes)}");
+            if (CompareStep.PreparationResult?.Snapshot is { ContentFilesHashed: > 0 } snapshot)
+            {
+                var files = FormatCount(snapshot.ContentFilesHashed, "file", "files");
+                var bytes = FormatCount(snapshot.ContentBytesHashed, "byte", "bytes");
+                parts.Add($"{files} hashed ({bytes})");
+            }
             return string.Join(" · ", parts);
         }
     }

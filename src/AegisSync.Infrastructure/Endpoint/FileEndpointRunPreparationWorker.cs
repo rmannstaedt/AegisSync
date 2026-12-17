@@ -59,7 +59,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             var preparationRoot = request.Roots[index];
             var operationId = PreparationRootOperation.For(request.OperationId, index);
             var startedAt = _clock.UtcNow;
-            progressAggregator.Update(new EndpointPreparationProgress(
+            progressAggregator.Report(new EndpointPreparationProgress(
                 operationId,
                 request.EndpointId,
                 request.Side,
@@ -68,8 +68,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 0,
                 0,
                 startedAt,
-                startedAt));
-            progress?.Report(progressAggregator.Build());
+                startedAt), progress);
 
             var work = new EndpointWorkRequest
             {
@@ -177,10 +176,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         CancellationToken cancellationToken)
     {
         var rootProgress = progress is null ? null : new ActionProgress<EndpointPreparationProgress>(value =>
-        {
-            progressAggregator.Update(value);
-            progress?.Report(progressAggregator.Build());
-        });
+            progressAggregator.Report(value, progress));
         var result = await WaitForResultAsync(
             endpointJobsRoot,
             work.Request,
@@ -193,7 +189,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             result.FileCount is not null &&
             result.TotalBytes is not null)
         {
-            progressAggregator.Update(new EndpointPreparationProgress(
+            progressAggregator.Report(new EndpointPreparationProgress(
                 work.Request.OperationId,
                 work.Request.EndpointId,
                 work.Request.Side!.Value,
@@ -203,8 +199,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 result.TotalBytes.Value,
                 work.StartedAt,
                 result.CompletedAt,
-                BytesDiscovered: result.TotalBytes.Value));
-            progress?.Report(progressAggregator.Build());
+                BytesDiscovered: result.TotalBytes.Value), progress,
+                preserveCounters: work.Request.ComputeHash || work.Request.HashRelativePaths is { Count: > 0 });
         }
 
         return new RootPreparationResult(work.Root, result);
@@ -289,7 +285,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         return InvalidResult(request, message);
 
                     wasPickedUp = true;
-                    if (current.SequenceNumber != lastProgressSequence)
+                    if (current.SequenceNumber > lastProgressSequence)
                     {
                         lastProgressSequence = current.SequenceNumber;
                         lastProgress = new EndpointPreparationProgress(
@@ -507,63 +503,69 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         private readonly Dictionary<string, EndpointPreparationProgress> _roots = new(StringComparer.Ordinal);
         private readonly List<EndpointWorkActivity> _pendingActivities = [];
 
-        public void Update(EndpointPreparationProgress progress)
+        public void Report(EndpointPreparationProgress progress, IProgress<EndpointPreparationProgress>? observer,
+            bool preserveCounters = false)
         {
             lock (_gate)
             {
+                if (_roots.TryGetValue(progress.OperationId.Value, out var previous))
+                {
+                    if (previous.Status == EndpointOperationStatus.Succeeded)
+                        return;
+                    if (preserveCounters)
+                        progress = previous with { Status = progress.Status, UpdatedAt = progress.UpdatedAt, CurrentPath = null, Activities = null };
+                }
                 _roots[progress.OperationId.Value] = progress;
                 if (progress.Activities is { Count: > 0 })
                     _pendingActivities.AddRange(progress.Activities);
+                observer?.Report(Build());
             }
         }
 
-        public EndpointPreparationProgress Build()
+        private EndpointPreparationProgress Build()
         {
-            lock (_gate)
-            {
-                var roots = _roots.Values.ToArray();
-                var status = roots.Length == rootCount &&
-                             roots.All(root => root.Status == EndpointOperationStatus.Succeeded)
-                    ? EndpointOperationStatus.Succeeded
-                    : roots.Any(root => root.Status == EndpointOperationStatus.Failed)
-                        ? EndpointOperationStatus.Failed
-                        : roots.Any(root => root.Status == EndpointOperationStatus.Running)
-                            ? EndpointOperationStatus.Running
-                            : EndpointOperationStatus.Queued;
-                var startedAt = roots.Length == 0
-                    ? DateTimeOffset.UtcNow
-                    : roots.Min(root => root.StartedAt);
-                var updatedAt = roots.Length == 0
-                    ? startedAt
-                    : roots.Max(root => root.UpdatedAt);
-                var bytesDiscovered = roots.Any(root => root.BytesDiscovered is not null)
-                    ? roots.Sum(root => root.BytesDiscovered ?? 0)
-                    : (long?)null;
-                var currentPath = roots
-                    .Where(root => !string.IsNullOrWhiteSpace(root.CurrentPath))
-                    .OrderByDescending(root => root.UpdatedAt)
-                    .Select(root => root.CurrentPath)
-                    .FirstOrDefault();
-                var activities = _pendingActivities
-                    .OrderBy(activity => activity.Timestamp)
-                    .ThenBy(activity => activity.SequenceNumber)
-                    .ToArray();
-                _pendingActivities.Clear();
+            var roots = _roots.Values.ToArray();
+            var status = roots.Length == rootCount &&
+                         roots.All(root => root.Status == EndpointOperationStatus.Succeeded)
+                ? EndpointOperationStatus.Succeeded
+                : roots.Any(root => root.Status == EndpointOperationStatus.Failed)
+                    ? EndpointOperationStatus.Failed
+                    : roots.Any(root => root.Status == EndpointOperationStatus.Running)
+                        ? EndpointOperationStatus.Running
+                        : EndpointOperationStatus.Queued;
+            var startedAt = roots.Length == 0
+                ? DateTimeOffset.UtcNow
+                : roots.Min(root => root.StartedAt);
+            var updatedAt = roots.Length == 0
+                ? startedAt
+                : roots.Max(root => root.UpdatedAt);
+            var bytesDiscovered = roots.Length == rootCount && roots.All(root => root.BytesDiscovered is not null)
+                ? roots.Sum(root => root.BytesDiscovered!.Value)
+                : (long?)null;
+            var currentPath = roots
+                .Where(root => !string.IsNullOrWhiteSpace(root.CurrentPath))
+                .OrderByDescending(root => root.UpdatedAt)
+                .Select(root => root.CurrentPath)
+                .FirstOrDefault();
+            var activities = _pendingActivities
+                .OrderBy(activity => activity.Timestamp)
+                .ThenBy(activity => activity.SequenceNumber)
+                .ToArray();
+            _pendingActivities.Clear();
 
-                return new EndpointPreparationProgress(
-                    operationId,
-                    endpointId,
-                    side,
-                    status,
-                    roots.Sum(root => root.FilesDiscovered),
-                    roots.Sum(root => root.FilesHashed),
-                    roots.Sum(root => root.BytesHashed),
-                    startedAt,
-                    updatedAt,
-                    BytesDiscovered: bytesDiscovered,
-                    CurrentPath: currentPath,
-                    Activities: activities);
-            }
+            return new EndpointPreparationProgress(
+                operationId,
+                endpointId,
+                side,
+                status,
+                roots.Sum(root => root.FilesDiscovered),
+                roots.Sum(root => root.FilesHashed),
+                roots.Sum(root => root.BytesHashed),
+                startedAt,
+                updatedAt,
+                BytesDiscovered: bytesDiscovered,
+                CurrentPath: currentPath,
+                Activities: activities);
         }
     }
 }

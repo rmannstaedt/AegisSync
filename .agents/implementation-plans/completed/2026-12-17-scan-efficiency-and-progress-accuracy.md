@@ -1,10 +1,10 @@
 # Scan efficiency and progress accuracy
 
-- **Status** Active plan. Implementation pending. Start with Stage 1.
+- **Status** Completed. Automated verification passed. Attended two-host acceptance pending.
 - **Created and updated** 2026-12-17
 - **Owner** Franz Ruben Mannstaedt · AegisSync 0.98 beta
 - **Baseline** `e532563d` on `dev` · [Roadmap](../../../docs/AegisSync-ImplementationPlan.md) · [Handoff](../../context/HANDOFF.md)
-- **Plan file** `.agents/implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md`
+- **Plan file** `.agents/implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md`
 
 ## Goal
 
@@ -66,18 +66,16 @@ This is a preparation accounting defect. No transfer or deletion was involved in
 
 ## Execution control and runner state
 
-**Next stage — 1.** No implementation stages have run. No owner decision is needed to reproduce
-the cases. When asked to implement, use [plan-runner](../../skills/plan-runner/SKILL.md) and review
-all requested stages before starting. Each stage is a separate rollback point. Record the revision,
-tests, counts, failures, deviations and next step in the completion log. Continue automatically after
-each verified stage within the requested scope. Hold only dependent work if a check fails or an
-unresolved decision changes a public contract, persisted data, safety or release scope.
+All six stages are complete. No unresolved design decision was needed within the approved scope.
+The existing signed operation family identifies Review preparation for the estimate optimization.
+Public and signed formats are unchanged. The completion log records the measurements and checks,
+and [Final User Test Instructions](#final-user-test-instructions) covers the outstanding acceptance.
 
 ## Implementation stages
 
 ### Stage 1 — Reproduce the costs and accounting error
 
-**Pending · Tests and measurement.** Keep production code unchanged.
+**Verified · Tests and measurement.** Production code unchanged.
 
 1. In [OrchestratorHttpHostFixture](../../../tests/AegisSync.Service.Tests/OrchestratorHttpHostFixture.cs),
    inject a test reader per endpoint at the endpoint runner's `ScanService`. Decorate the real
@@ -98,7 +96,7 @@ Rollback is confined to the test fixture. Continue to Stage 2.
 
 ### Stage 2 — Correct live and final hash progress
 
-**Pending · Implementation and tests.** Preserve every inventory record and the selected hash set.
+**Verified · Implementation and tests.** Inventory records and the selected hash set are preserved.
 
 1. Separate visited files and represented sizes from completed digests and bytes processed in
    `ScanService` and its progress adapter. Keep partial file bytes monotonic, count a completed
@@ -121,7 +119,7 @@ accounting changes together if the evidence disagrees. Continue to Stage 3.
 
 ### Stage 3 — Remove the progress-only traversal
 
-**Pending · Implementation and regression tests.** Use the metadata already imported for each
+**Verified · Implementation and regression tests.** Use the metadata already imported for each
 pair to compute provisional expected files and bytes for its selected paths. Use the full
 inventory only for a full hash. Keep these estimates with the Orchestrator's current operation.
 
@@ -148,7 +146,7 @@ change independently of Stage 2 if necessary. Continue to Stage 4.
 
 ### Stage 4 — Complete the failed-payload test matrix
 
-**Pending · Test only.** Recheck the existing theory in
+**Verified · Test only.** Recheck the existing theory in
 [EndpointWorkServiceTests](../../../tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs).
 Add the missing `(sizeMismatch: true, archiveUnavailable: true)` case to
 `DefinitiveBatchMismatchRetainsEvidenceAndFinishesSibling` if still absent.
@@ -159,7 +157,7 @@ preserve the assertions and isolate the test change. Continue to Stage 5 once ve
 
 ### Stage 5 — Measure admission and history costs
 
-**Pending · Investigation and decision.** These are source observations. Measure before proposing
+**Verified · Investigation and decision.** These are source observations. Measure before proposing
 production changes. Report each conclusion separately, including a decision to leave code alone.
 
 | Question | Experiment | Boundary |
@@ -173,7 +171,7 @@ index would need an explicit design decision. Continue to Stage 6 regardless of 
 
 ### Stage 6 — Verify the complete workflow and refresh guidance
 
-**Pending · Review, verification and documentation.** Run the standard suite and the opt-in checks
+**Verified · Review, verification and documentation.** Run the standard suite and the opt-in checks
 below when their environments are available. Confirm that selection, drift rejection, approved
 removals, retained failures, verified copies and recovery all agree with the baseline. Compare
 per-endpoint counters, aggregate snapshots and the visible preparation summary across two launches.
@@ -194,6 +192,7 @@ Run the relevant filter after each stage. The unfiltered run covers interactions
 dotnet build AegisSync.slnx -c Release -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity quiet
 dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --filter "FullyQualifiedName~ScanServiceTests|FullyQualifiedName~RunPreparationDirectorTests|FullyQualifiedName~FileEndpointRunPreparationWorkerTests|FullyQualifiedName~TwoWayServiceTests|FullyQualifiedName~ScanEfficiency|FullyQualifiedName~WizardStepViewModelsTests|FullyQualifiedName~WizardTaskServiceTests"
 dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --filter "FullyQualifiedName~EndpointWorkServiceTests|FullyQualifiedName~JobStoreIntegrationTests|FullyQualifiedName~OrchestratorHttpContractTests|FullyQualifiedName~TwoWayServiceTests"
+dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --filter "FullyQualifiedName~ScanEfficiency_Admission|FullyQualifiedName~ScanEfficiency_History|FullyQualifiedName~ReviewTwoWayUsesTheLatestVerifiedOneWayCopy|FullyQualifiedName~JobStoreIntegrationTests|FullyQualifiedName~OrchestratorHttpContractTests"
 dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --logger "trx;LogFilePrefix=standard" --results-directory artifacts/scan-plan/standard
 ```
 
@@ -201,19 +200,21 @@ Include any newly named suites in the filters. Count passed, failed and skipped 
 Use a separate results directory per run. For full verification, use a dedicated PowerShell session
 with `AEGISSYNC_RUN_UI_TESTS=1` when the desktop is available, `AEGISSYNC_RUN_PERF_TESTS=1`
 and `AEGISSYNC_RUN_DISK_TIMING_TEST=1` on suitable storage. Repeat the unfiltered command with
-`artifacts/scan-plan/full` and close that shell. Retain TRX and fixture counts locally. Commit the
-tests and concise conclusions, excluding machine-specific output and private folder contents.
+`artifacts/scan-plan/full` and close that shell. Retain TRX and fixture counts locally. Keep
+machine-specific output and private folder contents out of the repository.
 
 ## Final User Test Instructions
 
-**Pending after implementation.** Use the same updated build for the desktop, Orchestrator and
+**Attended acceptance pending.** Use the same updated build for the desktop, Orchestrator and
 both endpoint roles. Work only in disposable roots on a configured setup. Use plain ASCII fixture files without a BOM or trailing newline. See
 [Choose a comparison](../../../docs/AegisSync-UserManual.md#choose-a-comparison).
 
 1. Create a saved **Mirror left to right** job. Recreate the mirror fixture above. Choose **Run**.
-   Review must propose only the right-only removal. Check the preparation result and recorded
-   snapshot for one file and five bytes hashed. Close Review without approving. Both files must remain.
-2. Repeat with **Run with deep verify**. Check that the matching file is compared on both sides.
+   Review must propose only the right-only removal. The preparation summary should read
+   **1 file hashed (5 bytes)**. The snapshot should show 2 files and 1,005 bytes of right-side
+   metadata. Close Review without approving. Both files must remain.
+2. Repeat with **Run with deep verify**. The summary should show 3 files and 2,005 bytes hashed,
+   with 1,000 bytes on the left and 1,005 on the right in the service snapshot.
    Keep the removal unapproved. For a visible progress check, repeat with a much larger matching file.
    Fast must exclude that file from content totals. Compare the service counters if the UI rounds sizes.
 3. In separate empty roots create a **Synchronise** job. Establish the two-way fixture, add the left
@@ -224,7 +225,7 @@ both endpoint roles. Work only in disposable roots on a configured setup. Use pl
    that no new baseline or unapproved write appears. Save run IDs and reports via **More → Open report folder**.
 5. Close the test jobs and remove only the disposable fixtures after saving evidence. Keep real jobs,
    baselines and recovery payloads intact. Track installed-service and two-host acceptance under
-   the [installation plan](2026-12-14-acceptance-installer.md). Rebuild the installer from a clean,
+   the [installation plan](../active/2026-12-14-acceptance-installer.md). Rebuild the installer from a clean,
    verified revision when packaging is requested.
 
 ## Related material and decisions
@@ -236,7 +237,7 @@ coding, persistence, service/job and both UI standards in `.agents/standards/`. 
 `AegisSync-SafetyRequirements.md`, `AegisSync-QualityRequirements.md`, `AegisSync-UIBehaviour.md`,
 `AegisSync-ResumeRecoveryDesign.md` and `AegisSync-Performance-Evaluation-Design.md`.
 ADR-020 concerns execution ETA. This work concerns preparation.
-Keep [Phase 16](2026-12-15-phase-16-endpoints-and-licensing.md) separate. If the endpoint model
+Keep [Phase 16](../active/2026-12-15-phase-16-endpoints-and-licensing.md) separate. If the endpoint model
 changes first, repeat the measurements per configured endpoint and retain the same safety checks.
 
 ## Completion log
@@ -244,3 +245,61 @@ changes first, repeat the measurements per configured endpoint and retain the sa
 - **2026-12-17 · Planning only.** Recorded the earlier measurements, source findings and acceptance
   targets against the code committed as `e532563d`. Standard Release verification of that baseline
   passed 1,356 tests with 15 opt-in skips. The new regression scenarios have yet to run. Stage 1 is next.
+- **2026-12-17 · Stage 1.** Starting revision `d40b294e`, with unchanged production code relative
+  to `e532563d`. The real endpoint readers and streaming hasher reproduced all five baseline
+  cells (1/1, 3/3, 3/1, 3/3, 1/3). The metadata-only control hashed zero files and the recorder
+  detected an explicitly added traversal. Both copy runs settled with zero walks and two root-only
+  manifests. The mirror produced one 5-byte digest and the snapshot reported 2 files / 1,005 bytes.
+  The local 512-file-per-side mirror took 674 ms first pass and 637 ms on immediate repeat in
+  the sandbox fixture. Cache state on the first pass was uncontrolled after fixture creation.
+  The Release build passed. The focused run in `artifacts/scan-plan/stage1` passed 165 tests and
+  failed two pre-existing Recycle Bin cases inside the sandbox. The new measurements all passed.
+  The host rerun passed all 21 service cases. The corrected mirror assertion failed against the
+  original production binaries with expected (1, 5) and actual (2, 1,005), in `stage1-red`.
+- **2026-12-17 · Stage 2.** The scan reports completed digests and observed bytes independently of
+  inventory totals. Terminal work progress waits for validated SHA-256 manifest entries. The
+  Orchestrator serializes progress publication and seals the final snapshot. Neither endpoint spool
+  formats nor signing changed. Release build passed. The focused host run in `stage2` passed 167.
+  Five additional assertions ran successfully in `stage2-edge`, covering both mirror directions,
+  a missing matching file, an empty file's digest and monotonic partial progress on an unstable file.
+- **2026-12-17 · Stage 3.** Review preparation uses the signed request's existing preparation
+  operation family to skip the estimate walk. The Orchestrator estimates only selected work from
+  imported metadata. The aggregate target stays unknown while another pair can request hashing.
+  File stats, standalone verification and exact-path proofs retain their own paths. Regression
+  walks reached 1/1, 2/2, 2/1, 2/2 and 1/2. Verified Fast overwrite, repeated preparation and
+  override, added/removed/modified files between scans, cancellation, root identity and
+  unrelated edits with root-only settlement. Build passed. Focused host run passed 15.
+  Standard host run passed 1,369, failed 0 and skipped 15. TRX is under
+  `artifacts/scan-plan/stage3-focused` and `artifacts/scan-plan/stage3-standard`.
+  Same-storage host timing on the 512-file mirror was 370/322 ms first/repeat at baseline,
+  369/323 ms in the standard verification and 687/309 ms in a focused repeat. First-pass
+  cache state was uncontrolled. The timings do not establish an elapsed-time improvement.
+- **2026-12-17 · Stage 4.** Added the size mismatch with unavailable archive destination to
+  `DefinitiveBatchMismatchRetainsEvidenceAndFinishesSibling`. All four combinations prove the
+  retained payload path, matching durable item-state evidence, an untouched destination and a
+  successful sibling. All 83 endpoint-work tests passed in `artifacts/scan-plan/stage4`.
+- **2026-12-17 · Stage 5.** Admission read the same definition 4 times for 1 pair and 8 times
+  for 3 pairs. The one-read-per-definition projection is 2 reads for either fixture, one
+  outside and one inside the gate. A real definition edit while the gate was held was rejected
+  on read 5 after four first-round reads. Keep production admission unchanged in this plan.
+  Batching per-round reads is a small follow-on if profiling shows the saved profile is expensive.
+  Matching paths did zero history listings for all three archive sizes. A differing path did
+  one listing with 0, 100 or 1,000 successful summary reads and zero direct metadata reads for
+  unrelated definitions. The host samples took about 0.4, 112 and 458 ms and allocated about
+  1 KB, 0.62 MB and 6.2 MB on the listing thread respectively. Half the seeded runs were
+  group children. Timing and allocation are local measurements. The latest-copy test passed with
+  a later unrelated run. Unavailable matching history left a conflict unresolved and cancellation
+  propagated. Keep history lookup unchanged. A future scoped experiment can measure a filtered
+  streaming listing on representative archives before considering a persistent index.
+  The focused storage and service run in `artifacts/scan-plan/stage5` passed 89, failed 0, skipped 0.
+- **2026-12-17 · Stage 6.** Completed code, architecture, UI and documentation reviews.
+  Final snapshots omit uncorroborated progress from failed or abandoned operations. The
+  preparation summary renders confirmed files and bytes across successive Fast and deep launches.
+  The WPF smoke test confirmed 1 file / 5 bytes in Fast and 3 files / 2,005 bytes in deep, with
+  per-endpoint and aggregate results agreeing. The Release build had zero warnings and errors.
+  Standard verification passed 1,376, failed 0 and skipped 16. The opt-in suite passed 1,392
+  with zero failures or skips, including desktop, performance and a measured 2 GiB disk case.
+  See `artifacts/scan-plan/standard` and `artifacts/scan-plan/full`. Updated the design,
+  architecture, UI behaviour, UI mechanics and both User Manual editions. Checked the rendered
+  PDF page, links and untouched pages. Attended installed-service and two-host acceptance remain
+  pending. The installer was not rebuilt.

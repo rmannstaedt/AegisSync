@@ -56,6 +56,8 @@ public static class TwoWayOperations
 // Names the endpoint-owned request for a single root of a preparation job.
 public static class PreparationRootOperation
 {
+    internal const string ReviewPreparationPrefix = "prep-";
+
     public static EndpointOperationId For(EndpointOperationId request, int rootIndex) =>
         EndpointOperationId.Parse($"{request.Value}-{rootIndex + 1:D4}");
 }

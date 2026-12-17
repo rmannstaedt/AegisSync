@@ -950,7 +950,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
     private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot)
     {
         var preparation = BuildRunPreparationProgressDetails(snapshot);
-        var hasContentHashWork = preparation.ContentBytesHashed > 0 || preparation.ContentBytesExpected is > 0;
+        var hasContentHashWork = preparation.ContentFilesHashed > 0 ||
+                                 preparation.ContentBytesHashed > 0 || preparation.ContentBytesExpected is not null;
         var filesProcessed = hasContentHashWork
             ? preparation.ContentFilesHashed
             : preparation.MetadataFilesScanned;

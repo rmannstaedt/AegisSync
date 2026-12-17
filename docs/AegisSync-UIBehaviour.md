@@ -107,6 +107,11 @@ metadata-represented bytes with content-hashed bytes. The single preparation ETA
 the slowest active preparation lane that the service exposes; while active work exists but no
 reliable rate is available, the UI may show an estimating message.
 
+Content progress shows bytes read and completed file digests. The total stays provisional
+while additional folder pairs can request hashing. The completed preparation summary shows
+the number of files and bytes with confirmed hashes, including zero-byte files. Inventory totals
+continue to describe all files represented in the scan.
+
 When preparation fails for one or more folder pairs but other pairs produce review plans, the UI
 must tell the user which pairs were skipped before `Run` can be used. This may appear in the
 preparation summary and Plan review warning area after automatic Plan review reveal. Skipped failed

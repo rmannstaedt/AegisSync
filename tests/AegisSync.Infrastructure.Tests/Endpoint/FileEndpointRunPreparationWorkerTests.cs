@@ -247,11 +247,12 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
 
         Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
         Assert.Equal(2, result.Manifests.Count);
-        Assert.Contains(progress, p =>
-            p.FilesDiscovered == 209 &&
-            p.BytesDiscovered == 26_000 &&
-            p.FilesHashed == 209 &&
-            p.BytesHashed == 26_000);
+        Assert.Equal(209, result.Manifests.Sum(manifest => manifest.FileCount));
+        Assert.Equal(26_000, result.Manifests.Sum(manifest => manifest.TotalBytes));
+        var terminal = Assert.Single(progress, p => p.Status == EndpointOperationStatus.Succeeded);
+        Assert.Equal(0, terminal.FilesHashed);
+        Assert.Equal(0, terminal.BytesHashed);
+        Assert.Null(terminal.BytesDiscovered);
     }
 
     [Fact]

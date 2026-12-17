@@ -82,6 +82,14 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
   and size-different counterparts are already known mismatches and are not hashed during
   preparation merely to confirm that they differ.
 
+The Orchestrator derives preparation hash estimates from the metadata manifests it already
+imported. Endpoints enumerate again on ordinary hash passes to produce complete inventories
+and preserve drift checks. The existing preparation operation family skips the separate
+estimate walk. Metadata and content progress use distinct measures. A terminal result's
+inventory totals corroborate its manifest, and successful SHA-256 entries in that validated
+manifest supply the final content count and bytes. Progress files can provide live observations
+while import is pending.
+
 Preparation failures are pair-scoped when possible. A failed folder pair is returned as
 `SkippedFailed`, omitted from generated review plans, and therefore has no submitted job actions.
 The UI surfaces the skipped-pair warning before `Run` can be used, either on the Prepare screen or

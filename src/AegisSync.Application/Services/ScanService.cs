@@ -20,9 +20,15 @@ public sealed class ScanService
         _clock = clock;
     }
 
-    public async Task<ScanSummary> EstimateWorkAsync(
+    public Task<ScanSummary> EstimateWorkAsync(
         string rootPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EstimateWorkAsync(rootPath, null, cancellationToken);
+
+    private async Task<ScanSummary> EstimateWorkAsync(
+        string rootPath,
+        HashSet<string>? paths,
+        CancellationToken cancellationToken)
     {
         var fileCount = 0;
         var errorCount = 0;
@@ -36,17 +42,30 @@ public sealed class ScanService
                 continue;
             }
 
-            fileCount++;
-            totalBytes += entry.SizeBytes;
+            if (paths is null || paths.Contains(entry.RelativePath.Value))
+            {
+                fileCount++;
+                totalBytes += entry.SizeBytes;
+            }
         }
 
         return new ScanSummary(fileCount, errorCount, totalBytes);
     }
 
-    public async Task<ScanSummary> ScanAsync(
+    public Task<ScanSummary> ScanAsync(
         ScanRequest request,
         CancellationToken cancellationToken = default,
-        IProgress<ScanProgress>? progress = null)
+        IProgress<ScanProgress>? progress = null) =>
+        ScanAsync(request, cancellationToken, progress, estimateHashWork: true);
+
+    internal Task<ScanSummary> ScanForPreparationAsync(ScanRequest request, CancellationToken ct, IProgress<ScanProgress> progress) =>
+        ScanAsync(request, ct, progress, estimateHashWork: false);
+
+    private async Task<ScanSummary> ScanAsync(
+        ScanRequest request,
+        CancellationToken cancellationToken,
+        IProgress<ScanProgress>? progress,
+        bool estimateHashWork)
     {
         var runId = string.IsNullOrWhiteSpace(request.RunId)
             ? Guid.NewGuid().ToString("N")
@@ -65,16 +84,18 @@ public sealed class ScanService
         var fileCount = 0;
         var errorCount = 0;
         var totalBytes = 0L;
+        var filesHashed = 0;
+        var bytesHashed = 0L;
         var progressState = new ScanProgressState(progress);
         var directoryCount = 0;
         Task<ScanSummary>? estimateTask = null;
         var hashRelativePaths = request.HashRelativePaths is null
             ? null
             : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
-        var hasSelectiveHash = hashRelativePaths is { Count: > 0 };
-        if ((request.ComputeHash || hasSelectiveHash) && progress is not null)
+        var isHashScan = request.ComputeHash || hashRelativePaths is { Count: > 0 };
+        if (estimateHashWork && isHashScan && progress is not null)
         {
-            estimateTask = EstimateWorkAsync(request.RootPath, cancellationToken);
+            estimateTask = EstimateWorkAsync(request.RootPath, request.ComputeHash ? null : hashRelativePaths, cancellationToken);
             _ = estimateTask.ContinueWith(
                 task =>
                 {
@@ -102,11 +123,7 @@ public sealed class ScanService
                     Error = entry.Error!
                 }, cancellationToken);
                 errorCount++;
-                progressState.ReportActual(
-                    fileCount,
-                    errorCount,
-                    totalBytes,
-                    entry.RelativePath.Value);
+                ReportEntry(entry.RelativePath.Value);
                 continue;
             }
 
@@ -123,17 +140,18 @@ public sealed class ScanService
 
             if (request.ComputeHash || hashRelativePaths?.Contains(entry.RelativePath.Value) == true)
             {
+                var currentBytes = 0L;
                 try
                 {
                     var hashProgress = progress is null
                         ? null
                         : new ActionProgress<HashProgress>(p =>
                         {
-                            var currentBytes = Math.Min(entry.SizeBytes, Math.Max(0, p.BytesHashed));
+                            currentBytes = Math.Max(currentBytes, p.BytesHashed);
                             progressState.ReportActual(
-                                fileCount,
+                                filesHashed,
                                 errorCount,
-                                totalBytes + currentBytes,
+                                bytesHashed + currentBytes,
                                 entry.RelativePath.Value,
                                 currentBytes,
                                 p.TotalBytes ?? entry.SizeBytes);
@@ -151,6 +169,11 @@ public sealed class ScanService
                         hash = null;
                         status = FileStatus.Unstable;
                     }
+                    if (status == FileStatus.Ok && !string.IsNullOrEmpty(hash))
+                    {
+                        filesHashed++;
+                        currentBytes = Math.Max(currentBytes, outcome.ObservedMetadata?.SizeBytes ?? entry.SizeBytes);
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -165,13 +188,11 @@ public sealed class ScanService
                     }, cancellationToken);
                     errorCount++;
                     totalBytes += entry.SizeBytes;
-                    progressState.ReportActual(
-                        fileCount,
-                        errorCount,
-                        totalBytes,
-                        entry.RelativePath.Value);
+                    bytesHashed += currentBytes;
+                    ReportEntry(entry.RelativePath.Value);
                     continue;
                 }
+                bytesHashed += currentBytes;
             }
 
             await session.WriteFileEntryAsync(new ManifestFileEntry
@@ -185,11 +206,7 @@ public sealed class ScanService
             }, cancellationToken);
             fileCount++;
             totalBytes += entry.SizeBytes;
-            progressState.ReportActual(
-                fileCount,
-                errorCount,
-                totalBytes,
-                entry.RelativePath.Value);
+            ReportEntry(entry.RelativePath.Value);
         }
 
         await session.WriteFooterAsync(new ManifestFooter
@@ -205,9 +222,13 @@ public sealed class ScanService
             progressState.ReportEstimate(estimate.FileCount, estimate.TotalBytes);
         }
 
-        progressState.ReportEstimate(fileCount, totalBytes);
+        if (!isHashScan)
+            progressState.ReportEstimate(fileCount, totalBytes);
 
         return new ScanSummary(fileCount, errorCount, totalBytes);
+
+        void ReportEntry(string path) => progressState.ReportActual(
+            isHashScan ? filesHashed : fileCount, errorCount, isHashScan ? bytesHashed : totalBytes, path);
     }
 
     internal async Task<ScanSummary> ScanSelectedProofsAsync(
@@ -319,7 +340,6 @@ public sealed class ScanService
             if (progress is null)
                 return;
 
-            ScanProgress snapshot;
             lock (_gate)
             {
                 _filesProcessed = filesProcessed;
@@ -328,10 +348,8 @@ public sealed class ScanService
                 _currentPath = currentPath;
                 _currentItemBytesProcessed = currentItemBytesProcessed;
                 _currentItemTotalBytes = currentItemTotalBytes;
-                snapshot = BuildSnapshot();
+                progress.Report(BuildSnapshot());
             }
-
-            progress.Report(snapshot);
         }
 
         public void ReportEstimate(int totalFilesExpected, long totalBytesExpected)
@@ -339,15 +357,12 @@ public sealed class ScanService
             if (progress is null)
                 return;
 
-            ScanProgress snapshot;
             lock (_gate)
             {
                 _totalFilesExpected = totalFilesExpected;
                 _totalBytesExpected = totalBytesExpected;
-                snapshot = BuildSnapshot();
+                progress.Report(BuildSnapshot());
             }
-
-            progress.Report(snapshot);
         }
 
         private ScanProgress BuildSnapshot() =>

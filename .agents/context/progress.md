@@ -6,10 +6,11 @@ Updated: 2026-12-17
 
 On 17 December, `e532563d` captured the Jobs and Review changes, shared run folders, guides
 and regression tests. The standard Release suite passed 1,356 tests with 15 opt-in skips.
-The [scan efficiency and progress accuracy plan](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md)
-is next. Stage 1 will reproduce the measured directory walks and selective hashing discrepancy.
-Implementation, a fresh installer and installed two-host acceptance remain pending.
-See the [handoff](HANDOFF.md) for the baseline commands and previous full-suite evidence.
+The [scan efficiency and progress accuracy plan](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+is complete. Each affected checksum pass uses one fewer recursive walk. The preparation summary
+shows confirmed hash counts and bytes. The standard Release suite passed 1,376 tests with 16 opt-in
+skips. The full suite passed 1,392 tests with desktop, performance and extended disk timing enabled.
+A fresh installer and attended two-host acceptance remain pending. See the [handoff](HANDOFF.md).
 
 On 16 December the desktop Run buttons took over comparison selection for the whole job.
 Both modes now build two-way baselines from selection inventories and verified action results.

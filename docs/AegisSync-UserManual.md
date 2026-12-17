@@ -91,7 +91,7 @@ Files with matching sizes and matching content hashes need no copy just because 
 ### Read the preparation result
 
 1. Check **Preflight checks** for a wrong path, unavailable storage or a configuration problem. A blocking error must be resolved before proceeding.
-2. During **Build plan**, the services list files and folders, then hash content where required. Scanning many small files and hashing a few large files can take different amounts of time.
+2. During **Build plan**, the endpoints scan metadata and hash the content needed for Review. The preparation summary shows how many files and bytes they hashed.
 3. Expand **Details** to read warnings. Compare the number of prepared pairs with the number you expected. A failed pair can be omitted from an otherwise reviewable job. A two-way problem can block the whole run.
 4. If a pair is missing, restore access or correct the job, save and **Refresh**. Only proceed with a partial plan if you intend to run just the pairs shown.
 

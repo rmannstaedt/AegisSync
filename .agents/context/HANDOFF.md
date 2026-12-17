@@ -4,30 +4,19 @@
 
 ### 2026-12-17 · Scan efficiency and progress accuracy
 
-**Resume at [Stage 1 of the active plan](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md#stage-1--reproduce-the-costs-and-accounting-error)** when implementation is requested.
-Planning is complete. No scan or progress changes have been made. The baseline is `e532563d`
-on `dev`, including the shared run folders, per-pair activity, hover controls, layout reset,
-updated guides and associated tests.
+All six stages of the [scan plan](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+are complete. A new left file in two-way preparation now takes 2/1 walks in Fast and 2/2 in deep,
+down from 3/1 and 3/3. The Fast mirror fixture shows 1 file and 5 bytes hashed with 2 files and
+1,005 bytes recorded in the right inventory. SHA-256 transfer verification, safe approved
+removal, drift rejection and [root-only settlement](decisions.md#adr-025---derive-the-two-way-baseline-from-review-and-verified-outcomes)
+remain covered. The failed-payload matrix passed. The cost measurements did not change production
+admission or history lookup.
 
-- Recreate the disposable fixtures in `OrchestratorHttpHostFixture`. A two-way pair with one
-  new left file previously took 3 left and 1 right walks in Fast, 3 on each side in deep.
-  A Fast mirror hashed one 5-byte extra but reported two files and 1,005 bytes.
-- Trace `ScanService`, `EndpointPreparationWork`, `FileEndpointRunPreparationWorker` and
-  `RunPreparationDirector`. Keep full manifest totals distinct from successful hash totals.
-  Remove only the progress estimate walk. Preserve drift checks, reviewed removals, SHA-256
-  transfer verification and [root-only settlement](decisions.md#adr-025---derive-the-two-way-baseline-from-review-and-verified-outcomes).
-- The plan also covers a failed-payload test gap and measurement of admission and history costs.
-  No design decision blocks Stage 1. The installer predates `e532563d`. No package was built here.
-
-**Baseline verification on 17 December** · From the repository root, the following build had
-zero warnings and errors. The standard run passed 1,356 tests, failed none and skipped 13 desktop
-and 2 performance cases. Extended disk timing was off. The earlier full run is recorded below.
-The new traversal tests, installation and two-host acceptance remain pending.
-
-```powershell
-dotnet build AegisSync.slnx -c Release -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity quiet
-dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --logger 'trx;LogFilePrefix=baseline' --results-directory artifacts/scan-plan/baseline
-```
+The Release build passed with zero warnings and errors. Standard verification passed 1,376 tests
+with 16 opt-in skips. Full verification passed 1,392 tests with zero skips, including desktop,
+performance and the 2 GiB disk sample. See `artifacts/scan-plan/standard` and `artifacts/scan-plan/full`.
+The installer predates this work. For a matched desktop and service build, use the
+[acceptance walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
 
 ## Previous milestones
 
@@ -300,10 +289,8 @@ no build was required for the documentation edits themselves.
 
 ## Recommended Next Steps
 
-- First read [AGENTS.md](../../AGENTS.md), the [project guide](../../docs/PROJECT-GUIDE.md)
-  and the [scan plan and its reference list](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md).
-  Use `plan-runner` for the requested stages. Start with the two-way and mirror controls
-  before editing production code. Keep only the regression tests and findings in this repository.
+- For scan acceptance, use the completed plan's
+  [Fast, deep and Refresh walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
 
 ### Separate Phase 16 work
 

@@ -482,6 +482,7 @@ public sealed class EndpointWorkServiceTests
 
     [Theory]
     [InlineData(true, false)]
+    [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
     public async Task DefinitiveBatchMismatchRetainsEvidenceAndFinishesSibling(bool sizeMismatch, bool archiveUnavailable)
@@ -511,9 +512,11 @@ public sealed class EndpointWorkServiceTests
             Assert.NotEqual(first.StagedPayloadPath, rows[0].FailedPayloadPath);
         Assert.False(fs.HasFile(first.DestinationPath!));
         Assert.Equal(EndpointOperationStatus.Succeeded, rows[1].Status);
+        Assert.True(fs.HasFile(draft.Items[1].DestinationPath!));
         var state = artifacts.ItemStates[EndpointJobLayout.EndpointWorkItemStatePath(JobsRoot, "op-mismatch", first.ActionId)];
         Assert.Equal(EndpointWorkItemStatus.DestinationVerificationFailed, state.Status);
         Assert.Equal(rows[0].FailedPayloadPath, state.FailedPayloadPath);
+        Assert.Equal(rows[0].ActualChecksum, state.ActualChecksum);
     }
 
     [Fact]

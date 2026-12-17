@@ -128,7 +128,6 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/active/">
-    <File Path=".agents/implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md" />
     <File Path=".agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md" />
     <File Path=".agents/implementation-plans/active/2026-12-14-acceptance-installer.md" />
     <File Path=".agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md" />
@@ -137,6 +136,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/completed/">
+    <File Path=".agents/implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-14-review-direction-simplification.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-14-review-direction-overrides.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-14-phase-15b-code-review-remediation.md" />
