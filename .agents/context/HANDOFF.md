@@ -2,6 +2,35 @@
 
 ## Current Objective
 
+### 2026-12-17 · Scan efficiency and progress accuracy
+
+**Resume at [Stage 1 of the active plan](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md#stage-1--reproduce-the-costs-and-accounting-error)** when implementation is requested.
+Planning is complete. No scan or progress changes have been made. The baseline is `e532563d`
+on `dev`, including the shared run folders, per-pair activity, hover controls, layout reset,
+updated guides and associated tests.
+
+- Recreate the disposable fixtures in `OrchestratorHttpHostFixture`. A two-way pair with one
+  new left file previously took 3 left and 1 right walks in Fast, 3 on each side in deep.
+  A Fast mirror hashed one 5-byte extra but reported two files and 1,005 bytes.
+- Trace `ScanService`, `EndpointPreparationWork`, `FileEndpointRunPreparationWorker` and
+  `RunPreparationDirector`. Keep full manifest totals distinct from successful hash totals.
+  Remove only the progress estimate walk. Preserve drift checks, reviewed removals, SHA-256
+  transfer verification and [root-only settlement](decisions.md#adr-025---derive-the-two-way-baseline-from-review-and-verified-outcomes).
+- The plan also covers a failed-payload test gap and measurement of admission and history costs.
+  No design decision blocks Stage 1. The installer predates `e532563d`. No package was built here.
+
+**Baseline verification on 17 December** · From the repository root, the following build had
+zero warnings and errors. The standard run passed 1,356 tests, failed none and skipped 13 desktop
+and 2 performance cases. Extended disk timing was off. The earlier full run is recorded below.
+The new traversal tests, installation and two-host acceptance remain pending.
+
+```powershell
+dotnet build AegisSync.slnx -c Release -m:1 -nodeReuse:false -p:UseSharedCompilation=false --verbosity quiet
+dotnet test AegisSync.slnx -c Release --no-build --no-restore -m:1 -nodeReuse:false --logger 'trx;LogFilePrefix=baseline' --results-directory artifacts/scan-plan/baseline
+```
+
+## Previous milestones
+
 ### 2026-12-16 · Run history and report folders
 
 Jobs shows one row per launch and one recent file activity table with a Pair column.
@@ -270,6 +299,13 @@ no build was required for the documentation edits themselves.
   issues during testing were stale-binary observations.
 
 ## Recommended Next Steps
+
+- First read [AGENTS.md](../../AGENTS.md), the [project guide](../../docs/PROJECT-GUIDE.md)
+  and the [scan plan and its reference list](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md).
+  Use `plan-runner` for the requested stages. Start with the two-way and mirror controls
+  before editing production code. Keep only the regression tests and findings in this repository.
+
+### Separate Phase 16 work
 
 - Read [AGENTS.md](../../AGENTS.md), the [project guide](../../docs/PROJECT-GUIDE.md) and
   [Phase 16 references](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#assumptions-and-related-material).

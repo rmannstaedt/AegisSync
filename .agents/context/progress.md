@@ -1,8 +1,15 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-16
+Updated: 2026-12-17
 
 ## Current state
+
+On 17 December, `e532563d` captured the Jobs and Review changes, shared run folders, guides
+and regression tests. The standard Release suite passed 1,356 tests with 15 opt-in skips.
+The [scan efficiency and progress accuracy plan](../implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+is next. Stage 1 will reproduce the measured directory walks and selective hashing discrepancy.
+Implementation, a fresh installer and installed two-host acceptance remain pending.
+See the [handoff](HANDOFF.md) for the baseline commands and previous full-suite evidence.
 
 On 16 December the desktop Run buttons took over comparison selection for the whole job.
 Both modes now build two-way baselines from selection inventories and verified action results.

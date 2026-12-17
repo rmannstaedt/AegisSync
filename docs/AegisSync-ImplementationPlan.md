@@ -170,6 +170,15 @@ covers Refresh retries, filtered folders, matching content, and route-specific E
 Implementation and local verification are complete. Attended and separate-machine acceptance
 of these changes are pending.
 
+### Scan efficiency and progress accuracy
+
+**Status** Planned for the current two-endpoint workflow.
+The [implementation plan](../.agents/implementation-plans/active/2026-12-17-scan-efficiency-and-progress-accuracy.md)
+starts with traversal and hashing regression tests. Separate the amount of content actually
+hashed from the size of the inventory, then reuse the existing inventory for progress estimates.
+Keep preparation drift checks and root-only two-way settlement. Measure profile reads and
+job-history lookup before deciding whether either needs optimization.
+
 ### Phase 16 - Arbitrary endpoints and endpoint-based licensing
 
 **Status** Planned. [Implementation stages and decisions](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md).
