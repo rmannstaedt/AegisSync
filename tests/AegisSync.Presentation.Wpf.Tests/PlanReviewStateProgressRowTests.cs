@@ -203,13 +203,22 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.True(button.IsEnabled);
                 Assert.True(button.Focusable);
                 Assert.True(button.IsTabStop);
+                var buttonBody = FindElement<Border>(button, "OperationBackground");
+                var dropDown = FindElement<System.Windows.Shapes.Path>(button, "ActionDropDownChevron");
+                Assert.Contains(dropDown, VisualDescendants(buttonBody));
+                Assert.Equal(button.ActualWidth, buttonBody.ActualWidth);
+                Assert.Equal(button.ActualHeight, buttonBody.ActualHeight);
+                Assert.True(dropDown.IsVisible);
+                var dropDownPosition = dropDown.TranslatePoint(new Point(), button);
+                Assert.True(dropDownPosition.X > button.ActualWidth / 2);
+                Assert.True(dropDownPosition.X + dropDown.ActualWidth <= button.ActualWidth);
                 Assert.StartsWith("Choose a direction", AutomationProperties.GetName(button));
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 var popup = Assert.IsType<ContextMenu>(button.ContextMenu);
                 Assert.True(popup.IsOpen);
                 PumpDispatcher();
                 var items = popup.Items.Cast<MenuItem>().ToArray();
-                string[] labels = ["Left to right", "Right to left", "Two-way sync"];
+                string[] labels = ["Mirror left to right", "Mirror right to left", "Synchronise"];
                 Assert.Equal(labels, items.Select(AutomationProperties.GetName).ToArray());
                 Assert.All(items, item =>
                 {
@@ -269,7 +278,7 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.Equal(new[] { first, second }, grid.SelectedItems.OfType<FileSyncRowViewModel>());
                 Assert.All(wizard.PlanReviewStep.Actions, action => Assert.True(action.IsSkipped));
                 var items = choices.Children.OfType<Button>().ToArray();
-                Assert.Equal(["Left to right", "Right to left", "Two-way sync"],
+                Assert.Equal(["Mirror left to right", "Mirror right to left", "Synchronise"],
                     items.Select(AutomationProperties.GetName).ToArray());
 
                 RaiseMouseEvent(button, Mouse.MouseLeaveEvent);
@@ -375,6 +384,8 @@ public sealed class PlanReviewStateProgressRowTests
                 var arrow = FindElement<System.Windows.Shapes.Path>(row, "MixedDirectionArrow");
                 Assert.True(arrow.IsVisible);
                 Assert.Equal(24, arrow.ActualWidth);
+                var body = FindElement<Border>(row, "OperationBackground");
+                Assert.Equal(Color.FromRgb(185, 244, 204), Assert.IsType<SolidColorBrush>(body.Background).Color);
                 Assert.Equal(12, arrow.ActualHeight);
                 Assert.Equal("#FF00A83B", arrow.Fill.ToString());
                 Assert.Same(view.FindResource("ReviewTwoWayArrow"), arrow.Data);

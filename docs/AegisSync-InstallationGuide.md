@@ -281,7 +281,7 @@ Open **About AegisSync** from the gear menu to check the desktop version. Compar
 
 ## Test both transfer directions
 
-Use the disposable folders from the installation example. In the desktop app choose **Jobs**, then **Add job**. Check both paths, the right arrow and **Right-only** under **Removals** before choosing **OK**.
+Use the disposable folders from the installation example. In the desktop app choose **Jobs**, then **Add job**. Check both paths. Hover over the **Sync** arrow and choose **Mirror left to right**. Select **OK**.
 
 ![The practice pair uses the two SyncData shares. The staging directories stay outside the pair.](screenshots/0.98-beta/job-editor.png)
 
@@ -296,7 +296,7 @@ Get-FileHash '\\AEGIS\SyncData\Right\hello.txt' -Algorithm SHA256
 
 ### Prove the reverse copy
 
-Put `extra.txt` on the right only. In a fresh Review the default is to remove it. Click its red cross and choose **Right to left**. Expect one copy to the left and zero removals before approving.
+Put `extra.txt` on the right only. In a fresh Review the default is to remove it. Hover over its red cross and choose **Mirror right to left**. Expect one copy to the left and zero removals before approving.
 
 ![The left arrow on extra.txt sends the file back to FIREBIRD. The original on AEGIS stays in place.](screenshots/0.98-beta/review-copy-back.png)
 

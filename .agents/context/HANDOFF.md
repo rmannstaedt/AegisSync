@@ -2,6 +2,17 @@
 
 ## Current Objective
 
+### 2026-12-16 · Run history and report folders
+
+Jobs shows one row per launch and one recent file activity table with a Pair column.
+More opens the selected run's folder and offers the individual pair reports. New multi-pair
+runs keep their complete Orchestrator job folders under the committed group directory.
+See [Submit admission](../../docs/AegisSync-SystemArchitecture.md#submit-admission).
+
+The development setup was cleared at the owner's request. Create fresh named jobs for testing.
+The Release build passed and all 1,371 tests passed, including desktop, disk and performance tests.
+Results are in `artifacts/run-root/full/`. The existing installer predates these changes.
+
 ### 2026-12-16 · Two-way completion without a second tree scan
 
 Fast and deep runs preserve the initial selection time and apply verified results to the Review
@@ -100,7 +111,9 @@ work. Preserve the job and endpoint spools until the original evidence is availa
 [14B–D verification](../implementation-plans/completed/2026-12-14-operational-hardening.md)
 
 Phase 11 right-to-left implementation is complete. Its original Keep and Mirror choices have
-since been replaced in the desktop by a read-only Removals column and per-run decisions.
+since been replaced in the desktop by explicit mirror direction labels and per-run decisions
+in Review. The Jobs pane and job editor open Sync choices on hover, click, or keyboard activation.
+Review uses the same Mirror left to right, Mirror right to left, and Synchronise labels.
 At the time, Keep and Mirror, direction-aware staging and
 control, Review, and local CLI execution passed the Release build and the 1,191-test standard
 suite with six opt-in skips. The owner deferred live acceptance. Use the

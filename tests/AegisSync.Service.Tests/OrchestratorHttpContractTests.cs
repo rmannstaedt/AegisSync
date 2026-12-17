@@ -98,7 +98,7 @@ public sealed class OrchestratorHttpContractTests
         var groupId = $"group-{request.RequestId:N}";
         var groupFolder = Path.Combine(host.JobsRoot, "_groups", groupId);
         var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
-        var secondId = PlanRevision.GroupChildRunId(groupId, 1);
+        var secondId = GroupedRunId.Create(request.RequestId, 1);
         var obstruction = fault switch
         {
             "intent" => Path.Combine(groupFolder, "group.preparing.json"),
@@ -935,7 +935,7 @@ public sealed class OrchestratorHttpContractTests
         [
             new SubmitGroupPlanDto(planPath, "photos", "Photos")
         ], Guid.NewGuid()));
-        Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
+        Directory.CreateDirectory(Path.Combine(submit.GroupFolder, "pair-001"));
 
         var group = await client.GetJobGroupAsync(submit.GroupId);
 
@@ -1039,7 +1039,7 @@ public sealed class OrchestratorHttpContractTests
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
         ], Guid.NewGuid()));
-        Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
+        Directory.CreateDirectory(Path.Combine(submit.GroupFolder, "pair-001"));
 
         var review = await client.GetReviewPlansAsync(submit.GroupId);
 
@@ -1323,6 +1323,7 @@ public sealed class OrchestratorHttpContractTests
         var status = await client.GetJobAsync("run-history-progress");
 
         Assert.NotNull(status?.ExecutionProgress);
+        Assert.Equal("photos", status.FolderPairId);
         Assert.Equal(ProgressEstimateSource.Historical, status!.ExecutionProgress!.EtaEstimateSource);
         Assert.Equal(1, status.ExecutionProgress.HistoricalSampleCount);
         Assert.True(status.ExecutionProgress.CautiousEtaSeconds > 0);

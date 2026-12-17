@@ -15,7 +15,7 @@ namespace AegisSync.Presentation.Wpf.Views;
 public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
-    private readonly ReviewActionHover _reviewActionHover;
+    private readonly HoverChoicePopup<Button> _reviewActionHover;
     private ContextMenu? _reviewClickMenu;
     private readonly ProgressPollCadence _progressCadence = new();
     private JobDetailsViewModel? _subscribedRunDetails;
@@ -30,14 +30,6 @@ public partial class NewJobView : UserControl
         {
             if (ReferenceEquals(e.OriginalSource, PlanReviewGrid))
                 _reviewActionHover.Close();
-        };
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape && _reviewActionHover.IsOpen)
-            {
-                _reviewActionHover.Close();
-                e.Handled = true;
-            }
         };
         _runProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _runProgressTimer.Tick += OnRunProgressTimerTick;

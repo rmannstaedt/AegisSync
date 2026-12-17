@@ -143,6 +143,11 @@ or recover any active schema 3 runs with the producing version and keep their jo
 
 ## 5. Orchestrator recovery
 
+The job store discovers both single runs directly under the jobs root and published pairs in
+`_groups/group-*/pair-*`. It checks each `job.json` run ID against its location. A missing or
+unreadable group receipt cannot hide an already published pair from recovery. Claiming a new
+submission still requires the committed receipt.
+
 On startup, the orchestrator:
 
 1. Reloads durable jobs.

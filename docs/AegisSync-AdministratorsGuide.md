@@ -96,16 +96,17 @@ Open the gear menu and choose **Configuration**. Record existing values before c
 
 ## Find the right evidence
 
-Use **Jobs** to identify the original run. For a group, collect the group ID and each child's run ID. Check **Review plan** for the approved snapshot. Use **More** and **Open report** for a single run, or open each child's report from its row.
+In **Jobs**, select the original run by time. **Review plan** shows the approved snapshot. Choose **More → Open report** and select a pair if prompted. **Open report folder** opens the shared folder for a multi-pair launch or the reports directory for a single pair.
 
 ### On the control machine
 
 | Location | What to preserve |
 | --- | --- |
 | `ProfilesFolder` | Named job files and `performance\<profileId>.performance.json`. Timing history helps estimates. It cannot prove a successful copy. |
-| `JobsRoot\<runId>` | `job.json`, `plan.json`, `action-events.jsonl`, `current-state.json`, dispatch records and `reports\report.md` and `report.json`. |
+| `JobsRoot\<runId>` | For one pair, keep `job.json`, `plan.json`, `action-events.jsonl`, `current-state.json`, dispatch records and both files in `reports`. |
+| `JobsRoot\_groups\<groupId>` | Keep the entire folder. `group.json` lists pairs in submission order. Each subfolder such as `pair-001` contains the same evidence as a single run. |
 | `JobsRoot\_two-way` | Captured reviews, verified generations and their current pointers. Preserve the whole store with job history. |
-| `JobsRoot\_groups` | Group records and `.failed-submissions` history. |
+| `JobsRoot\_groups` | Admission receipts and `.failed-submissions` history. |
 | `SubmitFolder` | Queue entries, receipts and `failed-submissions\<runId>\failure.json` with the retained claim when applicable. |
 | `ScratchFolder` | Preparation tasks, scans, manifests and review material. A pending submission can still depend on this data. |
 
@@ -123,7 +124,7 @@ A run may finish with deliberate skips. A safety failure, a mismatch or cancella
 
 ### Inspect a recorded run
 
-An administrator with direct read access to the configured jobs directory can use the following commands. Substitute the actual directory and a child run ID from Jobs. Operators without file access can open published reports through the desktop.
+An administrator with direct read access can substitute the configured jobs root and the run ID below. For a multi-pair launch, use the child run ID from `group.json` or the pair's report. Operators without file access can open published reports through the desktop.
 
 ```powershell
 $jobs = 'C:\SyncControl\Jobs'

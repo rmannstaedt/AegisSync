@@ -710,9 +710,10 @@ public partial class JobsListViewModel : ObservableObject
             else if (selected.IsGroup)
                 await Details!.LoadGroupAsync(selected.RunId, cts.Token);
             else
-                await Details!.LoadAsync(selected.RunId, cts.Token);
+                await Details!.LoadAsync(selected.RunId, SelectedDefinition?.FolderPairs ?? [], cts.Token);
 
-            if (IsCurrentSelection(selected, version) && !cts.IsCancellationRequested)
+            if (!selected.IsGroup && !selected.IsDeepVerification &&
+                IsCurrentSelection(selected, version) && !cts.IsCancellationRequested)
                 Details.JobFolder = selected.JobFolder;
         }
         catch (OperationCanceledException) { }
@@ -1316,7 +1317,6 @@ public sealed class JobRunRowViewModel : ObservableObject
     private string? _jobDefinitionName;
     private bool _isGroup;
     private bool _isDeepVerification;
-    private int _childCount;
     private bool _hasFailures;
     private bool _isPaused;
     private string? _statusTextOverride;
@@ -1387,31 +1387,13 @@ public sealed class JobRunRowViewModel : ObservableObject
     public bool IsGroup
     {
         get => _isGroup;
-        private set
-        {
-            if (SetProperty(ref _isGroup, value))
-                OnPropertyChanged(nameof(Kind));
-        }
+        private set => SetProperty(ref _isGroup, value);
     }
 
     public bool IsDeepVerification
     {
         get => _isDeepVerification;
-        private set
-        {
-            if (SetProperty(ref _isDeepVerification, value))
-                OnPropertyChanged(nameof(Kind));
-        }
-    }
-
-    public int ChildCount
-    {
-        get => _childCount;
-        private set
-        {
-            if (SetProperty(ref _childCount, value))
-                OnPropertyChanged(nameof(Kind));
-        }
+        private set => SetProperty(ref _isDeepVerification, value);
     }
 
     public bool HasFailures
@@ -1430,7 +1412,6 @@ public sealed class JobRunRowViewModel : ObservableObject
         private set => SetProperty(ref _isPaused, value);
     }
 
-    public string Kind => IsDeepVerification ? "Deep verify" : IsGroup ? $"Group ({ChildCount})" : "Run";
     public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
 
     public void Update(JobRunRowViewModel source)
@@ -1445,11 +1426,9 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobDefinitionId = source.JobDefinitionId;
         IsGroup = source.IsGroup;
         IsDeepVerification = source.IsDeepVerification;
-        ChildCount = source.ChildCount;
         HasFailures = source.HasFailures;
         IsPaused = source.IsPaused;
         _statusTextOverride = source._statusTextOverride;
-        OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(StatusText));
     }
 
@@ -1465,7 +1444,6 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobDefinitionId = summary.JobDefinitionId;
         IsGroup = false;
         IsDeepVerification = false;
-        ChildCount = 0;
         HasFailures = HasFailureCounts(summary.FailedActions, summary.VerificationFailedActions);
         IsPaused = summary.IsPaused;
         _statusTextOverride = null;
@@ -1480,9 +1458,8 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobFolder = summary.GroupFolder;
         IsGroup = true;
         IsDeepVerification = false;
-        ChildCount = summary.Children.Count;
         DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName)
-            ? $"Job group ({ChildCount})"
+            ? $"Job group ({summary.Children.Count})"
             : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
         JobDefinitionId = summary.JobDefinitionId;
@@ -1504,7 +1481,6 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobDefinitionId = task.JobDefinitionId;
         IsGroup = false;
         IsDeepVerification = true;
-        ChildCount = 0;
         HasFailures = string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase) ||
             task.DeepVerificationResult is { Problems: > 0 };
         IsPaused = false;

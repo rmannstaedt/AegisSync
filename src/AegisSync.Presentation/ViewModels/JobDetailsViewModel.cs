@@ -1,8 +1,6 @@
 namespace AegisSync.Presentation;
 
-// One job's detail view. Holds the current status snapshot and exposes pause/resume/cancel
-// commands. Tabs (summary / actions / events / report) are projected through the same view
-// model by the WPF view.
+// Projects one launch's progress, recent file activity and report commands.
 public partial class JobDetailsViewModel : ObservableObject
 {
     private const int LiveActivityLimit = 256;
@@ -14,6 +12,8 @@ public partial class JobDetailsViewModel : ObservableObject
     private bool _observedLiveRunInCurrentLoad;
     private string? _notifiedTerminalRunId;
     private CancellationTokenSource? _activeRefresh;
+    private IReadOnlyList<JobFolderPairRowViewModel> _folderPairs = [];
+    private bool _hasGroupActionProgress;
 
     [ObservableProperty]
     private string? _runId;
@@ -37,7 +37,8 @@ public partial class JobDetailsViewModel : ObservableObject
 
     public ObservableCollection<ActionEventDto> Events { get; } = [];
     public ObservableCollection<RunActionEventRowViewModel> LiveFileEvents { get; } = [];
-    public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
+    [ObservableProperty]
+    private IReadOnlyList<JobGroupChildRowViewModel> _groupChildren = [];
     public event EventHandler<string>? RunAgainRequested;
     public event EventHandler<string>? ReviewPlanRequested;
     public event EventHandler? LiveFileEventsChanged;
@@ -67,9 +68,12 @@ public partial class JobDetailsViewModel : ObservableObject
         _fileOpener = fileOpener;
     }
 
-    public async Task LoadAsync(string runId, CancellationToken ct = default)
+    public Task LoadAsync(string runId, CancellationToken ct = default) => LoadAsync(runId, [], ct);
+
+    internal async Task LoadAsync(string runId, IReadOnlyList<JobFolderPairRowViewModel> pairs, CancellationToken ct)
     {
         Clear();
+        _folderPairs = pairs;
         RunId = runId;
         await RefreshAsync(ct);
     }
@@ -110,7 +114,9 @@ public partial class JobDetailsViewModel : ObservableObject
         Events.Clear();
         ClearLiveFileEvents();
         _groupLastEventIndexes.Clear();
-        GroupChildren.Clear();
+        GroupChildren = [];
+        _folderPairs = [];
+        _hasGroupActionProgress = false;
         LastEventIndex = 0;
         _eventPosition = 0;
         _hasMoreEvents = false;
@@ -153,24 +159,30 @@ public partial class JobDetailsViewModel : ObservableObject
             {
                 var group = await _client.GetJobGroupAsync(runId, refresh, includeExecutionProgress: true);
                 refresh.ThrowIfCancellationRequested();
-                GroupChildren.Clear();
                 if (group is null)
                 {
+                    GroupChildren = [];
+                    JobFolder = null;
                     _hasMoreEvents = false;
                     Status = null;
                     ErrorMessage = "Job group was not found.";
                 }
                 else
                 {
-                    foreach (var child in group.Children)
-                        GroupChildren.Add(new JobGroupChildRowViewModel(child));
+                    JobFolder = group.GroupFolder;
+                    var children = group.Children.Select(child => new JobGroupChildRowViewModel(
+                        child.RunId, DisplayGroupEventLabel(child), child.Status, child.SubmissionFailure,
+                        OpenChildReportCommand)).ToArray();
+                    // Keep the open submenu stable while polling unchanged pairs.
+                    if (!GroupChildren.SequenceEqual(children))
+                        GroupChildren = children;
                     var childStatuses = await RefreshGroupChildrenAsync(group, refresh);
                     refresh.ThrowIfCancellationRequested();
+                    _hasGroupActionProgress = childStatuses.Count > 0;
                     Status = ToStatus(group, childStatuses);
                     ErrorMessage = string.Join(Environment.NewLine, group.Children.Where(c => c.SubmissionFailure is not null)
                         .Select(c => $"{c.DisplayName ?? c.RunId} — {c.SubmissionFailure}"));
                     if (ErrorMessage.Length == 0) ErrorMessage = null;
-                    ApplyGroupArtifactPaths(group);
                 }
                 return;
             }
@@ -205,10 +217,12 @@ public partial class JobDetailsViewModel : ObservableObject
             _eventPosition = page.NextPosition;
             _hasMoreEvents = page.HasMore;
             var newEvents = page.Events;
+            var pairId = status?.FolderPairId;
+            var pairName = _folderPairs.FirstOrDefault(pair => pair.Id == pairId)?.DisplayName;
             foreach (var ev in newEvents)
             {
                 AddRecentEvent(ev);
-                UpsertLiveFileEvent(runId, ev);
+                UpsertLiveFileEvent(runId, ev, string.IsNullOrWhiteSpace(pairName) ? pairId : pairName);
             }
             LastEventIndex += newEvents.Count;
             if (newEvents.Count > 0)
@@ -311,8 +325,6 @@ public partial class JobDetailsViewModel : ObservableObject
         : Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool CanRunAgain => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
     public bool CanReviewPlan => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
-    public string OpenJobFolderButtonText => IsGroup ? "Open artifact folders" : "Open artifact folder";
-    public string OpenReportButtonText => IsGroup ? "Open report folder" : "Open report";
 
     public bool IsRunning => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
@@ -389,7 +401,7 @@ public partial class JobDetailsViewModel : ObservableObject
         : Status is null
         ? RunId is null ? "" : "Waiting for live run status..."
         : IsGroup
-            ? HasGroupActionProgress
+            ? _hasGroupActionProgress
                 ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete"
                 : $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
             : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete ({ProgressPercent:N0}%)";
@@ -397,10 +409,8 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationStageText()
         : Status is null
         ? ""
-        : IsGroup
-            ? HasGroupActionProgress
-                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
-                : $"Running={Status.CopyingToStaging + Status.Finalizing:N0}  Complete={Status.Finalized:N0}"
+        : IsGroup && !_hasGroupActionProgress
+            ? $"Running={Status.CopyingToStaging + Status.Finalizing:N0}  Complete={Status.Finalized:N0}"
             : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string TransferProgressText => Status?.ExecutionProgress is not { TotalCopyBytes: > 0 } progress
         ? ""
@@ -427,12 +437,6 @@ public partial class JobDetailsViewModel : ObservableObject
             : status.Status == JobStatus.Completed
                 ? FormatSuccessfulTerminalStatus(status)
                 : "";
-
-    private bool HasGroupActionProgress =>
-        IsGroup &&
-        GroupChildren.Count > 0 &&
-        Status is { TotalActions: > 0 } &&
-        Status.TotalActions != GroupChildren.Count;
 
     private double DeepVerificationProgressPercent()
     {
@@ -580,6 +584,8 @@ public partial class JobDetailsViewModel : ObservableObject
             UpsertLiveFileEvent(
                 RunId ?? task.TaskId,
                 ev,
+                scope: string.IsNullOrWhiteSpace(activity.FolderPairDisplayName)
+                    ? activity.FolderPairId : activity.FolderPairDisplayName,
                 displayStateOverride: DeepVerificationActivityDisplayState(activity.State),
                 moveUpdatedRowToTail: false);
         }
@@ -684,34 +690,43 @@ public partial class JobDetailsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
-    public async Task OpenJobFolderAsync(CancellationToken ct = default)
+    public Task OpenJobFolderAsync(CancellationToken ct = default) => OpenFolderAsync(JobFolder, ct);
+
+    [RelayCommand(CanExecute = nameof(HasJobFolder))]
+    public Task OpenReportFolderAsync(CancellationToken ct = default) =>
+        OpenFolderAsync(IsGroup || IsDeepVerification || !HasJobFolder
+            ? JobFolder
+            : Path.Combine(JobFolder!, "reports"), ct);
+
+    private async Task OpenFolderAsync(string? folder, CancellationToken ct)
     {
-        if (!await PrepareUserActionAsync(ct))
+        if (_fileOpener is null || string.IsNullOrWhiteSpace(folder) || !await PrepareUserActionAsync(ct))
             return;
 
-        if (_fileOpener is null || string.IsNullOrWhiteSpace(JobFolder)) return;
-        _fileOpener.RevealInFolder(JobFolder);
+        ReportOpenError = null;
+        try
+        {
+            if (!_fileOpener.RevealInFolder(folder))
+                ReportOpenError = "The folder is unavailable. Check that it exists and that you have permission to open it.";
+        }
+        catch (Exception ex)
+        {
+            ReportOpenError = $"Could not open the folder. {ex.Message}";
+        }
     }
 
     [RelayCommand(CanExecute = nameof(HasReportFile))]
     public async Task OpenReportFileAsync(CancellationToken ct = default)
     {
-        if (!await PrepareUserActionAsync(ct))
+        if (IsGroup || !HasReportFile || !await PrepareUserActionAsync(ct))
             return;
-
-        if (_fileOpener is null || !HasReportFile) return;
-        if (IsGroup)
-        {
-            _fileOpener.RevealInFolder(ReportFilePath!);
-            return;
-        }
 
         await OpenDownloadedReportAsync(RunId!, IsDeepVerification, ct);
     }
 
     public bool HasJobFolder => !string.IsNullOrWhiteSpace(JobFolder);
     public bool HasReportFile => IsGroup
-        ? !string.IsNullOrWhiteSpace(ReportFilePath)
+        ? GroupChildren.Any(child => child.SubmissionFailure is null && JobStatuses.IsTerminal(child.Status))
         : !string.IsNullOrWhiteSpace(RunId) && (IsDeepVerification
             ? DeepVerificationTask is { Status: "Succeeded", DeepVerificationResult: not null }
             : Status is { SubmissionFailure: null } status && JobStatuses.IsTerminal(status.Status));
@@ -724,7 +739,8 @@ public partial class JobDetailsViewModel : ObservableObject
     }
 
     private bool CanOpenChildReport(JobGroupChildRowViewModel? child) =>
-        _fileOpener is not null && child is { SubmissionFailure: null } && JobStatuses.IsTerminal(child.Status);
+        _fileOpener is not null && IsGroup && child is { SubmissionFailure: null } &&
+        JobStatuses.IsTerminal(child.Status) && GroupChildren.Contains(child);
 
     private async Task OpenDownloadedReportAsync(string id, bool deepVerification, CancellationToken ct)
     {
@@ -757,10 +773,15 @@ public partial class JobDetailsViewModel : ObservableObject
     partial void OnJobFolderChanged(string? value)
     {
         OpenJobFolderCommand.NotifyCanExecuteChanged();
+        OpenReportFolderCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasJobFolder));
     }
 
-    partial void OnReportFilePathChanged(string? value) => NotifyReportAvailabilityChanged();
+    partial void OnGroupChildrenChanged(IReadOnlyList<JobGroupChildRowViewModel> value)
+    {
+        OpenChildReportCommand.NotifyCanExecuteChanged();
+        NotifyReportAvailabilityChanged();
+    }
 
     private void NotifyReportAvailabilityChanged()
     {
@@ -838,8 +859,6 @@ public partial class JobDetailsViewModel : ObservableObject
         ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
         OnPropertyChanged(nameof(CanReviewPlan));
-        OnPropertyChanged(nameof(OpenJobFolderButtonText));
-        OnPropertyChanged(nameof(OpenReportButtonText));
     }
 
     partial void OnIsDeepVerificationChanged(bool value)
@@ -922,12 +941,8 @@ public partial class JobDetailsViewModel : ObservableObject
             _groupLastEventIndexes[refresh.Child.RunId] = refresh.NextPosition;
             foreach (var ev in refresh.NewEvents)
             {
-                var rowEvent = ev with
-                {
-                    Index = nextEventIndex++,
-                    Message = PrefixGroupEventMessage(refresh.Child, ev.Message)
-                };
-                AddRecentEvent(rowEvent);
+                var rowEvent = ev with { Index = nextEventIndex++ };
+                AddRecentEvent(rowEvent with { Message = PrefixGroupEventMessage(refresh.Child, ev.Message) });
                 UpsertLiveFileEvent(refresh.Child.RunId, rowEvent, DisplayGroupEventLabel(refresh.Child));
             }
         }
@@ -1059,9 +1074,10 @@ public partial class JobDetailsViewModel : ObservableObject
         }
     }
 
-    private static string BuildLiveFileEventKey(string runId, string? relativePath, string actionId, int index)
+    private string BuildLiveFileEventKey(string runId, string? relativePath, string actionId, int index)
     {
-        var actionKey = !string.IsNullOrWhiteSpace(relativePath)
+        // Verification tasks share one run ID across pairs and assign each row a stable index.
+        var actionKey = !IsDeepVerification && !string.IsNullOrWhiteSpace(relativePath)
             ? relativePath
             : !string.IsNullOrWhiteSpace(actionId)
                 ? actionId
@@ -1106,36 +1122,6 @@ public partial class JobDetailsViewModel : ObservableObject
         PauseCommand.NotifyCanExecuteChanged();
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
-    }
-
-    private void ApplyGroupArtifactPaths(JobGroupSummaryDto group)
-    {
-        var childFolders = group.Children
-            .Select(c => c.JobFolder)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Cast<string>()
-            .ToArray();
-        var commonParent = CommonParentDirectory(childFolders);
-
-        JobFolder = commonParent ?? group.GroupFolder;
-        ReportFilePath = Status is { } status && JobStatuses.IsTerminal(status.Status)
-            ? commonParent
-            : null;
-    }
-
-    private static string? CommonParentDirectory(IReadOnlyList<string> paths)
-    {
-        if (paths.Count == 0)
-            return null;
-
-        var parents = paths
-            .Select(Path.GetDirectoryName)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Cast<string>()
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        return parents.Length == 1 ? parents[0] : paths[0];
     }
 
     private static string FormatCount(long count, string singular, string plural) =>
@@ -1387,11 +1373,14 @@ public partial class RunActionEventRowViewModel : ObservableObject
         _displayStateOverride = displayStateOverride;
     }
 
+    // Jobs has a dedicated Pair column. The focused run view includes the pair in the path.
+    public string FilePath => string.IsNullOrWhiteSpace(RelativePath) ? ActionId : RelativePath;
+
     public string DisplayPath
     {
         get
         {
-            var subject = string.IsNullOrWhiteSpace(RelativePath) ? ActionId : RelativePath!;
+            var subject = FilePath;
             if (string.IsNullOrWhiteSpace(Scope) ||
                 subject.StartsWith(Scope + "/", StringComparison.OrdinalIgnoreCase) ||
                 subject.StartsWith(Scope + "\\", StringComparison.OrdinalIgnoreCase))
@@ -1423,8 +1412,13 @@ public partial class RunActionEventRowViewModel : ObservableObject
         OnPropertyChanged(nameof(DisplayMessage));
     }
 
-    partial void OnActionIdChanged(string value) => OnPropertyChanged(nameof(DisplayPath));
-    partial void OnRelativePathChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnActionIdChanged(string value) => NotifyPathChanged();
+    partial void OnRelativePathChanged(string? value) => NotifyPathChanged();
+    private void NotifyPathChanged()
+    {
+        OnPropertyChanged(nameof(FilePath));
+        OnPropertyChanged(nameof(DisplayPath));
+    }
     partial void OnScopeChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
     partial void OnDisplayStateOverrideChanged(string? value) => OnPropertyChanged(nameof(DisplayState));
     partial void OnToStateChanged(ActionState value)
@@ -1435,25 +1429,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
     partial void OnMessageChanged(string? value) => OnPropertyChanged(nameof(DisplayMessage));
 }
 
-// Projects job group child into a row for WPF binding.
-public sealed class JobGroupChildRowViewModel
-{
-    public JobGroupChildRowViewModel(JobGroupChildDto child)
-    {
-        RunId = child.RunId;
-        FolderPairId = child.FolderPairId;
-        DisplayName = child.DisplayName;
-        Status = child.Status;
-        JobFolder = child.JobFolder;
-        LastUpdatedAt = child.LastUpdatedAt;
-        SubmissionFailure = child.SubmissionFailure;
-    }
-
-    public string RunId { get; }
-    public string? FolderPairId { get; }
-    public string? DisplayName { get; }
-    public JobStatus Status { get; }
-    public string? JobFolder { get; }
-    public DateTimeOffset? LastUpdatedAt { get; }
-    public string? SubmissionFailure { get; }
-}
+// One choice under More > Open report for the current launch.
+public sealed record JobGroupChildRowViewModel(
+    string RunId, string DisplayName, JobStatus Status, string? SubmissionFailure,
+    IAsyncRelayCommand<JobGroupChildRowViewModel?> OpenReportCommand);

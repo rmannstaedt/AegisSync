@@ -1,6 +1,9 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AegisSync.Application;
@@ -14,6 +17,88 @@ namespace AegisSync.Presentation.Wpf.Tests;
 // Exercises the folder-pair grids and saved job identity across deletion, creation, and reopening.
 public sealed class JobsViewDefinitionTests
 {
+    [Fact]
+    public Task RunHistoryShowsDatesAndStatusAndOneActivityGridForAllPairs() =>
+        RunOnStaThreadAsync(() =>
+        {
+            var view = new JobsView();
+            var definitions = Assert.IsType<DataGrid>(view.FindName("JobDefinitionsGrid"));
+            var runs = Assert.IsType<DataGrid>(view.FindName("RunsGrid"));
+            var activity = Assert.IsType<DataGrid>(view.FindName("JobDetailsEventsGrid"));
+
+            Assert.Equal(["Started", "Status", "Updated"],
+                runs.Columns.Select(column => Assert.IsType<string>(column.Header)));
+            Assert.Equal(["Time", "Pair", "File", "State", "Message"],
+                activity.Columns.Select(column => Assert.IsType<string>(column.Header)));
+            Assert.Null(view.FindName("GroupChildrenGrid"));
+            Assert.Contains("Two-way", HeaderHelp(Assert.Single(definitions.Columns, column => Equals(column.Header, "Sync type"))));
+            return Task.CompletedTask;
+        });
+
+    private static string HeaderHelp(DataGridColumn column) =>
+        Assert.IsType<string>(Assert.Single(column.HeaderStyle.Setters.OfType<Setter>(),
+            setter => setter.Property == ToolTipService.ToolTipProperty).Value);
+
+    [UiFact]
+    public Task MoreRunOptionsShowsADropDownChevronAndOpensItsMenu() =>
+        RunOnStaThreadAsync(async () =>
+        {
+            using var temp = new TempDirectory();
+            var view = new JobsView(new UiLayoutStore(Path.Combine(temp.Root, "layout.json")),
+                (_, _, _) => MessageBoxResult.Cancel);
+            var window = new Window
+            {
+                Content = view, Width = 1200, Height = 800, Opacity = 0, ShowInTaskbar = false, ShowActivated = false
+            };
+            try
+            {
+                window.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var button = Assert.IsType<Button>(view.FindName("JobDetailsMoreButton"));
+                var chevron = Assert.IsType<System.Windows.Shapes.Path>(view.FindName("JobDetailsMoreChevron"));
+                Assert.Contains(chevron, Descendants<System.Windows.Shapes.Path>(button));
+                Assert.True(chevron.IsVisible);
+
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.True(button.ContextMenu.IsOpen);
+                Assert.Same(button, button.ContextMenu.PlacementTarget);
+                Assert.Equal(PlacementMode.Bottom, button.ContextMenu.Placement);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    [UiFact]
+    public async Task SyncPickerHoverEditsOnlyItsPairAndStillOpensWithTheKeyboard()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+
+        await RunOnStaThreadAsync(async () =>
+        {
+            var editor = new ProfileEditorViewModel(client);
+            editor.NewProfile();
+            editor.ProfileDisplayName = "Hover test";
+            SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "OneWayLeftToRight");
+            editor.AddPair();
+            SetPair(editor.FolderPairs[1], Path.Combine(harness.Left, "B"), Path.Combine(harness.Right, "B"), "OneWayLeftToRight");
+            await editor.SaveAsync(ct);
+            var jobs = new JobsListViewModel(client);
+            await jobs.RefreshAsync(ct);
+
+            await CheckSyncPickerAsync(new JobsView { DataContext = jobs }, ct);
+            await CheckSyncPickerAsync(new JobDefinitionEditorView { DataContext = editor }, ct);
+
+            var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync(editor.ProfileName!, ct));
+            Assert.All(saved.FolderPairs, pair => Assert.Equal("OneWayLeftToRight", pair.SyncMode));
+        });
+    }
+
     [UiFact]
     public async Task RecreatedJob_ShowsItsOwnSavedPairsInTheJobsPaneAndEditor()
     {
@@ -212,7 +297,7 @@ public sealed class JobsViewDefinitionTests
         view.Arrange(new Rect(size));
         view.UpdateLayout();
         var grid = Assert.IsType<DataGrid>(view.FindName("FolderPairsGrid"));
-        Assert.DoesNotContain(grid.Columns, column => Equals(column.Header, "Compare"));
+        Assert.DoesNotContain(grid.Columns, column => column.Header is "Compare" or "Removals");
         return grid.Items.Cast<object>().Select(item =>
         {
             var row = Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromItem(item));
@@ -222,9 +307,103 @@ public sealed class JobsViewDefinitionTests
             var direction = Assert.Single(Descendants<ComboBox>(row));
             Assert.Equal(nameof(EditableFolderPair.SyncMode),
                 BindingOperations.GetBinding(direction, ComboBox.SelectedValueProperty)?.Path.Path);
+            Assert.Collection(direction.Items.Cast<object>(),
+                option => AssertDirectionLabel(direction, option, "Mirror left to right"),
+                option => AssertDirectionLabel(direction, option, "Mirror right to left"),
+                option => AssertDirectionLabel(direction, option, "Synchronise"));
+            if (Equals(direction.SelectedValue, "TwoWay"))
+            {
+                var buttonBody = Assert.Single(Descendants<Border>(direction), border => border.Name == "SyncModeButtonBody");
+                var chevron = Assert.Single(Descendants<System.Windows.Shapes.Path>(buttonBody),
+                    path => path.Name == "SyncModeDropDownChevron");
+                Assert.Equal(Color.FromRgb(203, 234, 255), Assert.IsType<SolidColorBrush>(buttonBody.Background).Color);
+                Assert.Equal(direction.ActualWidth, buttonBody.ActualWidth);
+                Assert.True(chevron.ActualWidth > 0);
+            }
             return (left.Text, right.Text, Assert.IsType<string>(direction.SelectedValue));
         }).ToArray();
     }
+
+    private static void AssertDirectionLabel(ComboBox direction, object option, string expected)
+    {
+        var presenter = new ContentPresenter { Content = option, ContentTemplate = direction.ItemTemplate };
+        presenter.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        presenter.Arrange(new Rect(presenter.DesiredSize));
+        var label = Assert.Single(Descendants<TextBlock>(presenter));
+        Assert.Equal(expected, label.Text);
+    }
+
+    private static async Task CheckSyncPickerAsync(UserControl view, CancellationToken ct)
+    {
+        var window = new Window
+        {
+            Content = view, Width = 1200, Height = 800, Opacity = 0, ShowInTaskbar = false
+        };
+        try
+        {
+            window.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var grid = Assert.IsType<DataGrid>(view.FindName("FolderPairsGrid"));
+            var pickers = Descendants<FolderPairSyncPicker>(grid).ToArray();
+            Assert.Equal(2, pickers.Length);
+            var picker = pickers[1];
+            var from = Assert.IsType<EditableFolderPair>(pickers[0].DataContext);
+            var target = Assert.IsType<EditableFolderPair>(picker.DataContext);
+            var popup = Assert.IsType<Popup>(picker.Template.FindName("PART_HoverPopup", picker));
+            var choices = Assert.IsType<StackPanel>(picker.Template.FindName("PART_HoverChoices", picker));
+            var focus = Keyboard.FocusedElement;
+            var originalSelection = grid.SelectedItem;
+
+            RaiseMouse(picker, Mouse.MouseEnterEvent);
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+            Assert.True(popup.IsOpen);
+            Assert.False(picker.IsDropDownOpen);
+            Assert.Same(focus, Keyboard.FocusedElement);
+            Assert.Same(originalSelection, grid.SelectedItem);
+            Assert.Equal("OneWayLeftToRight", target.SyncMode);
+            Assert.Equal(["Mirror left to right", "Mirror right to left", "Synchronise"],
+                choices.Children.OfType<Button>().Select(AutomationProperties.GetName));
+
+            RaiseMouse(picker, Mouse.MouseLeaveEvent);
+            RaiseMouse(popup.Child, Mouse.MouseEnterEvent);
+            await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+            Assert.True(popup.IsOpen);
+            RaiseMouse(popup.Child, Mouse.MouseLeaveEvent);
+            await Task.Delay(TimeSpan.FromMilliseconds(350), ct);
+            Assert.False(popup.IsOpen);
+
+            RaiseMouse(picker, Mouse.MouseEnterEvent);
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+            Assert.IsType<Button>(choices.Children[1]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.False(popup.IsOpen);
+            Assert.Equal("OneWayRightToLeft", target.SyncMode);
+            Assert.Equal("OneWayLeftToRight", from.SyncMode);
+            Assert.True(BindingOperations.IsDataBound(picker, Selector.SelectedValueProperty));
+
+            picker.Focus();
+            var source = PresentationSource.FromVisual(picker)!;
+            picker.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.F4)
+            {
+                RoutedEvent = Keyboard.KeyDownEvent
+            });
+            Assert.True(picker.IsDropDownOpen);
+            Assert.False(popup.IsOpen);
+            picker.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Escape)
+            {
+                RoutedEvent = Keyboard.KeyDownEvent
+            });
+            Assert.False(picker.IsDropDownOpen);
+        }
+        finally
+        {
+            if (view.DataContext is JobsListViewModel jobs)
+                jobs.AbandonInlineDefinitionChanges();
+            window.Close();
+        }
+    }
+
+    private static void RaiseMouse(UIElement element, RoutedEvent routedEvent) =>
+        element.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = routedEvent });
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
     {

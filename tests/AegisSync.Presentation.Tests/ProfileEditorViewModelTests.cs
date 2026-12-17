@@ -10,15 +10,12 @@ public sealed class ProfileEditorViewModelTests
 
         Assert.Collection(
             vm.SyncModeOptions,
-            option => AssertOption(option, "OneWayLeftToRight", "Left to right"),
-            option => AssertOption(option, "OneWayRightToLeft", "Right to left"),
+            option => AssertOption(option, "OneWayLeftToRight", "Mirror left to right"),
+            option => AssertOption(option, "OneWayRightToLeft", "Mirror right to left"),
             option => AssertOption(option, "TwoWay", "Synchronise"));
         var pair = new EditableFolderPair();
-        Assert.Equal("Right-only", pair.RemovalScope);
-        Assert.Contains("right-only", pair.DeletePolicyToolTip);
+        Assert.Equal("Delete", pair.ToDto().DeletePolicy);
         pair.SyncMode = "OneWayRightToLeft";
-        Assert.Equal("Left-only", pair.RemovalScope);
-        Assert.Contains("left-only", pair.DeletePolicyToolTip);
         Assert.Equal("Delete", pair.ToDto().DeletePolicy);
     }
 
@@ -203,7 +200,6 @@ public sealed class ProfileEditorViewModelTests
         var mirror = Pair("backup", @"D:\Backup", @"H:\Backup");
         vm.FolderPairs.Add(mirror);
 
-        Assert.Contains("Review", synchronise.DeletePolicyToolTip);
         await vm.SaveAsync();
 
         Assert.Collection(Assert.Single(client.SaveProfileCalls).Profile.FolderPairs,

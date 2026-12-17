@@ -573,6 +573,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
         var progressGate = new object();
         var endpointProgress = new Dictionary<string, DeepVerificationProgress>(StringComparer.Ordinal);
+        var pairNames = profile.FolderPairs.ToDictionary(pair => pair.Id, pair => pair.DisplayName, StringComparer.Ordinal);
         var progress = new ActionProgress<DeepVerificationProgress>(p =>
         {
             lock (progressGate)
@@ -605,7 +606,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
                         TotalFilesExpected: totalFilesExpected)
                 };
 
-                updated = ApplyDeepVerificationActivity(updated, p);
+                updated = ApplyDeepVerificationActivity(updated, p, pairNames);
                 Save(updated with
                 {
                     Progress = updated.Progress with
@@ -649,9 +650,10 @@ public sealed class WizardTaskService : IWizardTaskActivity
         };
     }
 
-    private WizardTaskDto ApplyDeepVerificationActivity(
+    private static WizardTaskDto ApplyDeepVerificationActivity(
         WizardTaskDto task,
-        DeepVerificationProgress progress)
+        DeepVerificationProgress progress,
+        IReadOnlyDictionary<string, string> pairNames)
     {
         if (progress.Activities is not { Count: > 0 })
             return task;
@@ -661,6 +663,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
         foreach (var item in progress.Activities)
         {
             var existingIndex = activity.FindIndex(existing =>
+                existing.FolderPairId == item.FolderPairId &&
                 string.Equals(existing.RelativePath, item.RelativePath, StringComparison.OrdinalIgnoreCase));
             var existing = existingIndex >= 0 ? activity[existingIndex] : null;
             var completedSides = ParseDeepVerificationSides(existing?.CompletedSides);
@@ -681,7 +684,9 @@ public sealed class WizardTaskService : IWizardTaskActivity
                 displayState,
                 item.Message,
                 item.Side.ToString(),
-                FormatDeepVerificationSides(completedSides));
+                FormatDeepVerificationSides(completedSides),
+                item.FolderPairId,
+                item.FolderPairId is { } pairId ? pairNames.GetValueOrDefault(pairId) : null);
             if (existingIndex >= 0)
                 activity.RemoveAt(existingIndex);
             activity.Add(row);

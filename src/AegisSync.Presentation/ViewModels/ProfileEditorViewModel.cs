@@ -39,9 +39,9 @@ public partial class ProfileEditorViewModel : ObservableObject
 
     public IReadOnlyList<EditorChoiceOption> SyncModeOptions { get; } =
     [
-        new(nameof(SyncMode.OneWayLeftToRight), "Left to right"),
-        new(nameof(SyncMode.OneWayRightToLeft), "Right to left"),
-        new(nameof(SyncMode.TwoWay), "Synchronise")
+        new(nameof(SyncMode.OneWayLeftToRight), SyncDirectionLabels.MirrorLeftToRight),
+        new(nameof(SyncMode.OneWayRightToLeft), SyncDirectionLabels.MirrorRightToLeft),
+        new(nameof(SyncMode.TwoWay), SyncDirectionLabels.Synchronise)
     ];
 
     public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
@@ -551,8 +551,6 @@ public partial class EditableFolderPair : ObservableObject
     [ObservableProperty] private string? _leftEndpointId;
     [ObservableProperty] private string? _rightEndpointId;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(DeletePolicyToolTip))]
-    [NotifyPropertyChangedFor(nameof(RemovalScope))]
     private string _syncMode = "OneWayLeftToRight";
     // Keep the profile contract for other clients. The desktop selects comparison per run.
     [ObservableProperty] private string _compareMode = "Fast";
@@ -560,19 +558,6 @@ public partial class EditableFolderPair : ObservableObject
     [ObservableProperty] private string _conflictPolicy = "LeaveUnresolved";
 
     private bool IsTwoWay => string.Equals(SyncMode, nameof(Domain.SyncMode.TwoWay), StringComparison.OrdinalIgnoreCase);
-    public string RemovalScope => IsTwoWay ? "In Review" :
-        SyncMode == nameof(Domain.SyncMode.OneWayRightToLeft) ? "Left-only" : "Right-only";
-
-    public string DeletePolicyToolTip
-    {
-        get
-        {
-            if (IsTwoWay)
-                return "Review lists and approves removals on either side.";
-
-            return $"Review lists {RemovalScope.ToLowerInvariant()} items for removal. Run applies the approved removals.";
-        }
-    }
 
     public static EditableFolderPair From(FolderPairDto dto) => new()
     {

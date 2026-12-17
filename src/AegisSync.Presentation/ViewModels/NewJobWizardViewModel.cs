@@ -1458,9 +1458,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         var enabled = rows.All(row => supportedPlans.Contains(row.Target.PlanIndex));
         return
         [
-            new(ReviewActionChoice.LeftToRight, "Left to right", enabled),
-            new(ReviewActionChoice.RightToLeft, "Right to left", enabled),
-            new(ReviewActionChoice.TwoWay, "Two-way sync", enabled)
+            new(ReviewActionChoice.LeftToRight, SyncDirectionLabels.MirrorLeftToRight, enabled),
+            new(ReviewActionChoice.RightToLeft, SyncDirectionLabels.MirrorRightToLeft, enabled),
+            new(ReviewActionChoice.TwoWay, SyncDirectionLabels.Synchronise, enabled)
         ];
     }
 

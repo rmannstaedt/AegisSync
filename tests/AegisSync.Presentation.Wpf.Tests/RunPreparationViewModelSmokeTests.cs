@@ -282,7 +282,7 @@ public sealed class RunPreparationViewModelSmokeTests
 
         Assert.Equal("from left", await File.ReadAllTextAsync(Path.Combine(harness.Right, "left.txt"), ct));
         Assert.Equal("from right", await File.ReadAllTextAsync(Path.Combine(harness.Left, "right.txt"), ct));
-        var reportPath = Path.Combine(harness.OrchestratorJobs, run.RunId, "reports", "report.json");
+        var reportPath = Path.Combine(submission.GroupFolder, "pair-001", "reports", "report.json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath, ct));
         Assert.False(string.IsNullOrWhiteSpace(report.RootElement.GetProperty("baselineGeneration").GetString()));
 

@@ -335,6 +335,9 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Equal(destinationChanged ? JobStatus.Failed : JobStatus.Completed, group.Status);
         Assert.Equal(JobStatus.Completed, group.Children[0].Status);
         Assert.Equal(destinationChanged ? JobStatus.Failed : JobStatus.Completed, group.Children[1].Status);
+        Assert.Equal(submitted.GroupFolder, group.GroupFolder);
+        Assert.Equal(Path.Combine(group.GroupFolder, "pair-001"), group.Children[0].JobFolder);
+        Assert.Equal(Path.Combine(group.GroupFolder, "pair-002"), group.Children[1].JobFolder);
 
         foreach (var child in submitted.Children)
         {
@@ -346,6 +349,9 @@ public sealed class OrchestratorDeferredCompletionTests
             using var state = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(job.JobFolder, "current-state.json"), ct));
             Assert.Equal(revision, state.RootElement.GetProperty("completionRevision").GetGuid());
             Assert.Contains(revision.ToString(), await File.ReadAllTextAsync(ReportPath(host, child.RunId, "report.md"), ct));
+            using var markdown = new MemoryStream();
+            await client.DownloadRunMarkdownAsync(child.RunId, markdown, ct);
+            Assert.Contains(revision.ToString(), System.Text.Encoding.UTF8.GetString(markdown.ToArray()));
         }
     }
 
@@ -385,7 +391,9 @@ public sealed class OrchestratorDeferredCompletionTests
     }
 
     private static string ReportPath(OrchestratorHttpHostFixture host, string runId, string name) =>
-        Path.Combine(host.JobsRoot, runId, "reports", name);
+        GroupedRunId.TryParse(runId, out var groupId, out var slot)
+            ? Path.Combine(host.JobsRoot, "_groups", groupId, slot, "reports", name)
+            : Path.Combine(host.JobsRoot, runId, "reports", name);
 
     private static async Task AssertReportAsync(
         OrchestratorHttpHostFixture host, string runId, int finalized, int failed, CancellationToken ct)

@@ -64,9 +64,10 @@ In a managed run, you choose the folder pairs and approve the actions. AegisSync
 independent work across available disks, so a later pair can finish first. See
 [Choosing what to process](docs/PROJECT-GUIDE.md#choosing-what-to-process).
 
-One-way pairs can copy left to right or right to left. **Removals** shows which side can lose
-files. In Review, skip a proposed removal to keep the item in place or choose the opposite arrow
-to copy it back. **Run** in Review approves all included actions. Approved removals can be permanent
+Choose **Mirror left to right** or **Mirror right to left** for a one-way pair. Review lists
+files found only on the receiving side as proposed removals. Skip a removal to keep the item in
+place or choose the opposite arrow to copy it back. **Run** in Review approves all included
+actions. Approved removals can be permanent
 when the receiving endpoint cannot recycle a file. See [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair).
 
 **Upgrading from an earlier beta?** Check every pair before saving. The desktop editor activates

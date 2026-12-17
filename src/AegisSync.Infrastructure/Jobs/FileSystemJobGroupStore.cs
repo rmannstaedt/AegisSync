@@ -3,6 +3,7 @@ namespace AegisSync.Infrastructure;
 // Publishes the group receipt that connects queued children to an approved request.
 public sealed class FileSystemJobGroupStore : IJobGroupStore
 {
+    internal const string DirectoryName = "_groups";
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -16,7 +17,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     public FileSystemJobGroupStore(string jobsRoot, IClock clock)
     {
         _jobsRoot = jobsRoot;
-        _root = Path.Combine(jobsRoot, "_groups");
+        _root = Path.Combine(jobsRoot, DirectoryName);
         _clock = clock;
     }
 

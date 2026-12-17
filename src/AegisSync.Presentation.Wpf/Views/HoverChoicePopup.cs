@@ -1,22 +1,23 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
 // Gives the pointer time to reach the popup without taking focus or capturing the mouse.
-internal sealed class ReviewActionHover
+internal sealed class HoverChoicePopup<TAnchor> where TAnchor : FrameworkElement
 {
     private readonly Popup _popup;
     private readonly Panel _choices;
-    private readonly Func<Button, IReadOnlyList<Button>> _buildChoices;
+    private readonly Func<TAnchor, IReadOnlyList<Button>> _buildChoices;
     private readonly DispatcherTimer _openDelay = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private readonly DispatcherTimer _closeDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private Button? _anchor;
+    private TAnchor? _anchor;
     private Window? _window;
 
-    public ReviewActionHover(Popup popup, Panel choices, Func<Button, IReadOnlyList<Button>> buildChoices)
+    public HoverChoicePopup(Popup popup, Panel choices, Func<TAnchor, IReadOnlyList<Button>> buildChoices)
     {
         _popup = popup;
         _choices = choices;
@@ -33,7 +34,7 @@ internal sealed class ReviewActionHover
 
     public bool IsOpen => _popup.IsOpen;
 
-    public void EnterAnchor(Button anchor)
+    public void EnterAnchor(TAnchor anchor)
     {
         if (ReferenceEquals(_anchor, anchor))
         {
@@ -49,13 +50,17 @@ internal sealed class ReviewActionHover
         anchor.Unloaded += OnAnchorUnloaded;
         anchor.DataContextChanged += OnAnchorChanged;
         anchor.IsEnabledChanged += OnAnchorChanged;
+        anchor.IsVisibleChanged += OnAnchorChanged;
         _window = Window.GetWindow(anchor);
         if (_window is not null)
+        {
             _window.Deactivated += OnWindowDeactivated;
+            _window.PreviewKeyDown += OnWindowPreviewKeyDown;
+        }
         _openDelay.Start();
     }
 
-    public void LeaveAnchor(Button anchor)
+    public void LeaveAnchor(TAnchor anchor)
     {
         if (!ReferenceEquals(_anchor, anchor))
             return;
@@ -74,11 +79,13 @@ internal sealed class ReviewActionHover
             _anchor.Unloaded -= OnAnchorUnloaded;
             _anchor.DataContextChanged -= OnAnchorChanged;
             _anchor.IsEnabledChanged -= OnAnchorChanged;
+            _anchor.IsVisibleChanged -= OnAnchorChanged;
             _anchor = null;
         }
         if (_window is not null)
         {
             _window.Deactivated -= OnWindowDeactivated;
+            _window.PreviewKeyDown -= OnWindowPreviewKeyDown;
             _window = null;
         }
 
@@ -114,4 +121,15 @@ internal sealed class ReviewActionHover
     private void OnAnchorUnloaded(object sender, RoutedEventArgs e) => Close();
     private void OnAnchorChanged(object sender, DependencyPropertyChangedEventArgs e) => Close();
     private void OnWindowDeactivated(object? sender, EventArgs e) => Close();
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return;
+
+        var wasOpen = IsOpen;
+        Close();
+        if (wasOpen)
+            e.Handled = true;
+    }
 }
