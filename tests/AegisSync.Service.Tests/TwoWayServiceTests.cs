@@ -1391,6 +1391,11 @@ public sealed class TwoWayServiceTests
 
         var result = await RunAsync(host, client, pair, plan, ct);
         Assert.Equal("Failed", result.GetProperty("terminalStatus").GetString());
+        var failedRun = result.GetProperty("runId").GetString()!;
+        var queue = new FileSubmitQueue(host.SubmitFolder);
+        while (queue.HasPendingSubmission(failedRun)) await Task.Delay(20, ct);
+        Assert.False(queue.HasFailedSubmission(failedRun));
+        Assert.Null(await new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()).ReadFailureAsync(failedRun, ct));
         Assert.Null(result.GetProperty("baselineGeneration").GetString());
         var head = Assert.Single(Directory.GetFiles(host.JobsRoot, "current.json", SearchOption.AllDirectories));
         Assert.Contains(generation, await File.ReadAllTextAsync(head, ct));

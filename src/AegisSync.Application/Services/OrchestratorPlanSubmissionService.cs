@@ -60,17 +60,17 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (InvalidDataException ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Submitted run id is unsafe: {ex.Message}");
         }
 
         const string expired = "The automatic recovery window for this interrupted submission has closed. Prepare and review again.";
         if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, expired);
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, expired);
 
         if (string.IsNullOrWhiteSpace(request.PlanRevision))
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId, "This submission has no bound plan approval. Prepare and review the plan again.");
 
         SyncPlan plan;
@@ -84,11 +84,11 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (FileBusyException ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
         }
         catch (Exception ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Could not read submitted plan: {ex.Message}");
         }
@@ -98,11 +98,11 @@ public sealed class OrchestratorPlanSubmissionService
             request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
             endpointExecution: true);
         if (admission is not null && admission.Code != "suspicious-plan")
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, admission.Message);
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, admission.Message);
 
         if (plan.SyncMode.IsOneWay() && (plan.Actions.Any(MirrorActions.IsApproved) ||
             plan.ReviewedDeletePolicy == DeletePolicy.Delete) && string.IsNullOrWhiteSpace(request.GroupId))
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, "Mirror requires committed saved-job Review admission.");
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, "Mirror requires committed saved-job Review admission.");
 
         plan = plan with { RunIdCandidate = request.RunId };
         if (admission is not null)
@@ -128,7 +128,7 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException or NotSupportedException or OverflowException)
         {
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, $"Invalid storage evidence: {ex.Message}");
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, $"Invalid storage evidence: {ex.Message}");
         }
         if (storage is not null)
         {
@@ -152,12 +152,12 @@ public sealed class OrchestratorPlanSubmissionService
                 if (plan.SyncMode == SyncMode.TwoWay)
                 {
                     if (_twoWayReview is null || string.IsNullOrWhiteSpace(request.GroupId))
-                        return OrchestratorPlanSubmissionResult.Failure(request.RunId, "A two-way run requires committed Review admission.");
+                        return OrchestratorPlanSubmissionResult.Rejected(request.RunId, "A two-way run requires committed Review admission.");
                     // A previously active run could settle while capacity and reservations were being checked.
                     await _twoWayReview.ValidateForAdmissionAsync(plan, request.JobDefinitionName, request.FolderPairId, cancellationToken);
                 }
                 if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
-                    return OrchestratorPlanSubmissionResult.Failure(request.RunId, expired);
+                    return OrchestratorPlanSubmissionResult.Rejected(request.RunId, expired);
                 job = await _jobStore.CreateJobAsync(
                     plan,
                     profileId: request.JobDefinitionName,
@@ -176,11 +176,11 @@ public sealed class OrchestratorPlanSubmissionService
         catch (FileBusyException ex) when (job is null)
         {
             // The gate is released. Recheck all admission conditions on the next attempt.
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
         }
-        catch (Exception ex)
+        catch (Exception ex) when (job is null)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Could not create submitted job artifact: {ex.Message}");
         }
@@ -251,12 +251,7 @@ public sealed class OrchestratorPlanSubmissionService
             if (report is null)
                 return await WriteInterimAsync(job, "Work still lacks terminal evidence.", ct);
 
-            if (report.TerminalStatus == JobStatus.Unverified)
-                return OrchestratorPlanSubmissionResult.Failure(job.RunId,
-                    report.UnverifiedReason ?? "Finished (unverified).", job.JobFolder);
-            return requestedStatus == JobStatus.Failed || job.Plan.SyncMode == SyncMode.TwoWay && report.TerminalStatus == JobStatus.Failed
-                ? OrchestratorPlanSubmissionResult.Failure(job.RunId, report.BaselineFailure ?? message ?? "An approved two-way action failed.", job.JobFolder)
-                : OrchestratorPlanSubmissionResult.Success(job, report);
+            return OrchestratorPlanSubmissionResult.Published(job, report, message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -294,7 +289,7 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (Exception ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId, $"{message} Could not create a failed job artifact: {ex.Message}");
         }
 

@@ -12,6 +12,7 @@ public sealed class JobAdmissionException(
     public string? PlanPath { get; } = planPath;
     public object? Findings { get; } = findings;
     public bool IsConflict { get; } = isConflict;
+    public string? RejectedAdmission { get; internal set; }
 }
 
 // Checks exact reviewed revisions and commits the queue receipt that authorizes child submissions.
@@ -41,41 +42,60 @@ public sealed class JobAdmissionService(
         (await jobs.ReservationProbe.InspectActiveJobsAsync(ct)).FirstOrDefault(j => j.Owner == JobOwner.Orchestrator)?.RunId;
 
     public bool IsRetryingAdmission(Guid requestId, bool group) =>
-        _recordWait.IsRetrying((group ? "group-" : JobGroupRecord.SingleSubmissionPrefix) + requestId.ToString("N"));
+        _recordWait.IsRetrying(new SubmissionIdentity(requestId, group).AdmissionId);
 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct, ReviewDesktop? desktop = null)
     {
         var plan = new SubmitGroupPlanDto(request.PlanPath, request.FolderPairId, DisplayName: null,
             request.SafetyOverrideApproved, request.JobDefinitionName, request.JobName, request.PlanRevision,
             request.SafetyAssessmentRevision);
-        var receipt = await SubmitPlansAsync([plan], request.RequestId, JobGroupRecord.SingleSubmissionPrefix, desktop, ct);
+        var receipt = await SubmitPlansAsync([plan], new(request.RequestId, false), desktop, ct);
         return receipt.Children.Single();
     }
 
     // The request identity lets a client recover the committed receipt after losing its response.
     public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct, ReviewDesktop? desktop = null) =>
-        SubmitPlansAsync(request.Plans, request.RequestId, "group-", desktop, ct);
+        SubmitPlansAsync(request.Plans, new(request.RequestId, true), desktop, ct);
 
     private async Task<SubmitGroupResultDto> SubmitPlansAsync(
-        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix, ReviewDesktop? desktop, CancellationToken ct)
+        IReadOnlyList<SubmitGroupPlanDto> items, SubmissionIdentity identity, ReviewDesktop? desktop, CancellationToken ct)
     {
-        if (requestId == Guid.Empty)
+        if (identity.RequestId == Guid.Empty)
             throw new JobAdmissionException("request-id-required", "Submission requires a stable request ID.");
         if (items is not { Count: > 0 } || items.Any(plan => plan is null))
             throw new JobAdmissionException("plans-required", "Submission requires at least one plan.");
 
-        var groupId = $"{admissionPrefix}{requestId:N}";
+        var groupId = identity.AdmissionId;
         var fingerprint = PlanRevision.ComputeGroupAdmission(items);
+        return await _recordWait.ShareAsync(groupId, fingerprint,
+            () => AdmitOnceAsync(items, identity, fingerprint, desktop, ct), ct);
+    }
+
+    private async Task<SubmitGroupResultDto> AdmitOnceAsync(IReadOnlyList<SubmitGroupPlanDto> items,
+        SubmissionIdentity identity, string fingerprint, ReviewDesktop? desktop, CancellationToken ct)
+    {
+        var groupId = identity.AdmissionId;
         var setupRevision = await gate.ReadRevisionAsync(ct);
         var minutes = (recovery?.GetRunTiming().Waits ?? WaitLimits.Defaults).JobRecordMinutes;
-        return await _recordWait.RunAsync(groupId, fingerprint, minutes, reserve =>
-            TrySubmitAsync(items, requestId, admissionPrefix, groupId, fingerprint, setupRevision, reserve, desktop, ct), ct);
+        try
+        {
+            return await _recordWait.RunAsync(groupId, fingerprint, minutes, reserve =>
+                TrySubmitAsync(items, identity, fingerprint, setupRevision, reserve, desktop, ct), ct);
+        }
+        catch (JobAdmissionException rejection) when (rejection.Code != "request-content-changed")
+        {
+            // A committed receipt always wins. Unknown storage outcomes never release a pending ID.
+            if (await FindMatchingAdmissionAsync(groupId, fingerprint, ct) is { IsCommitted: true } committed)
+                return Receipt(committed.Group);
+            rejection.RejectedAdmission = groupId;
+            throw;
+        }
     }
 
     private async Task<SubmitGroupResultDto> TrySubmitAsync(
-        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix,
-        string groupId, string fingerprint, Guid setupRevision, Action reserve, ReviewDesktop? desktop, CancellationToken ct)
+        IReadOnlyList<SubmitGroupPlanDto> items, SubmissionIdentity identity, string fingerprint, Guid setupRevision, Action reserve, ReviewDesktop? desktop, CancellationToken ct)
     {
+        var groupId = identity.AdmissionId;
         var previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
@@ -89,9 +109,7 @@ public sealed class JobAdmissionService(
             var assessment = item.SafetyOverrideApproved ? item.SafetyAssessmentRevision : null;
             var plan = await ReadApprovedAsync(item.PlanPath, item.PlanRevision, assessment, ct);
             plans.Add(plan);
-            var runId = admissionPrefix == JobGroupRecord.SingleSubmissionPrefix
-                ? PlanRevision.GroupChildRunId(groupId, index)
-                : GroupedRunId.Create(requestId, index);
+            var runId = identity.ChildRunId(index);
             children.Add(new JobGroupChildRecord(
                 runId, queue.ApprovedPlanPath(runId), item.FolderPairId, item.DisplayName,
                 item.JobDefinitionName, item.JobName, item.PlanRevision!, assessment,

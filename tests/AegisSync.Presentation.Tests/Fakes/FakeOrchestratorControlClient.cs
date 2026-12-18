@@ -161,10 +161,12 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     }
 
     public bool DropNextSingleReply { get; set; }
+    public Func<SubmissionIdentity, Exception>? RefuseRun { get; set; }
 
     public Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
         Submissions.Add(request);
+        if (RefuseRun is { } reject) throw reject(new(request.RequestId, false));
         if (DropNextSingleReply)
         {
             DropNextSingleReply = false;
@@ -177,6 +179,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
         GroupSubmissions.Add(request);
+        if (RefuseRun is { } reject) throw reject(new(request.RequestId, true));
         if (DropNextGroupReply)
         {
             DropNextGroupReply = false;

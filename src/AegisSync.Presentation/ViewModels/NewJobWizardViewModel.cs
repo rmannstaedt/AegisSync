@@ -475,13 +475,15 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
-        if (_closingReview || _refreshRequired || IsPreparingPlanReview || HasUnsettledTwoWayReview || IsSubmitting || _definitionSubmitted)
-            return;
-        NormalizeSubmitPathInputs();
-        JobName = CleanJobName(JobName);
-
-        if ((_reviewedPlans.Count == 0 && !PlanReviewStep.HasPlan && string.IsNullOrWhiteSpace(PlanPath)) ||
-            string.IsNullOrWhiteSpace(JobName)) return;
+        if (_closingReview || _refreshRequired || IsPreparingPlanReview || IsSubmitting || _definitionSubmitted) return;
+        if (_pendingSubmission is null)
+        {
+            if (HasUnsettledTwoWayReview) return;
+            NormalizeSubmitPathInputs();
+            JobName = CleanJobName(JobName);
+            if ((_reviewedPlans.Count == 0 && !PlanReviewStep.HasPlan && string.IsNullOrWhiteSpace(PlanPath)) ||
+                string.IsNullOrWhiteSpace(JobName)) return;
+        }
 
         var revision = _draftRevision;
         IsSubmitting = true;
@@ -525,10 +527,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             if (revision != _draftRevision)
                 return;
-            var message = _pendingSubmission is null
-                ? $"Run was not sent. Check the Orchestrator and click Run again. {ex.Message}"
-                : (_pendingSubmission.IsSingle ? "Could not confirm submission." : "Could not confirm group submission.") +
-                  $" Check the Orchestrator and click Run again to check the same request ({_pendingSubmission.Request.RequestId:D}). {ex.Message}";
+            var message = SubmissionFailureMessage(ex);
             SetSubmitMessage(message, SubmitMessagePresentation.Failure);
             AppendWizardStatus(SubmitMessage);
         }
@@ -539,17 +538,31 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
+    private string SubmissionFailureMessage(Exception error)
+    {
+        if (_definitionSubmitted)
+            return $"Run was accepted. Could not display its status. Check Jobs. {error.Message}";
+        if (_pendingSubmission is not { } pending)
+            return $"Run was not sent. Check the Orchestrator and click Run again. {error.Message}";
+        if (SubmissionRejection.Confirmed(error, new(pending.Request.RequestId, !pending.IsSingle)))
+        {
+            _pendingSubmission = null;
+            return $"Run was rejected. Check your choices or select Refresh. {error.Message}";
+        }
+        var result = pending.IsSingle ? "Could not confirm submission." : "Could not confirm group submission.";
+        return $"{result} Check the Orchestrator and click Run again to check the same request ({pending.Request.RequestId:D}). {error.Message}";
+    }
+
     private async Task<SubmittedReview?> QueueReviewedRunAsync(long revision, CancellationToken ct)
     {
+        if (_pendingSubmission is { } pending)
+            return await SubmitPendingRunAsync(pending, ct);
+
         var approvals = PlanReviewStep.ToApprovalRequests();
         var reviewedSafety = CurrentStep == WizardStep.PlanReview
             ? PlanReviewStep.ReviewedSafetyAssessments
             : null;
 
-        if (_pendingSubmission is { } pending && MatchesReview(pending, approvals, reviewedSafety))
-            return await SubmitPendingRunAsync(pending, ct);
-
-        _pendingSubmission = null;
         await RefreshDestinationSpaceBlockAsync(ct);
         if (revision != _draftRevision)
             return null;
@@ -617,51 +630,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     private async Task<SubmittedReview> QueueSubmissionAsync(
         IReadOnlyList<SubmitGroupPlanDto> plans, IReadOnlyList<int> pairIndexes, bool isSingle, CancellationToken ct)
     {
-        var submission = new PendingRunSubmission(
-            new SubmitGroupDto(plans, Guid.NewGuid()),
-            pairIndexes,
-            PlanReviewStep.ToApprovalRequests(),
-            CurrentStep == WizardStep.PlanReview
-                ? PlanReviewStep.ReviewedSafetyAssessments.ToDictionary(
-                    entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase)
-                : null, isSingle);
+        var submission = new PendingRunSubmission(new SubmitGroupDto(plans, Guid.NewGuid()), pairIndexes, isSingle);
         _pendingSubmission = submission;
         return await SubmitPendingRunAsync(submission, ct);
-    }
-
-    private bool MatchesReview(
-        PendingRunSubmission pending,
-        IReadOnlyList<PlanApprovalRequestDto> approvals,
-        IReadOnlyDictionary<string, string>? safety)
-    {
-        var firstPlan = pending.Request.Plans[0];
-        if (firstPlan.JobDefinitionName != _currentJobDefinitionName || firstPlan.JobName != JobName ||
-            pending.Approvals.Count != approvals.Count ||
-            (pending.Safety?.Count ?? 0) != (safety?.Count ?? 0))
-            return false;
-        if (pending.IsSingle && approvals.Count == 0 &&
-            !string.Equals(PlanPath, firstPlan.PlanPath, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        for (var index = 0; index < approvals.Count; index++)
-        {
-            var previous = pending.Approvals[index];
-            var current = approvals[index];
-            if (previous.PlanPath != current.PlanPath || previous.PlanRevision != current.PlanRevision ||
-                !previous.Actions.SequenceEqual(current.Actions))
-                return false;
-        }
-
-        for (var index = 0; index < pending.PairIndexes.Count; index++)
-        {
-            var pair = _jobPairs.ElementAtOrDefault(pending.PairIndexes[index]);
-            var plan = pending.Request.Plans[index];
-            if ((!pending.IsSingle || plan.FolderPairId is not null) &&
-                (pair?.Id != plan.FolderPairId || pair?.DisplayName != plan.DisplayName))
-                return false;
-        }
-
-        return pending.Safety is null || pending.Safety.All(entry => safety?.GetValueOrDefault(entry.Key) == entry.Value);
     }
 
     private async Task<SubmittedReview> SubmitPendingRunAsync(PendingRunSubmission pending, CancellationToken ct)
@@ -689,8 +660,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     private sealed record PendingRunSubmission(
         SubmitGroupDto Request,
         IReadOnlyList<int> PairIndexes,
-        IReadOnlyList<PlanApprovalRequestDto> Approvals,
-        IReadOnlyDictionary<string, string>? Safety,
         bool IsSingle);
 
     // Keeps submitted review information together while new job wizard view model processes it.
@@ -906,16 +875,17 @@ public partial class NewJobWizardViewModel : ObservableObject
         _ => false
     };
 
-    public bool CanSubmit => !_definitionSubmitted && !_closingReview && !_refreshRequired
-        && (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
+    public bool CanSubmit => !_definitionSubmitted && !_closingReview && !_refreshRequired && !IsSubmitting &&
+        (_pendingSubmission is not null || CanSubmitDraft);
+
+    private bool CanSubmitDraft => (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
         && !IsPreparingPlanReview
         && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
         && HasActionsReadyToSubmit
         && !HasUnsettledTwoWayReview
         && (!PlanReviewStep.HasExecutionBlock || _canRetrySpaceCheck)
         && !PlanReviewStep.IsCheckingExecutionSafety
-        && !string.IsNullOrWhiteSpace(JobName)
-        && !IsSubmitting;
+        && !string.IsNullOrWhiteSpace(JobName);
 
     private bool HasReviewedPlansToSubmit => _reviewedPlans.Any(source => IsSubmittable(source.Plan));
     private static bool IsSubmittable(PlanResultDto plan) => plan.TotalActions > 0 || plan.SyncMode == nameof(SyncMode.TwoWay);

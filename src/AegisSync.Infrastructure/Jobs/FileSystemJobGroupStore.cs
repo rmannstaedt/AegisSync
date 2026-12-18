@@ -24,10 +24,12 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     public async Task<JobGroupAdmission?> FindAdmissionAsync(string groupId, CancellationToken cancellationToken = default)
     {
         var folder = GroupFolder(groupId);
+        if (!MaintenanceRecords.Exists(_root, directory: true) || !MaintenanceRecords.Exists(folder, directory: true))
+            return null;
         foreach (var (name, committed) in new[] { ("group.json", true), ("group.preparing.json", false) })
         {
             var path = Path.Combine(folder, name);
-            if (File.Exists(path))
+            if (MaintenanceRecords.Exists(path))
                 return new JobGroupAdmission(await ReadAsync(folder, path, cancellationToken), committed);
         }
 

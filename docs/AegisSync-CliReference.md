@@ -236,12 +236,19 @@ aegissync submit --plan <plan.json> --orchestrator-url aegissync://localhost:944
 | `--orchestrator-url` | no | Selects the authorized local Orchestrator pipe. |
 | `--request-id` | no | Sets the request GUID for a pipe submission. Reuse it with the same reviewed plan to recover a lost response. |
 
+A pipe submission with a missing, unreadable or mismatched receipt returns `1`. Standard error
+includes the exact `--request-id` to retry with the same plan, even when the CLI generated it.
+A confirmed rejection also returns `1` and explains why the plan needs attention. A timeout
+after sending the request leaves its outcome unknown. Retrying under a new ID can start a
+second job.
+
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
 Failed claims are archived under `failed-submissions/<runId>/` in the submit folder. The
 Orchestrator retains the reason under `_groups/.failed-submissions/` in the jobs root so
-clearing the submit queue alone does not erase the Jobs record.
+clearing the submit queue alone does not erase the Jobs record. A job that has already started reports any
+failed actions in its own report. Publishing that report releases the queue claim even for a failed job.
 
 The reviewed plan defines which actions are included. The services determine processing order
 and can run independent work concurrently across storage volumes.

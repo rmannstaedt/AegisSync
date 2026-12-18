@@ -4,7 +4,7 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 10](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-10--give-preparation-records-an-explicit-lifetime)
+Resume [Stage 11](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-11--preserve-submission-identity-and-separate-claim-outcomes)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
@@ -14,7 +14,8 @@ Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f
 Stage 7 closed H6, M8 in `cbb6846b`.
 Stage 8 closed M9, M14 in `4c95753f`.
 Stage 9 closed H5, M13 in `0dd6d29b`.
-Verify preparation inventory and safe reclamation. Preserve the
+Stage 10 closed H7, H8, M6 in `0686c603`.
+Check rejection and retry with exactly the same submission, then verify claim and report outcomes. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)

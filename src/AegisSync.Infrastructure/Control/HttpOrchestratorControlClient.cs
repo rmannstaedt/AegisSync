@@ -14,8 +14,8 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    // Missing counts must never deserialize to an idle maintenance snapshot.
-    private static readonly JsonSerializerOptions MaintenanceJson = new(JsonOptions)
+    // Maintenance snapshots and admission receipts must be complete and unambiguous.
+    private static readonly JsonSerializerOptions StrictJson = new(JsonOptions)
     {
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
@@ -70,7 +70,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
     {
         using var response = await GetAsync("maintenance/check", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<MaintenanceCheck>(MaintenanceJson, cancellationToken)
+        return await response.Content.ReadFromJsonAsync<MaintenanceCheck>(StrictJson, cancellationToken)
             ?? throw new InvalidDataException("Missing maintenance check.");
     }
 
@@ -184,15 +184,21 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
         using var response = await SubmitRequestAsync("jobs/submit", request, request.RequestId, cancellationToken);
-        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<SubmitResultDto>(JsonOptions, cancellationToken))!;
+        var identity = new SubmissionIdentity(request.RequestId, false);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken, identity);
+        var receipt = await response.Content.ReadFromJsonAsync<SubmitResultDto>(StrictJson, cancellationToken);
+        identity.RequireReceipt(receipt);
+        return receipt!;
     }
 
     public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
         using var response = await SubmitRequestAsync("job-groups/submit", request, request.RequestId, cancellationToken);
-        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(JsonOptions, cancellationToken))!;
+        var identity = new SubmissionIdentity(request.RequestId, true);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken, identity);
+        var receipt = await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(StrictJson, cancellationToken);
+        identity.RequireGroupReceipt(receipt, request.Plans.Count);
+        return receipt!;
     }
 
     public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -617,7 +623,8 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         }
     }
 
-    private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken,
+        SubmissionIdentity? submission = null)
     {
         if (response.IsSuccessStatusCode)
             return;
@@ -631,7 +638,25 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
             ? $"HTTP {(int)response.StatusCode} ({reason})."
             : $"HTTP {(int)response.StatusCode} ({reason}): {detail}";
 
-        throw new HttpRequestException(message, null, response.StatusCode);
+        var rejection = submission is { } id && response.StatusCode is
+            System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.BadRequest
+            ? ReadRejection(body, id) : null;
+        throw new HttpRequestException(message, rejection, response.StatusCode);
+    }
+
+    private sealed record AdmissionError(string Error, string Detail, string RejectedAdmission);
+
+    private static SubmissionRejection? ReadRejection(string body, SubmissionIdentity identity)
+    {
+        try
+        {
+            var refusal = JsonSerializer.Deserialize<AdmissionError>(body, StrictJson);
+            if (refusal?.RejectedAdmission == identity.AdmissionId && !string.IsNullOrWhiteSpace(refusal.Error) &&
+                !string.IsNullOrWhiteSpace(refusal.Detail) && refusal.Error is not ("request-content-changed" or "submit-write-failed"))
+                return new(identity, refusal.Error, refusal.Detail);
+        }
+        catch (JsonException) { } // Malformed errors leave admission uncertain.
+        return null;
     }
 
     private static string? FormatErrorDetail(string body)

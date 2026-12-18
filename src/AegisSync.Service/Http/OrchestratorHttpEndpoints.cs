@@ -472,6 +472,7 @@ public static class OrchestratorHttpEndpoints
             var error = new
             {
                 error = ex.Code,
+                rejectedAdmission = ex.RejectedAdmission,
                 planPath = ex.PlanPath,
                 detail = ex.Message,
                 findings = ex.Findings

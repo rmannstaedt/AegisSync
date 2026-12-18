@@ -23,7 +23,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             SafetyOverrideApproved = true
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains(expectedMessage, result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Null(store.CreatedJob);
     }
@@ -45,7 +46,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 new PlanSafetyAssessment(true, [new PlanSafetyFinding("earlier-warning", "Earlier warning", 1, null)]))
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains("safety findings changed", result.Message);
         Assert.Null(store.CreatedJob);
     }
@@ -69,7 +71,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             PlanRevision = PlanRevision.Compute(plan)
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains(expectedMessage, result.Message);
         Assert.Null(store.CreatedJob);
     }
@@ -84,7 +87,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         var result = await service.ProcessAsync(
             new OrchestratorPlanSubmissionRequest { RunId = "run-1", PlanPath = "plan.json", PlanRevision = PlanRevision.Compute(Plan()) });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("", executor.EndpointRootArgument);
         Assert.NotNull(store.CreatedJob);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
@@ -107,7 +111,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal(plan.RunIdCandidate, result.RunId);
         Assert.Equal("", executor.EndpointRootArgument);
         Assert.NotNull(store.CreatedJob);
@@ -133,7 +138,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Equal(1, result.Summary?.Skipped);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
     }
@@ -161,7 +167,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal(1, result.Summary?.Skipped);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
     }
@@ -182,7 +189,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("submit-run", result.RunId);
         Assert.Equal("submit-run", store.CreatedJob?.Plan.RunIdCandidate);
     }
@@ -205,7 +213,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "pair-photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("photos", store.CreatedJob?.Metadata.ProfileId);
         Assert.Equal("Photos", store.CreatedJob?.Metadata.DisplayName);
         Assert.Equal("pair-photos", store.CreatedJob?.Metadata.FolderPairId);
@@ -235,7 +244,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         var observation = Assert.Single(history.Observations);
         Assert.Equal("backup", observation.Key.ProfileId);
         Assert.Equal("photos", observation.Key.FolderPairId);
@@ -265,7 +275,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
     }
 
@@ -291,7 +302,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Empty(history.Observations);
     }
 
@@ -325,7 +337,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Contains("suspicious-batch", result.Message);
         Assert.NotNull(result.JobFolder);
         Assert.NotNull(store.CreatedJob);
@@ -372,7 +385,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Contains("Destination-space safety", result.Message);
         Assert.NotNull(result.JobFolder);
         Assert.NotNull(store.CreatedJob);
@@ -396,7 +410,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.NotNull(executor.DispatchPreconditions);
         Assert.True(executor.DispatchPreconditions.DestinationSpaceProofSatisfied);
         Assert.True(executor.DispatchPreconditions.PlanSafetyProofSatisfied);
@@ -421,7 +436,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         var proof = Assert.Single(store.DispatchProofs);
         Assert.Equal("submission-run-durable-proof", proof.ProofId);
         Assert.Equal(Now, proof.CreatedAt);
@@ -446,7 +462,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Null(result.JobFolder);
         Assert.Null(store.CreatedJob);
         Assert.Contains("Could not read submitted plan", result.Message);
@@ -467,7 +484,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Null(result.JobFolder);
         Assert.Null(store.CreatedJob);
         Assert.Contains("unsafe", result.Message);
@@ -504,7 +522,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SafetyAssessmentRevision = PlanRevision.ComputeSafetyAssessment(new SuspiciousBatchPlanSafetyGuard().Assess(plan))
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.NotNull(store.CreatedJob);
     }
 
@@ -565,7 +584,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.NotNull(result.JobFolder);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Failed);
@@ -595,7 +615,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.NotNull(result.JobFolder);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
@@ -624,7 +645,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.TrackRunning, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Equal([JobStatus.Running], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
         Assert.DoesNotContain(((FakeActionEventLog)store.CreatedJob!.EventLog).Events, e =>

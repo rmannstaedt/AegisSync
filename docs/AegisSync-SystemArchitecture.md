@@ -276,6 +276,16 @@ with `PROFILE_SCHEMA_UNSUPPORTED`. The repository checks the version on direct w
 as well. The original bytes, revision and listing survive a rejected edit. A busy
 definition returns HTTP 503 with `file-busy` instead of disappearing from a listing.
 
+A successful `POST /jobs/submit` or `POST /job-groups/submit` returns the durable receipt.
+The client checks the request identity and every child in submission order. A pre-commit
+refusal returns HTTP 400 or 409 with `error`, `detail` and `rejectedAdmission` matching
+`single-{requestId:N}` or `group-{requestId:N}`. The server shares one result across matching attempts
+in flight and rechecks the durable receipt before issuing this refusal. A status code alone, a reused
+ID with changed content, a failed write or a malformed response cannot prove rejection.
+After uncertainty the caller retries the same request. Admission checks existing receipts
+before reading temporary plans. The queue releases a durable terminal job even when its
+report records failure. Only requests that failed to become jobs go to failed submissions.
+
 For a delayed submission the local client can query
 `GET /jobs/submit/{requestId}/waiting` or `GET /job-groups/submit/{requestId}/waiting`.
 A boolean true means that the matching admission owner has retried a busy

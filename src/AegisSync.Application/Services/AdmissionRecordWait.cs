@@ -11,6 +11,45 @@ internal sealed class AdmissionRecordWait
     private string? _fingerprint;
     private int _waiters;
     private long? _lastRetry;
+    private readonly Dictionary<string, Attempt> _attempts = new(StringComparer.Ordinal);
+
+    // Identical requests in flight must observe the same decision. A waiting caller can
+    // disconnect independently, but cannot trigger a second attempt after a refusal.
+    internal async Task<SubmitGroupResultDto> ShareAsync(string id, string fingerprint,
+        Func<Task<SubmitGroupResultDto>> admit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        Attempt attempt;
+        bool owner;
+        lock (_sync)
+        {
+            owner = !_attempts.TryGetValue(id, out var current);
+            if (current is not null && current.Fingerprint != fingerprint)
+                throw new JobAdmissionException("request-content-changed",
+                    "This request ID is processing different content.", isConflict: true);
+            attempt = current ?? (_attempts[id] = new Attempt(fingerprint));
+        }
+        if (!owner) return await attempt.Result.Task.WaitAsync(ct);
+        try
+        {
+            attempt.Result.SetResult(await admit());
+        }
+        catch (OperationCanceledException ex) { attempt.Result.SetCanceled(ex.CancellationToken); }
+        catch (Exception ex) { attempt.Result.SetException(ex); }
+        finally
+        {
+            lock (_sync) _attempts.Remove(id);
+        }
+        return await attempt.Result.Task;
+    }
+
+    // One result belongs to one exact request during an in-flight admission.
+    private sealed class Attempt(string fingerprint)
+    {
+        internal string Fingerprint { get; } = fingerprint;
+        internal TaskCompletionSource<SubmitGroupResultDto> Result { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     // This is a transport liveness hint. Only a durable receipt proves admission.
     internal bool IsRetrying(string groupId)

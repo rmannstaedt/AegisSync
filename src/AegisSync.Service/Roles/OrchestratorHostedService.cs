@@ -264,21 +264,11 @@ public sealed class OrchestratorHostedService : BackgroundService
             }
             await using var lease = await _workGate.EnterAsync(ct);
 
-            if (!result.Succeeded)
+            if (result.Disposition == SubmissionClaimDisposition.ArchiveRejected)
             {
-                Console.Error.WriteLine($"[orchestrator] Submit failed: runId={result.RunId} {result.Message}");
-                if (string.IsNullOrWhiteSpace(result.JobFolder))
-                {
-                    var failureFolder = await _submitQueue.FailAsync(
-                        claim,
-                        result.Message ?? "Submit failed before a durable job artifact could be created.",
-                        ct);
-                    Console.Error.WriteLine($"[orchestrator] Moved failed submit claim to failed submissions: {failureFolder}");
-                }
-                else
-                {
-                    _submitQueue.Complete(claim);
-                }
+                var failureFolder = await _submitQueue.FailAsync(
+                    claim, result.Message ?? "No durable job was created.", ct);
+                Console.Error.WriteLine($"[orchestrator] Submission rejected: runId={result.RunId} {result.Message} {failureFolder}");
                 return;
             }
 
@@ -290,7 +280,7 @@ public sealed class OrchestratorHostedService : BackgroundService
             else
             {
                 Console.WriteLine(
-                    $"[orchestrator] Job complete: runId={result.RunId} " +
+                    $"[orchestrator] Job {result.TerminalStatus}: runId={result.RunId} " +
                     $"finalized={result.Summary?.Finalized ?? 0} " +
                     $"failed={result.Summary?.Failed ?? 0} " +
                     $"verif.fail={result.Summary?.VerificationFailed ?? 0}");

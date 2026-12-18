@@ -291,6 +291,8 @@ crash the next attempt must prepare again. A failed control request or Orchestra
 an existing desktop's Review available for retry. If the destination-space check cannot reach
 the service, explain why Run was not sent. Clicking Run again must repeat that check. If the
 service may already have accepted the request, use the same request ID to retrieve its receipt.
+After an explicit rejection of this request, explain the reason and allow corrections or
+Refresh. Until the outcome is known, Run retries the original request and edits stay disabled.
 Never admit another run merely because a reply was lost. If any earlier job's status cannot be
 established, keep the current Review and its choices. Block new preparation, Refresh and Run
 until the Orchestrator can establish that no job is active. The primary

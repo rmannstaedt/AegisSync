@@ -475,6 +475,10 @@ public sealed class OrchestratorEngineHttpContractTests
         if (changeDestination)
         {
             Assert.Equal(JobStatus.Failed, report.TerminalStatus);
+            var queue = new FileSubmitQueue(host.SubmitFolder);
+            while (queue.HasPendingSubmission(submitted.RunId)) await Task.Delay(20, ct);
+            Assert.False(queue.HasFailedSubmission(submitted.RunId));
+            Assert.Null(await new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()).ReadFailureAsync(submitted.RunId, ct));
             Assert.Contains("changed after review", removal.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(direction == SyncMode.OneWayLeftToRight ? "replaced" : "different size",
                 await File.ReadAllTextAsync(destination, ct));
@@ -540,7 +544,11 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal("Delete", Assert.Single(initial.Actions, item => item.RelativePath == "reverse.txt").Type);
         Assert.False(File.Exists(Path.Combine(source, "reverse.txt")));
         var copyBack = mode.SourceSide() == EndpointSide.Left ? nameof(TwoWayChoice.RightToLeft) : nameof(TwoWayChoice.LeftToRight);
-        var review = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+        var skip = Assert.Single(initial.Actions, item => item.RelativePath == "keep/skip.txt");
+        var revised = await client.SavePlanApprovalsAsync(new(initial.PlanPath,
+            [new(skip.ActionId, "Ignore")], initial.PlanRevision), ct);
+        Assert.NotEqual(initial.PlanPath, revised.PlanPath);
+        var review = await client.ChangeReviewDirectionsAsync(new(revised.PlanPath, [], revised.PlanRevision,
             [new("reverse.txt", false, copyBack), new("keep/skip.txt", false, nameof(TwoWayChoice.Skip))]), ct);
         Assert.Equal("Fast", review.CompareMode);
         Assert.Equal("CopyNew", Assert.Single(review.Actions, item => item.RelativePath == "reverse.txt").Type);

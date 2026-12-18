@@ -1115,6 +1115,57 @@ public sealed class NewJobWizardViewModelTests
         Assert.NotNull(vm.LastSubmittedRunId);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Submit_OnlyConfirmedRefusalReleasesTheReviewedRequest(bool group, bool confirmed)
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            PlanResultFactory = req => new($@"C:\scratch\{Guid.NewGuid():N}.plan.json", "L", "R",
+                req.SyncMode, req.CompareMode, 1, 1, 0, 0, 100,
+                [new("act", "a.bin", "CopyNew", "MissingRight", 100)], PlanRevision: "revision"),
+            RefuseRun = id => new HttpRequestException("Review changed",
+                new SubmissionRejection(confirmed ? id : new(Guid.NewGuid(), group), "plan-revision-changed", "Review changed"),
+                System.Net.HttpStatusCode.Conflict)
+        };
+        var pairs = new[] { Pair("a", "A", @"D:\A", @"H:\A"), Pair("b", "B", @"D:\B", @"H:\B") }
+            .Take(group ? 2 : 1).ToArray();
+        client.ProfilesByName["backup"] = new("1", "p1", "Backup", pairs, []);
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", pairs.Length));
+        await vm.SubmitAsync();
+        Guid LastId() => group ? client.GroupSubmissions[^1].RequestId : client.Submissions[^1].RequestId;
+        var first = LastId();
+        Assert.Null(vm.LastSubmittedRunId);
+        Assert.Equal(confirmed, vm.RefreshReviewCommand.CanExecute(null));
+        Assert.Equal(confirmed, vm.CanChangeReviewActions);
+        Assert.True(vm.IsSubmitMessageFailure);
+        if (confirmed)
+        {
+            Assert.Contains("Refresh", vm.SubmitMessage);
+            await vm.RefreshReviewCommand.ExecuteAsync(null);
+            Assert.Equal(2, client.RunPreparationCalls.Count);
+        }
+        else
+        {
+            Assert.Contains(first.ToString("D"), vm.SubmitMessage);
+            vm.JobName = "Changed locally";
+        }
+        client.RefuseRun = null;
+        await vm.SubmitAsync();
+        Assert.Equal(confirmed, first != LastId());
+        Assert.NotNull(vm.LastSubmittedRunId);
+        if (!confirmed)
+        {
+            if (group) Assert.Same(client.GroupSubmissions[0], client.GroupSubmissions[1]);
+            else Assert.Equal(client.Submissions[0], client.Submissions[1]);
+            Assert.Equal(pairs.Length, client.PlanApprovalCalls.Count);
+        }
+    }
+
     [Fact]
     public async Task Submit_RetrySingleRunReusesTheReviewedRequestId()
     {
