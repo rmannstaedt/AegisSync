@@ -347,6 +347,40 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(root));
     }
 
+    [Theory]
+    [InlineData("firebird")]
+    [InlineData("aegis")]
+    public async Task ManagedObservationUsesTheSignedPickupStartAcrossPollsAndRecognizesOnlyItsOwnLiveQueue(string signer)
+    {
+        var clock = new FakeClock(Now);
+        var root = Path.Combine(_dir.Root, "spool");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", signer, "k1", "shared-secret");
+        var request = Request() with { ExecutionRunId = "run-1" };
+        var worker = BuildWorker(root, trust, clock: clock);
+        var ct = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(request, cancellationToken: ct));
+        clock.UtcNow = Now.AddMinutes(6);
+        var journal = EndpointJobLayout.ActiveRun(root);
+        var claim = new EndpointRunClaim("op-sibling", "orchestrator/run-1", "original", clock.UtcNow);
+        await _store.WriteRunAsync(journal, new(1, "aegis", [claim]), ct);
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(request, cancellationToken: ct));
+
+        clock.UtcNow = Now.AddMinutes(10);
+        var restarted = BuildWorker(root, trust, clock: clock);
+        var stale = await restarted.PrepareAsync(request, cancellationToken: ct);
+        Assert.Equal(EndpointFailureKind.EndpointUnavailable, stale.Failure?.Kind);
+        await _store.WriteRunAsync(journal, new(1, "aegis", [claim with
+        {
+            LastActive = clock.UtcNow, Launch = "orchestrator/run-2"
+        }]), ct);
+        var other = await restarted.PrepareAsync(request, cancellationToken: ct);
+        Assert.Equal(EndpointFailureKind.EndpointUnavailable, other.Failure?.Kind);
+        var file = Assert.Single(Directory.GetFiles(EndpointJobLayout.Incoming(root)));
+        var sent = await _store.ReadRequestAsync(file, ct);
+        await _store.WriteRequestAsync(sent with { RequestedAt = clock.UtcNow }, file, ct);
+        await Assert.ThrowsAsync<InvalidDataException>(() => restarted.PrepareAsync(request, cancellationToken: ct));
+    }
+
     [Fact]
     public async Task ExecutionObservationYieldsAfterPickupAndReusesTheExistingOperation()
     {
@@ -392,7 +426,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         TimeSpan? pollInterval = null,
         EndpointPathNamespaces? endpointPaths = null,
         PreparationControlLedger? preparationControl = null,
-        EndpointSpoolAvailability? availability = null) =>
+        EndpointSpoolAvailability? availability = null, IClock? clock = null) =>
         new(
             EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -400,7 +434,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             }),
             _store,
             trust,
-            new FakeClock(Now),
+            clock ?? new FakeClock(Now),
             OrchestratorIdentity.Parse("orchestrator"),
             pickupTimeout,
             pollInterval,
@@ -530,7 +564,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     // Provides a controllable clock so the test can exercise its caller in isolation.
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {
-        public DateTimeOffset UtcNow { get; } = now;
+        public DateTimeOffset UtcNow { get; set; } = now;
     }
 
     // Records progress interactions so the test can assert what was sent.

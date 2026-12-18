@@ -4,13 +4,14 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 6](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-6--separate-payload-attempts-blocked-paths-and-internal-records)
+Resume [Stage 7](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-7--release-worker-capacity-and-bound-repeated-work)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
 as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
 Stage 3 closed H3 in `7762b67a`. Stage 4 closed H10 in `73d1f900`.
-Stage 5 closed M3, M4 and R1 in `df6bb341`. Inspect endpoint I/O and measure lock retries. Preserve the
+Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
+Measure parked scans and bound repeated work. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)

@@ -69,7 +69,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 3 | H3 closed | | Stable completion and replay |
 | 4 | H10 closed | | History safe for deletion decisions |
 | 5 | M3, M4 closed | R1 closed | Waits and truthful status |
-| 6 | H4, M1, M2 | | Endpoint attempts, path policy and record contention |
+| 6 | H4, M1, M2 closed | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 | | Parked scans and bounded retry work |
 | 8 | M9, M14 | | Profile contention and schema validation |
 | 9 | H5, M13 | | Independent editors and lossless saves |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 5 accepted, Stage 6 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 6 accepted, Stage 7 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -142,15 +142,17 @@ Store A then B for the same pair. Hide or damage B's summary, remove one side an
 
 ### Stage 6 — Separate payload attempts, blocked paths and internal records
 
-**In progress · Endpoint I/O · H4, M1, M2.** Capture the Stage 7 cost baseline before changing row traversal. Classify faults at the read, write, identity, proof and intent boundaries in `EndpointWorkService`, its lock handling, `EndpointMirrorWork`, `EndpointFinalization`, `WindowsEndpointPathPolicy`, `SystemFileSystem` and `JsonEndpointWorkArtifactStore`. Match returned and thrown failures. Keep three total attempts for eligible precommit payload faults. Keep offline storage, locks, interruption and internal record contention out of that budget.
+**Accepted · Endpoint I/O · H4, M1, M2.** Capture the Stage 7 cost baseline before changing row traversal. Classify faults at the read, write, identity, proof and intent boundaries in `EndpointWorkService`, its lock handling, `EndpointMirrorWork`, `EndpointFinalization`, `WindowsEndpointPathPolicy`, `SystemFileSystem` and `JsonEndpointWorkArtifactStore`. Match returned and thrown failures. Keep three total attempts for eligible precommit payload faults. Keep offline storage, locks, interruption and internal record contention out of that budget.
 
-Service regressions: MirrorRecoveryTests OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorDeferredCompletionTests.RestartSettlesFailedSourceWithoutDispatchingItsPreparedDestination OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata TwoWayServiceTests.FastOverwritePreservesOldFileOnStagedChecksumMismatch TwoWayServiceTests.ScanEfficiency_FastMirrorRemovesWithoutReadingContent OrchestratorDeferredCompletionTests.DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun
+
 
 Test one failing row before two good rows on each endpoint. Exercise access denial, transient read, persistent write fault, exclusive identity handle, replaced disallowed path, locked intent alone, locked stage alone, locked final file alone and lost rename acknowledgement. Verify the right path, attempts, original deadline and unchanged policy on retry. Test single and batch work, restart after expiry and zero subsequent probes. Stop on policy bypass, replay or starvation. Update SR-JOB, service standards and lock guidance.
 
 ### Stage 7 — Release worker capacity and bound repeated work
 
-**Pending · Scheduling and measured performance · H6, M8.** In `EndpointWorkRunner`, `ScanFileWaits`, volume scheduling and `FileEndpointRunPreparationWorker`, separate waiting work from executing slots. Bound accepted backlog, preserve signed claim ownership, cancellation and original lock journals. Distinguish absent workers from a known queue. Four waiting requests must not exhaust the five-minute pickup budget of a healthy fifth.
+**In progress · Scheduling and measured performance · H6, M8.** In `EndpointWorkRunner`, `ScanFileWaits`, volume scheduling and `FileEndpointRunPreparationWorker`, separate waiting work from executing slots. Bound accepted backlog, preserve signed claim ownership, cancellation and original lock journals. Distinguish absent workers from a known queue. Four waiting requests must not exhaust the five-minute pickup budget of a healthy fifth.
+
+Service regressions: EndpointHostedServiceOwnershipTests OrchestratorEngineHttpContractTests.WizardTask_RunPreparation_PreparesBothEndpointsAndReturnsPlan OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorDeferredCompletionTests.RestartSettlesFailedSourceWithoutDispatchingItsPreparedDestination TwoWayServiceTests.ScanEfficiency_FastMirrorRemovesWithoutReadingContent TwoWayServiceTests.ScanEfficiency_TwoWayPreparationAndRootOnlySettlement TwoWayServiceTests.SettlementCannotPublishWhileTheEndpointStillOwnsItsProbe
 
 Use a controlled clock and five scan requests within one preparation. Park four and let the fifth finish on an idle volume while another job remains blocked. Test release, cancellation, restart and expiry separately. Compare the same large batch with 1, 100 and 1,000 blocked rows near the start and end. Record artifact opens, journal bytes, per-poll work and peak memory before and after. Remove repeated completed-row and whole-lock-set work where measured, using revision-bound cursors or bounded deltas with validated reconstruction. Prove missing or corrupt optimization data cannot skip work. Require evidence of bounded retry cost, no lost terminal rows and no weakened expiry. Update scheduling and quality docs.
 
@@ -267,6 +269,40 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 7 gate `ac2165e250bd46188aa4f00171608589` caught a role mismatch.
+  Reproduced an AEGIS observation rejected by the Orchestrator configured with FIREBIRD
+  as its local identity. Compare the signed request using the dispatch reader's pattern.
+  Check both signer configurations, tampering, two-way root settlement and ownership.
+  Keep endpoint-side authorization unchanged. The scan fake opens a fresh revision-bound
+  session on restart.
+
+* 2026-12-18 · Stage 7 H6 and M8. Reproduced four failed checks before the change.
+  Four parked scans starved a fifth for both cancellation and release, a single lock
+  reread all 32 rows, and resuming a managed observation kept resetting its pickup budget.
+  Bound the runner to four executing workers by default plus 32 retained sessions.
+  Yield before waiting, reacquire before volume ownership, drain on cancellation.
+  A live same-launch checkpoint within two heartbeat periods defers an unclaimed
+  timeout. A stale claim or another launch does not. The original signed time bounds
+  managed pickup. Testing covered release, cancellation, exclusivity and restart.
+* Same Release `AEGISSYNC_WAIT_STRESS=1` workload as Stage 6. With 1, 100 and
+  1,000 blocked rows at either end of 2,000, warm sender and receiver polls read
+  respectively 1, 100 and 1,000 states and the same number of proofs. At one early
+  lock sender allocation fell from 6,995,584 to 90,352 bytes, receiver from 5,271,912
+  to 73,968. Peak test process working set was 99,209,216 bytes versus 103,354,368.
+  The previous late receiver already skipped the prefix. Its allocations increased
+  at 1,000 locks from 12,669,608 to 14,912,312 bytes. Work still includes request
+  authorization and a complete evidence pass before publishing a retried batch.
+* Scan transition bytes in the fixture were 300, 30,000 and 300,000 versus
+  240, 2,350,599 and 235,005,999. A separate disk test wrote 566,476 bytes including
+  all headers for 2,000 transitions with 120-character details. All 21 Infrastructure
+  journal and pickup tests passed, including legacy reconstruction, revision, missing
+  head or log, altered, extra and truncated records. A corrupt cursor cannot conceal
+  expired rows or authorize payload access. A missing or altered sibling proof blocks
+  successful publication. Solution build and 641 Application tests passed.
+
+* 2026-12-18 · Stage 6 accepted in local commit `74f2c3aa`, gate `0189c09352aa4a8e88e376434b8fbf4f`. H4, M1, M2 closed. Release gate passed 1,742 tests with 15 opt-in skips. Accepted tree `422dc647d18a757610913a1ad79478334dcfda4f`. The desktop suite also passed 42/42.
+* 2026-12-18 · Stage 7 preflight `c053a83ea0d14748aa3729bd6a22b40d`. Free parked capacity without giving up ownership. Measure the same 2,000-row sender, receiver and scan workloads against the Stage 6 baseline.
 
 * 2026-12-18 · Stage 6 gate `c324a9d4bcf64fda835a19fea0072802` passed 1,736 tests.
   Independent re-review found that reconciliation could bypass a pending proof wait.

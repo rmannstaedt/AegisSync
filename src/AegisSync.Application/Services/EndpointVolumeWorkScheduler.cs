@@ -7,7 +7,7 @@ public interface IEndpointVolumeWorkScheduler
 {
     Task<T> RunYieldingAsync<T>(EndpointVolumeWorkItem item,
         Func<CancellationToken, Func<TimeSpan, Task>, Task<T>> work, CancellationToken ct) =>
-        RunAsync(item, token => work(token, delay => Task.Delay(delay, token)), ct);
+        RunAsync(item, token => work(token, delay => item.WaitAsync(delay, token)), ct);
 
     Task<T> RunAsync<T>(
         EndpointVolumeWorkItem item,
@@ -20,7 +20,13 @@ public sealed record EndpointVolumeWorkItem(
     EndpointOperationId OperationId,
     EndpointOperationKind OperationKind,
     string LocalPath,
-    EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default);
+    EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default)
+{
+    internal Func<TimeSpan, CancellationToken, Task>? WaitOutsideSlot { get; init; }
+
+    internal Task WaitAsync(TimeSpan delay, CancellationToken ct) =>
+        WaitOutsideSlot?.Invoke(delay, ct) ?? Task.Delay(delay, ct);
+}
 
 // Defines the recognized kinds for endpoint volume work lane.
 public enum EndpointVolumeWorkLaneKind
@@ -99,7 +105,7 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
                 ownsSlot = ownsLane = false;
                 concurrency.Release();
                 lane.Release();
-                await Task.Delay(delay, cancellationToken);
+                await item.WaitAsync(delay, cancellationToken);
                 await lane.WaitAsync(cancellationToken);
                 ownsLane = true;
                 await concurrency.WaitAsync(cancellationToken);

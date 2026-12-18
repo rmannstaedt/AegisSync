@@ -21,7 +21,8 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
             var detail = FileWaitMessage.Describe("Scan", entry.AbsolutePath, since, error,
                 _inspector?.DescribeFileUsers(entry.AbsolutePath));
             _locks[path] = saved = new EndpointFileLock(path, since, detail);
-            await SaveAsync(ct);
+            if (request.LockJournal is { } journal)
+                await journal.AppendAsync(new(path, since, detail), ct);
         }
         Report(path);
     }
@@ -42,16 +43,12 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
         }
     }
 
-    private Task SaveAsync(CancellationToken ct) => request.LockJournal is { } journal
-        ? journal.SaveLocksAsync(request.LockJournalPath!, _locks.Values.ToArray(), ct)
-        : Task.CompletedTask;
-
     public async IAsyncEnumerable<FileSystemEntry> ReadAsync(IAsyncEnumerable<FileSystemEntry> entries,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         if (request.LockJournal is { } journal)
         {
-            foreach (var saved in await journal.ReadLocksAsync(request.LockJournalPath!, ct))
+            foreach (var saved in await journal.ReadAsync(ct))
                 _locks.Add(saved.RelativePath, saved);
             // Do not even begin a fresh traversal if it could revisit a previously expired file.
             foreach (var saved in _locks.Values.Where(Expired))
@@ -93,7 +90,8 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
                 if (known && parked == _pending.Count)
                 {
                     _locks.Remove(path);
-                    await SaveAsync(ct);
+                    if (request.LockJournal is { } active)
+                        await active.AppendAsync(new(path), ct);
                     Report(path);
                 }
             }

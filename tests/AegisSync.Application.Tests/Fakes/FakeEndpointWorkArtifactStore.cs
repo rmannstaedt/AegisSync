@@ -31,6 +31,10 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         return Task.CompletedTask;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FakeScanLockJournal.State> _scans = new();
+    public IScanLockJournal OpenScanLocks(string path, string? revision) =>
+        new FakeScanLockJournal(_scans.GetOrAdd(path, key => new FakeScanLockJournal.State(revision, _locks.GetValueOrDefault(key) ?? [])), revision);
+
     private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
     public Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct) =>
         Task.FromResult(_locks.GetValueOrDefault(path) ?? []);

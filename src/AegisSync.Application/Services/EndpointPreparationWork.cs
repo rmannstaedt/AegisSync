@@ -40,13 +40,14 @@ internal sealed class EndpointPreparationWork(
         {
             Waits = request.Waits,
             YieldLane = yieldLane,
-            LockJournal = artifacts,
-            LockJournalPath = Path.Combine(EndpointJobLayout.Working(jobsRoot), request.OperationId.Value + ".scan-locks.json")
+            LockJournal = artifacts.OpenScanLocks(
+                Path.Combine(EndpointJobLayout.Working(jobsRoot), request.OperationId.Value + ".scan-locks.json"),
+                request.Authorization?.Signature)
         };
         ScanSummary summary;
         if (!rootExists || request.ObserveRootOnly)
         {
-            var unresolved = await artifacts.ReadLocksAsync(scan.LockJournalPath, ct);
+            var unresolved = await scan.LockJournal.ReadAsync(ct);
             if (unresolved.Length > 0)
                 throw new IOException("Cannot treat a scan with unresolved locks as empty. " +
                     string.Join(" ", unresolved.Select(row => row.Detail)));

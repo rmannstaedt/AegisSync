@@ -570,6 +570,12 @@ for each saved pair.
 - Endpoint preparation now uses folder-pair/root-granular work, endpoint-owned volume scheduling,
   pair-level orchestration, and separate metadata-scan/content-hash progress. Metadata enumeration
   uses a distinct priority lane and does not wait behind same-volume content hashing.
+  By default an endpoint runs up to four workers. Up to 32 additional claimed scan
+  sessions can wait without holding execution slots or volume lanes. All claims
+  still belong to the same launch. A recent checkpoint for a sibling in that launch
+  distinguishes a busy queue from an endpoint that has stopped picking up requests.
+  Repeated observations of an unclaimed execution request use its original signed
+  publication time. A queue notice does not authorize abandoning an active writer.
 - The endpoint-preparation implementation plan has been archived under
   `.agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - The Windows acceptance installer is a candidate for live installation and restart verification.

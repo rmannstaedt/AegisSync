@@ -14,6 +14,10 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
+    public IScanLockJournal OpenScanLocks(string path, string? revision) =>
+        new FileScanLockJournal(path, revision,
+            (header, ct) => WriteJsonAtomicAsync(path, header, ct, flushToDisk: true));
+
     public async Task<SingleTransferAttempts?> ReadAttemptsAsync(string path, CancellationToken ct)
     {
         try

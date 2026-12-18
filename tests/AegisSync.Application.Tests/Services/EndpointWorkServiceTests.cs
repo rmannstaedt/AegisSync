@@ -416,6 +416,163 @@ public sealed class EndpointWorkServiceTests
         Assert.False(fs.HasFile(request.DestinationPath!));
     }
 
+    private sealed class TestVolumes : IEndpointVolumeIdentityResolver
+    {
+        public string ResolveLaneKey(string localPath) => Path.GetPathRoot(localPath)!;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FourParkedScansAllowFifthInSameLaunchButNoOtherLaunch(bool release)
+    {
+        var clock = new BatchClock();
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fifth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var successes = 0;
+        var unlocked = false;
+        var hash = new FakeHashCalculator(_ =>
+        {
+            if (Volatile.Read(ref unlocked))
+                return new HashOutcome("SHA-256", DigestA, FileStatus.Ok);
+            if (++calls == 4)
+                held.TrySetResult();
+            throw new FileBusyException(@"H:\Right\a.bin", new IOException("Sharing violation"));
+        });
+        var scan = new ScanService(new FakeFileSystemReader([
+            new FileSystemEntry(RelativeFilePath.Parse("a.bin"), @"H:\Right\a.bin", 5, Now)
+        ]), hash, new FakeManifestWriter(), clock);
+        var scheduler = new EndpointVolumeWorkScheduler(new TestVolumes());
+        var service = BuildService(fs, artifacts, hash, scan, scheduler, clock: clock);
+        var runner = new EndpointWorkRunner(service, TimeSpan.FromMilliseconds(10));
+        for (var i = 1; i <= 4; i++)
+            Queue(artifacts, fs, Sign(PreparationRequest($"op-held-{i}") with { RunId = "prep-1", ComputeHash = true }));
+        runner.OnProcessed += result =>
+        {
+            if (result.Status != EndpointOperationStatus.Succeeded)
+                return;
+            successes++;
+            if (result.ActionId == "op-fifth")
+                fifth.TrySetResult();
+            if (successes == 5)
+                finished.TrySetResult();
+        };
+        var running = runner.RunAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token);
+        try
+        {
+            await held.Task.WaitAsync(limit.Token);
+            var idle = PreparationRequest("op-fifth") with
+            {
+                RunId = "prep-1", RootPath = @"I:\Idle", AllowMissingAsEmpty = true
+            };
+            foreach (var scanRequest in new[] { idle, idle with
+                { RunId = "prep-2", OperationId = EndpointOperationId.Parse("op-other") } })
+            {
+                var path = IncomingPath(scanRequest.OperationId.Value);
+                await artifacts.WriteRequestAsync(Sign(scanRequest), path, limit.Token);
+                fs.AddFile(path, "{}"u8.ToArray(), Now);
+            }
+            await fifth.Task.WaitAsync(TimeSpan.FromSeconds(3), limit.Token);
+            Assert.Equal(1, successes);
+            Assert.True(fs.HasFile(IncomingPath("op-other")) || fs.HasFile(WorkingPath("op-other")));
+            if (release)
+            {
+                Volatile.Write(ref unlocked, true);
+                await finished.Task.WaitAsync(limit.Token);
+            }
+        }
+        finally
+        {
+            await limit.CancelAsync();
+            await running;
+        }
+        Assert.Equal(release ? 5 : 1, successes);
+        Assert.True(fs.HasFile(IncomingPath("op-other")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestartDiscardsCursorBeyondAnExpiredRowAndNeverTouchesItsPayload(bool corrupt)
+    {
+        var clock = new BatchClock();
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(ThreeTransfers(false));
+        var hash = new FakeHashCalculator(DigestA);
+        var ct = TestContext.Current.CancellationToken;
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        foreach (var item in request.Items!)
+        {
+            fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+            await artifacts.WriteSourceProofAsync(SourceProofFor(request, item, DigestA), item.SourceProofPath!);
+        }
+        var held = request.Items[1];
+        hash.OnCompute = (path, _) =>
+        {
+            if (path == held.StagedPayloadPath)
+                throw new FileBusyException(path, new IOException("Sharing violation"));
+        };
+        Queue(artifacts, fs, request);
+        var waiting = await BuildService(fs, artifacts, hash, clock: clock)
+            .ProcessOneAsync(JobsRoot, request.EndpointId, policy, ct);
+        Assert.Equal(EndpointOperationStatus.Running, waiting?.Status);
+        artifacts.LoseCursor(corrupt);
+        clock.UtcNow = Now.AddMinutes(11);
+        hash.OnCompute = null;
+        hash.RequestedPaths.Clear();
+        var restarted = BuildService(fs, artifacts, hash, clock: clock);
+        async Task<ProcessOutcome?> Poll() => await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy, ct);
+        if (corrupt)
+            Assert.Contains("rebuild its cursor", (await Poll())?.Message);
+        Assert.Contains("Settling expired", (await Poll())?.Message);
+        Assert.Equal(EndpointOperationStatus.Failed, (await Poll())?.Status);
+        var rows = Assert.Single(artifacts.Results.Values).Items!;
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(2, rows.Count(r => r.Status == EndpointOperationStatus.Succeeded));
+        Assert.Equal(EndpointFailureKind.FileLocked, Assert.Single(rows, r => r.ActionId == held.ActionId).FailureKind);
+        Assert.Empty(hash.RequestedPaths);
+        Assert.False(fs.HasFile(held.DestinationPath!));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetryHintCannotPublishFromMissingOrChangedSiblingProof(bool remove)
+    {
+        var clock = new BatchClock();
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(ThreeTransfers(true));
+        var ct = TestContext.Current.CancellationToken;
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        foreach (var item in request.Items!)
+            fs.AddFile(item.SourcePath!, "alpha"u8.ToArray(), Now);
+        fs.ContentMutatorBeforeCopy = (path, _) => path == request.Items[0].SourcePath
+            ? throw new FileBusyException(path, new IOException("Sharing violation")) : "alpha"u8.ToArray();
+        Queue(artifacts, fs, request);
+        var worker = BuildService(fs, artifacts, clock: clock);
+        var held = await worker.ProcessOneAsync(JobsRoot, request.EndpointId, policy, ct);
+        Assert.Equal(EndpointOperationStatus.Running, held?.Status);
+        var (key, saved) = artifacts.SourceProofs.First();
+        if (remove)
+            artifacts.SourceProofs.Remove(key);
+        else
+            artifacts.SourceProofs[key] = saved with { RunId = "foreign" };
+        fs.ContentMutatorBeforeCopy = null;
+        clock.UtcNow = Now.AddSeconds(35);
+        var outcome = await worker.ProcessOneAsync(JobsRoot, request.EndpointId, policy, ct);
+        Assert.Equal(EndpointOperationStatus.Failed, outcome?.Status);
+        Assert.Equal(EndpointOperationStatus.Failed, Assert.Single(artifacts.Results.Values).Status);
+        Assert.Equal(4, fs.CopyWithHashCallCount);
+    }
+
     [Fact]
     public async Task RepeatedLockWorkPreservesEveryRow()
     {
@@ -486,6 +643,8 @@ public sealed class EndpointWorkServiceTests
         var rowReads = artifacts.RowReads - reads;
         var proofReads = artifacts.ProofReads.Values.Sum() - proofs;
         var allocation = GC.GetTotalAllocatedBytes(true) - allocated;
+        Assert.InRange(rowReads, 1, count);
+        Assert.InRange(proofReads, 0, count);
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"COST {(source ? "send" : "receive")} rows={rows} locks={count} start={start} state={rowReads} proof={proofReads} alloc={allocation} peak={process.PeakWorkingSet64}");
@@ -523,6 +682,7 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(EndpointOperationStatus.Succeeded, result?.Status);
         Assert.Equal(rows, writer.WrittenEntries.Count);
         Assert.Equal(rows + count, hash.RequestedPaths.Count);
+        Assert.InRange(artifacts.LockBytes, 1, count * 500L);
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         TestContext.Current.TestOutputHelper?.WriteLine(
             $"COST scan rows={rows} locks={count} start={start} journalBytes={artifacts.LockBytes} peak={process.PeakWorkingSet64}");
@@ -3569,6 +3729,11 @@ public sealed class EndpointWorkServiceTests
             return Task.CompletedTask;
         }
 
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, FakeScanLockJournal.State> _scans = new();
+        public IScanLockJournal OpenScanLocks(string path, string? revision) =>
+            new FakeScanLockJournal(_scans.GetOrAdd(path, key => new FakeScanLockJournal.State(revision, _locks.GetValueOrDefault(key) ?? [], change =>
+                LockBytes += System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(change, LockOptions).Length)), revision);
+
         private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
         public int RowReads { get; private set; }
         public long LockBytes { get; private set; }
@@ -3809,6 +3974,15 @@ public sealed class EndpointWorkServiceTests
                 ProofReads[path] = ProofReads.GetValueOrDefault(path) + 1;
                 return Task.FromResult(SourceProofs.TryGetValue(path, out var proof) ? proof : null);
             }
+        }
+
+        public void LoseCursor(bool corrupt)
+        {
+            var (key, saved) = Assert.Single(_destinationCursors);
+            if (corrupt)
+                _destinationCursors[key] = saved with { NextItem = 3 };
+            else
+                _destinationCursors.Clear();
         }
 
         public Task<EndpointDestinationCursor?> ReadDestinationCursorAsync(string path, CancellationToken cancellationToken)

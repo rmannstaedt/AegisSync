@@ -235,6 +235,36 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             cancellationToken);
     }
 
+    // Read the original signed time when the observation is resumed by a different
+    // worker. A poll cannot grant a new pickup window to an already published request.
+    private async Task<bool> PickupExpiredAsync(EndpointWorkRequest request, string incoming,
+        string root, bool execution, CancellationToken ct)
+    {
+        if (execution)
+        {
+            // The Orchestrator signs for both endpoints. Endpoint-side Validate
+            // deliberately accepts only the identity local to that endpoint.
+            var sent = await _artifactStore.ReadRequestAsync(incoming, ct);
+            if (sent.OperationId != request.OperationId || sent.EndpointId != request.EndpointId ||
+                sent.RunId != request.RunId || sent.OrchestratorId != request.OrchestratorId ||
+                sent.Authorization is null || _trustService.Sign(sent.Validate()).Authorization != sent.Authorization)
+                throw new InvalidDataException("Mismatched preparation request in the endpoint queue.");
+            var limit = _pickupTimeout ?? TimeSpan.FromMinutes(sent.Waits.PreparationPickupMinutes);
+            if (_clock.UtcNow - sent.RequestedAt < limit)
+                return false;
+        }
+        if (request.RunId is null)
+            return true;
+
+        // A live sibling is evidence of a busy queue. A stale claim or an unrelated
+        // launch cannot establish that the endpoint is still consuming this work.
+        var journal = await _artifactStore.ReadRunAsync(EndpointJobLayout.ActiveRun(root), ct);
+        var launch = request.OrchestratorId.Value + "/" + GroupedRunId.Launch(request.RunId);
+        return journal is not { Version: 1, Claims: not null } || journal.EndpointId != request.EndpointId.Value ||
+            !journal.Claims.Any(claim => claim.Launch == launch && !string.IsNullOrEmpty(claim.Signature) &&
+                claim.LastActive <= _clock.UtcNow && _clock.UtcNow - claim.LastActive < TimeSpan.FromMinutes(2));
+    }
+
     private async Task<EndpointWorkResult> WaitForResultAsync(
         string endpointJobsRoot,
         EndpointWorkRequest request,
@@ -330,9 +360,11 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         return published;
                     }
                 }
-                else if (!wasPickedUp && DateTimeOffset.UtcNow >= pickupDeadline)
+                else if (!wasPickedUp && (execution || DateTimeOffset.UtcNow >= pickupDeadline) &&
+                         await PickupExpiredAsync(request, incomingPath, endpointJobsRoot, execution, cancellationToken) &&
+                         File.Exists(incomingPath) && !File.Exists(workingPath))
                 {
-                    if (request.RunId is { } taskId)
+                    if (!execution && request.RunId is { } taskId)
                         _preparationControl?.RequestTargetCancellation(taskId, request.EndpointId, operationId);
 
                     return new EndpointWorkResult

@@ -14,6 +14,5 @@ public sealed record ScanRequest(
 {
     internal WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     internal Func<TimeSpan, Task>? YieldLane { get; init; }
-    internal IEndpointLockJournal? LockJournal { get; init; }
-    internal string? LockJournalPath { get; init; }
+    internal IScanLockJournal? LockJournal { get; init; }
 }

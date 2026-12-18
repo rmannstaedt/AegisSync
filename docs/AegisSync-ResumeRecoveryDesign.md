@@ -237,8 +237,18 @@ Report the affected record and uncertainty if the wait expires. Do not retry a m
 discover whether it happened. The pickup limit defaults to five minutes. The stalled endpoint
 notice defaults to two minutes and never terminates work.
 
-Preparation and single-file transfers keep operation-specific `.scan-locks.json` and
-`.transfer-locks.json` records in the endpoint working directory. Single transfers also
+Each scan appends lock and release transitions to `.scan-locks.jsonl` in the endpoint
+working directory. It flushes each change before publishing the byte length, hash chain
+and request signature in `.scan-locks.json`. Reopen the journal before traversal. An
+inconsistent log and header, including either half missing, blocks the comparison.
+Read earlier snapshot arrays directly and convert them on the next change.
+
+Transfer retries can keep the indexes of parked rows for the same signed batch in
+memory. A restart can discard this hint. The destination cursor only skips a contiguous
+prefix during processing. Reconstruct the terminal result from validated row evidence
+before publishing. A cursor can never substitute for a row or a transfer proof.
+
+Single-file transfers use `.transfer-locks.json` in the working directory. They also
 record consumed attempts in a signature-bound `.transfer-attempts.json` on payload errors.
 A lock or service restart cannot reset that count. A failed scan cannot
 publish a successful comparison for the affected pair. Never convert unresolved paths
