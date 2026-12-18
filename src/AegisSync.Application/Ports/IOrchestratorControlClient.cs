@@ -107,6 +107,7 @@ public sealed record OrchestratorHealth(
 public sealed record RuntimeConfigurationDto
 {
     public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public string? Revision { get; init; }
     public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
     public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
@@ -115,6 +116,7 @@ public sealed record RuntimeConfigurationDto
     public RuntimeConfigurationDto Validate() => this with
     {
         RecoveryHours = AutomaticRecovery.ValidateHours(RecoveryHours),
+        Waits = (Waits ?? throw new ArgumentException("Missing wait limits.")).Validate(),
         PlanSafety = (PlanSafety ?? new PlanSafetyGuardOptions()).Validate(),
         DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate(),
         UserInterface = (UserInterface ?? new UserInterfaceOptions()).Validate()

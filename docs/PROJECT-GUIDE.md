@@ -185,7 +185,7 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 - Endpoint work must be signed by the trusted orchestrator and match the local endpoint id.
 - Optional restricted-path policy fails closed before endpoint-local I/O.
 - Endpoint/process restart recovery does not count as a row processing failure attempt.
-- File locks defer dependent work locally for at least ten minutes per file. Once the endpoint
+- File locks defer dependent work locally for the configured minimum (default ten minutes). Once the endpoint
   has finished other work, expiry permanently bars file access for that operation. See
   [recovery rules](AegisSync-ResumeRecoveryDesign.md).
 - Real row processing failures retry twice, for three total attempts, before the row is marked

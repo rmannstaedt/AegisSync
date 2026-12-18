@@ -29,7 +29,7 @@ public sealed class JobAdmissionService(
     TwoWayReviewService? twoWayReview = null,
     IProfileRepository? profiles = null,
     WizardWorkspaceOptions? workspace = null,
-    IRecoveryHoursProvider? recovery = null)
+    IRunTimingProvider? recovery = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
@@ -99,10 +99,14 @@ public sealed class JobAdmissionService(
                 $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
         // All pairs share the setting captured at approval. Retrying an existing receipt
         // must not change its policy when Settings has since been edited.
-        var hours = AutomaticRecovery.ValidateHours(previous?.Group.Children[0].RecoveryHours ??
-            recovery?.RecoveryHours ?? AutomaticRecovery.DefaultHours);
+        var saved = previous?.Group.Children[0];
+        var (hours, waits) = saved is not null
+            ? (saved.RecoveryHours, saved.Waits)
+            : recovery?.GetRunTiming() ?? (AutomaticRecovery.DefaultHours, WaitLimits.Defaults);
+        AutomaticRecovery.ValidateHours(hours);
+        waits.Validate();
         for (var index = 0; index < children.Count; index++)
-            children[index] = children[index] with { RecoveryHours = hours };
+            children[index] = children[index] with { RecoveryHours = hours, Waits = waits };
         // A staged receipt can outlive an upgrade to performance history attribution.
         if (previous is not null &&
             !previous.Group.Children.Select(IgnoreHistoryKey).SequenceEqual(children.Select(IgnoreHistoryKey)))
@@ -119,6 +123,7 @@ public sealed class JobAdmissionService(
                 PlanRevision = child.PlanRevision,
                 SubmittedAt = group.CreatedAt,
                 RecoveryHours = child.RecoveryHours,
+                Waits = child.Waits,
                 SafetyOverrideApproved = child.SafetyAssessmentRevision is not null,
                 SafetyAssessmentRevision = child.SafetyAssessmentRevision,
                 JobDefinitionName = child.JobDefinitionName,

@@ -6,7 +6,6 @@ namespace AegisSync.Application;
 // It does not expire work, release a reservation or prove an endpoint has stopped.
 public sealed class EndpointObservations
 {
-    private static readonly TimeSpan DisplayAfter = TimeSpan.FromMinutes(2);
     private readonly ConcurrentDictionary<(string Run, EndpointOperationId Operation), Sample> _samples = new();
     private readonly ConcurrentDictionary<string, byte> _verifying = new(StringComparer.Ordinal);
 
@@ -19,12 +18,12 @@ public sealed class EndpointObservations
     }
 
     internal void Observe(string run, EndpointOperationId operation, EndpointIdentity endpoint,
-        DateTimeOffset now, EndpointWorkProgress? update, bool started = true)
+        DateTimeOffset now, EndpointWorkProgress? update, WaitLimits waits, bool started = true)
     {
         var key = (run, operation);
         if (!started && update is null)
             return;
-        var sample = new Sample(endpoint, now, update?.UpdatedAt, update?.SequenceNumber);
+        var sample = new Sample(endpoint, now, update?.UpdatedAt, update?.SequenceNumber, TimeSpan.FromMinutes(waits.StalledEndpointMinutes));
         _samples.AddOrUpdate(key, sample, (_, prior) =>
             update is null || prior.UpdatedAt == update.UpdatedAt && prior.Sequence == update.SequenceNumber
                 ? prior : sample);
@@ -44,7 +43,7 @@ public sealed class EndpointObservations
         if (paused || JobStatuses.IsTerminal(status))
             return null;
         var verifying = _verifying.ContainsKey(run);
-        var quiet = _samples.Where(p => p.Key.Run == run && now - p.Value.Since >= DisplayAfter)
+        var quiet = _samples.Where(p => p.Key.Run == run && now - p.Value.Since >= p.Value.DisplayAfter)
             .Select(p => p.Value).MinBy(p => p.Since);
         return quiet is not null ? new(verifying, quiet.Endpoint.Value, now - quiet.Since)
             : verifying ? new(true) : null;
@@ -57,5 +56,5 @@ public sealed class EndpointObservations
         return longest is null ? null : longest with { Verifying = observed.Any(value => value.Verifying) };
     }
 
-    private sealed record Sample(EndpointIdentity Endpoint, DateTimeOffset Since, DateTimeOffset? UpdatedAt, long? Sequence);
+    private sealed record Sample(EndpointIdentity Endpoint, DateTimeOffset Since, DateTimeOffset? UpdatedAt, long? Sequence, TimeSpan DisplayAfter);
 }

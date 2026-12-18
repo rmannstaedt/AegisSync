@@ -473,12 +473,17 @@ inside the dialog for offline access.
 
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
 
+In **Configuration**, show **Wait limits** in nonnegative whole minutes. Default to 10 for
+locked files, 2 for transfer records, 2 for job records, 5 for preparation pickup and 2 for the
+stalled endpoint notice. Apply edits to new work. Zero permits immediate expiry once
+independent work is done, or immediate display for the notice.
+
 Show **Automatic recovery** in Configuration. Accept nonnegative whole hours per interruption.
 The default is 24 and zero disables automatic recovery. Explain that changes apply to newly
 approved runs. Display completed outcomes in Jobs regardless of how long the desktop was closed.
 
 Use `Verifying...` in Jobs while the Orchestrator resolves missing or disputed evidence.
-Keep Run disabled. If no update has been observed from an active endpoint for two minutes,
+Keep Run disabled. If an active endpoint has been quiet for the configured interval (default two minutes),
 include its name and elapsed wait, in minutes. Clear the delay on new activity, pause or
 completion. Use `Finished (unverified)` in Jobs, run details and Reports once the writers
 have stopped and the transfer remains unproven. This is a terminal outcome.

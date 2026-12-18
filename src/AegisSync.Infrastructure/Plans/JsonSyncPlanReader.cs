@@ -6,9 +6,10 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
     public Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
         ReadAsync(sourcePath, cancellationToken, underAdmissionGate: false);
 
-    internal Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken, bool underAdmissionGate) =>
+    internal Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken, bool underAdmissionGate,
+        TimeSpan? recordLimit = null, Func<TimeSpan>? readLimit = null) =>
         FileContention.RetryAsync(sourcePath, () => ReadCoreAsync(sourcePath, cancellationToken), cancellationToken,
-            underAdmissionGate: underAdmissionGate);
+            underAdmissionGate: underAdmissionGate, recordLimit: recordLimit, readLimit: readLimit);
 
     private static async Task<SyncPlan> ReadCoreAsync(string sourcePath, CancellationToken cancellationToken)
     {

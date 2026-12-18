@@ -103,7 +103,7 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
             ordinaryPass = false;
             var retry = _pending.Select(row => row.Entry).ToArray();
             _pending.Clear();
-            var remaining = retry.Min(row => _locks[row.RelativePath.Value].Since) + FileBusyException.Limit - clock.UtcNow;
+            var remaining = retry.Min(row => _locks[row.RelativePath.Value].Since) + TimeSpan.FromMinutes(request.Waits.FileLockMinutes) - clock.UtcNow;
             var pause = TimeSpan.FromSeconds(delay);
             if (pause > remaining)
                 pause = remaining;
@@ -118,7 +118,7 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
                 string.Join(" ", _locks.Values.Select(row => row.Detail)));
     }
 
-    private bool Expired(EndpointFileLock saved) => clock.UtcNow - saved.Since >= FileBusyException.Limit;
+    private bool Expired(EndpointFileLock saved) => clock.UtcNow - saved.Since >= TimeSpan.FromMinutes(request.Waits.FileLockMinutes);
 
     private void ThrowIfExpired()
     {

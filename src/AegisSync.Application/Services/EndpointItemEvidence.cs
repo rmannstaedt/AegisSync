@@ -1,12 +1,20 @@
 namespace AegisSync.Application;
 
 // Validates durable rows against the authorized batch before any retry, cancellation or projection.
-internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files, EndpointPayloadPaths paths)
+internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files, EndpointPayloadPaths paths, IClock clock)
 {
+    internal sealed class ProofUnavailable(EndpointWorkItemState success, FileBusyException error)
+        : IOException(error.Message, error)
+    {
+        internal EndpointWorkItemState Success => success;
+        internal FileBusyException Error => error;
+    }
+
     internal const int MaxItemAttempts = 3;
 
     public static bool HasSettledDisposition(EndpointWorkItemState state) =>
-        state.Status != EndpointWorkItemStatus.DestinationVerificationFailed || state.FailedPayloadSettled;
+        (state.Status != EndpointWorkItemStatus.Succeeded || state.RecordWait is null) &&
+        (state.Status != EndpointWorkItemStatus.DestinationVerificationFailed || state.FailedPayloadSettled);
 
     internal static bool IsSettledFailure(EndpointWorkItemState state) =>
         state.Status == EndpointWorkItemStatus.Failed &&
@@ -19,7 +27,7 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
             : null;
 
     public async Task<EndpointWorkItemState?> ReadAsync(string root, EndpointWorkRequest request,
-        EndpointWorkItem item, CancellationToken ct, IPathAllowlist? recoveryPolicy = null)
+        EndpointWorkItem item, CancellationToken ct, IPathAllowlist? recoveryPolicy = null, bool duringWork = false)
     {
         var path = EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId);
         var state = await artifacts.TryReadItemStateAsync(path, ct);
@@ -86,11 +94,39 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
         if (!SamePath(proofPath, state.SourceProofPath))
             throw InvalidRow(item);
 
-        var proof = source || item.ExpectedChecksum is null
-            ? await artifacts.TryReadSourceProofAsync(proofPath!, ct) : null;
+        // A prior success may still be awaiting proof validation. Expiry forbids even a
+        // read-only probe of that record. Preserve its recorded checksum for diagnosis.
+        if (!duringWork && state.RecordWait is not null && EndpointLockDeadline.Expired(state, clock.UtcNow, request.Waits))
+        {
+            state = state with
+            {
+                Status = EndpointWorkItemStatus.Failed, LastFailureKind = EndpointFailureKind.FileLocked,
+                LastFailureMessage = $"Proof lock timed out. Outcome unconfirmed. {state.LastFailureMessage}",
+                RecordWait = null, RetryAfterUtc = null, UpdatedAt = clock.UtcNow
+            };
+            await artifacts.WriteItemStateAsync(state, path, ct);
+            return state;
+        }
+
+        EndpointSourceProof? proof;
+        try
+        {
+            proof = source || item.ExpectedChecksum is null
+                ? await artifacts.TryReadSourceProofAsync(proofPath!, ct) : null;
+        }
+        catch (FileBusyException ex) { throw new ProofUnavailable(state, ex); }
         if (source && proof is null ||
             !EndpointCompletionEvidence.MatchesTransfer(request, item, RecordedSuccess(state), proof))
             throw InvalidRow(item);
+        if (state.RecordWait is not null)
+        {
+            state = state with
+            {
+                LockedSinceUtc = null, RecordWait = null, RetryAfterUtc = null, StorageRetryCount = 0,
+                LastFailureMessage = null, UpdatedAt = clock.UtcNow
+            };
+            await artifacts.WriteItemStateAsync(state, path, ct);
+        }
         return source
             ? state with { ExpectedChecksum = proof!.Checksum, ActualChecksum = proof.Checksum, ChecksumAlgorithm = proof.ChecksumAlgorithm }
             : state;

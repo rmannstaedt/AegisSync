@@ -313,7 +313,9 @@ closed.
 
 Each endpoint shall defer locked files while independent operations proceed. Report
 waiting paths immediately and include candidate local applications and process IDs
-when available. Each lock gets at least ten minutes within its own endpoint batch.
+when available. The minimum per file defaults to ten minutes within its endpoint batch.
+Use a separate minimum for transfer records (default two minutes). Enforce the earlier
+deadline when both affect one row. Allow zero for either minimum.
 When other work ends, expire each unresolved wait at its deadline or immediately if
 already due. Fail the affected row or block the affected scan pair. The expired action
 shall never access the file again, even after restart.

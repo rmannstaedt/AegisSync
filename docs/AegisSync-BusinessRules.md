@@ -228,7 +228,7 @@ Valid signed claimed work is recovered. Real row processing failures retry twice
 attempts, before the row becomes failed.
 
 Sharing and byte-range locks leave the ordinary attempt count unchanged. Each endpoint
-waits at least ten minutes per locked file and continues independent work in the signed
+uses the configured minimum per locked file (default ten minutes) and continues independent work in the signed
 batch. Once that work ends, only unresolved items whose waits have expired fail. Neither
 a different batch nor the availability of the Orchestrator extends this interval.
 

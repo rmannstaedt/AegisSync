@@ -21,6 +21,15 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             OrchestratorId = OrchestratorIdentity.Parse("orchestrator"), OperationKind = EndpointOperationKind.EnumerateAndHash,
             Side = EndpointSide.Right, FolderPairId = "pair", RootPath = _dir.Root, RequestedAt = Now
         };
+        var original = trust.Sign(work);
+        foreach (var limits in new[] { new WaitLimits(FileLockMinutes: 0), new(TransferRecordMinutes: 0),
+                     new(JobRecordMinutes: 0), new(PreparationPickupMinutes: 0), new(StalledEndpointMinutes: 0) })
+        {
+            Assert.False(trust.Validate(original with { Waits = limits }).IsAuthorized);
+            var custom = trust.Sign(work with { Waits = limits });
+            Assert.True(trust.Validate(custom).IsAuthorized);
+            Assert.False(trust.Validate(custom with { Waits = WaitLimits.Defaults }).IsAuthorized);
+        }
         foreach (var hours in new[] { 0, 24, 36 })
         {
             var signed = trust.Sign(work with { RecoveryHours = hours });

@@ -8,7 +8,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
     private readonly OrchestratorIdentity _orchestratorId;
-    private readonly TimeSpan _pickupTimeout;
+    private readonly TimeSpan? _pickupTimeout;
+    private readonly IRunTimingProvider? _timing;
     private readonly TimeSpan _pollInterval;
     private readonly PreparationControlLedger? _preparationControl;
     private readonly EndpointPathNamespaces _endpointPaths;
@@ -24,14 +25,16 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         TimeSpan? pollInterval = null,
         PreparationControlLedger? preparationControl = null,
         EndpointPathNamespaces? endpointPaths = null,
-        EndpointSpoolAvailability? availability = null)
+        EndpointSpoolAvailability? availability = null,
+        IRunTimingProvider? timing = null)
     {
         _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
         _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
         _trustService = trustService ?? throw new ArgumentNullException(nameof(trustService));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
-        _pickupTimeout = pickupTimeout ?? TimeSpan.FromMinutes(5);
+        _pickupTimeout = pickupTimeout;
+        _timing = timing;
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
         _preparationControl = preparationControl;
         _availability = availability;
@@ -44,6 +47,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         CancellationToken cancellationToken = default)
     {
         request = request.Validate();
+        var waits = request.Publication?.Waits ?? _timing?.GetRunTiming().Waits ?? WaitLimits.Defaults;
 
         var root = _endpointJobRoots.GetRequired(request.EndpointId);
         _availability?.RequireAccess(root);
@@ -90,6 +94,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 ObserveRootOnly = preparationRoot.ObserveRootOnly,
                 HashSelectedPathsOnly = preparationRoot.HashSelectedPathsOnly,
                 RequestedAt = startedAt,
+                Waits = waits,
                 RecoveryHours = request.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours
             };
 
@@ -253,7 +258,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         var incomingPath = Path.Combine(
             EndpointJobLayout.Incoming(endpointJobsRoot),
             EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
-        var pickupDeadline = DateTimeOffset.UtcNow + _pickupTimeout;
+        var pickupTimeout = _pickupTimeout ?? TimeSpan.FromMinutes(request.Waits.PreparationPickupMinutes);
+        var pickupDeadline = DateTimeOffset.UtcNow + pickupTimeout;
         var wasPickedUp = false;
         long lastProgressSequence = -1;
         long activityPosition = 0;
@@ -336,7 +342,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         Status = EndpointOperationStatus.Failed,
                         CompletedAt = _clock.UtcNow,
                         FailureKind = EndpointFailureKind.EndpointUnavailable,
-                        Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {_pickupTimeout}."
+                        Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {pickupTimeout}."
                     };
                 }
             }

@@ -131,6 +131,21 @@ public partial class SettingsViewModel : ObservableObject
     private string _recoveryHours = AutomaticRecovery.DefaultHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     [ObservableProperty]
+    private string _fileLockMinutes = MinutesText(WaitLimits.Defaults.FileLockMinutes);
+
+    [ObservableProperty]
+    private string _transferRecordMinutes = MinutesText(WaitLimits.Defaults.TransferRecordMinutes);
+
+    [ObservableProperty]
+    private string _jobRecordMinutes = MinutesText(WaitLimits.Defaults.JobRecordMinutes);
+
+    [ObservableProperty]
+    private string _preparationPickupMinutes = MinutesText(WaitLimits.Defaults.PreparationPickupMinutes);
+
+    [ObservableProperty]
+    private string _stalledEndpointMinutes = MinutesText(WaitLimits.Defaults.StalledEndpointMinutes);
+
+    [ObservableProperty]
     private bool _playCompletionSounds = true;
 
     public SettingsViewModel(IOrchestratorControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
@@ -427,15 +442,32 @@ public partial class SettingsViewModel : ObservableObject
         DestinationMinimumFreeMiB = BytesToMiB(normalized.DestinationSpace.MinimumFreeBytes);
         PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
         RecoveryHours = normalized.RecoveryHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        FileLockMinutes = MinutesText(normalized.Waits.FileLockMinutes);
+        TransferRecordMinutes = MinutesText(normalized.Waits.TransferRecordMinutes);
+        JobRecordMinutes = MinutesText(normalized.Waits.JobRecordMinutes);
+        PreparationPickupMinutes = MinutesText(normalized.Waits.PreparationPickupMinutes);
+        StalledEndpointMinutes = MinutesText(normalized.Waits.StalledEndpointMinutes);
         ConfigurationStatusMessage = statusMessage;
         if (notifyChanged)
             ConfigurationChanged?.Invoke(this, normalized);
     }
 
+    private static string MinutesText(int minutes) => minutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static int Minutes(string text, string field) =>
+        int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var value) ? value : throw new ArgumentException($"{field} requires whole minutes of zero or more.");
+
     private RuntimeConfigurationDto BuildConfigurationFromFields() =>
         new RuntimeConfigurationDto
         {
             Revision = _configurationRevision,
+            Waits = new WaitLimits(
+                Minutes(FileLockMinutes, "Locked file"),
+                Minutes(TransferRecordMinutes, "Transfer proof or rename record"),
+                Minutes(JobRecordMinutes, "Job record"),
+                Minutes(PreparationPickupMinutes, "Preparation pickup"),
+                Minutes(StalledEndpointMinutes, "Show stalled endpoint after")),
             RecoveryHours = int.TryParse(RecoveryHours.Trim(), System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var hours)
                 ? hours : throw new ArgumentException("Enter a whole number of recovery hours, or 0 to disable automatic recovery."),

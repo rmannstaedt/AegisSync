@@ -57,6 +57,13 @@ payload, or final-destination I/O. Process-down recovery does not count as a row
 failure attempt. Real row processing failures retry twice, for three total attempts, before the row
 is failed. Completed rows remain completed.
 
+Only repeatable, precommit payload errors consume the three attempts. A lock on a proof
+or rename intent parks its own row without holding the volume lane. Preserve both the
+record and any earlier payload deadline. After any uncertain rename, reconcile the verified
+identity and checksum before reporting success. Never retry a rename as a payload read.
+Endpoints enforce the signed wait limits locally. Settle expired locks from stored evidence
+alone. Keep the 24-hour default interruption policy separate from minute-based waits.
+
 File-based orchestrator submissions must not remain in `.processing.json` limbo after
 pre-execution failure. Safe/readable failures should become normal failed job artifacts; unsafe or
 unreadable claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.

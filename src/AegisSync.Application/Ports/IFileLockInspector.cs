@@ -12,7 +12,7 @@ public sealed class FileBusyException(string path, Exception cause)
     : IOException($"Temporarily locked, waiting for access to '{path}'. {cause.Message}", cause)
 {
     public string FilePath { get; } = path;
+    public bool TransferRecord { get; init; }
     public static readonly TimeSpan RecordInterval = TimeSpan.FromMilliseconds(50);
-    public static readonly TimeSpan RecordLimit = TimeSpan.FromMinutes(2);
-    public static readonly TimeSpan Limit = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan RecordLimit = TimeSpan.FromMinutes(WaitLimits.Defaults.JobRecordMinutes);
 }

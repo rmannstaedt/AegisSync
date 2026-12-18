@@ -200,7 +200,7 @@ Existing jobs in progress keep the value they started with.
 | What you see | What is happening |
 | --- | --- |
 | Waiting or copying | A worker is waiting for resources or writing a temporary file on the receiving volume. |
-| Waiting for an endpoint | After two minutes without an update, Jobs shows the endpoint and how long the Orchestrator has waited. Check the endpoint service and its connection. A long transfer can also have a quiet period. |
+| Waiting for an endpoint | After the configured delay without an update (two minutes by default), Jobs shows the endpoint and how long the Orchestrator has waited. Check the endpoint service and its connection. A long transfer can also have a quiet period. |
 | Verifying... | The Orchestrator is checking incomplete or conflicting evidence. The job still holds its folders while a writer might have work left. |
 | Finished (unverified) | All writers have stopped. The report explains which transfer evidence was missing or inconsistent. The two-way baseline stays unchanged. Review the folders before approving a new run. |
 | Verifying | The receiver checks the temporary file against the expected checksum. A finished copy bar alone cannot establish success. |
@@ -215,10 +215,28 @@ AegisSync shows the waiting file while other files continue. If an application i
 check whether you have the file open. Save your changes and close it normally if appropriate.
 A listed application was using the file when the wait began. It may have released it since.
 
-Each endpoint waits at least ten minutes per file and can keep retrying while it works
+By default each endpoint waits at least ten minutes per file and can keep retrying while it works
 on other files in the same batch. If a lock expires, the old action can never touch that file
 again. A locked file during scanning can block the folder pair so that missing data cannot
 be mistaken for a deletion. After resolving the lock, start a fresh sync and review its plan.
+
+### Changing wait limits
+
+Open **Settings → Configuration → Wait limits**. Enter whole minutes and save. Changes apply
+to new work. A job already approved keeps its limits, even while the desktop is closed.
+
+| Setting | Default | What it controls |
+| --- | ---: | --- |
+| Locked file | 10 | Minimum time to retry a blocked file |
+| Transfer proof or rename record | 2 | Minimum time to regain access to the evidence of a transfer |
+| Job record | 2 | How long to retry access to a busy job record |
+| Preparation pickup | 5 | Time for an endpoint to pick up a preparation request |
+| Show stalled endpoint after | 2 | When Jobs starts showing an elapsed wait |
+
+Zero allows immediate failure once independent work is done. A zero notice delay shows
+the wait immediately. The notice never stops a job. If a transfer record stays locked,
+AegisSync reports that it cannot confirm the outcome. An earlier file deadline still applies.
+Automatic recovery after an interruption is configured separately in hours.
 
 ### If you need to stop
 

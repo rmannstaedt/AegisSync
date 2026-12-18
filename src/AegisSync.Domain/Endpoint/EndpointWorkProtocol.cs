@@ -165,11 +165,14 @@ public sealed record EndpointWorkRequest
     public IReadOnlyList<EndpointWorkItem>? Items { get; init; }
     public required DateTimeOffset RequestedAt { get; init; }
     public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public EndpointWorkAuthorization? Authorization { get; init; }
 
     public EndpointWorkRequest Validate()
     {
         AutomaticRecovery.ValidateHours(RecoveryHours);
+        ArgumentNullException.ThrowIfNull(Waits);
+        Waits.Validate();
         ValidateSchema(SchemaVersion, nameof(SchemaVersion));
         ArgumentNullException.ThrowIfNull(OperationId);
         ArgumentNullException.ThrowIfNull(OrchestratorId);
@@ -483,6 +486,7 @@ public sealed record EndpointWorkItemState
     public int StorageRetryCount { get; init; }
     public DateTimeOffset? RetryAfterUtc { get; init; }
     public DateTimeOffset? LockedSinceUtc { get; init; }
+    public TransferRecordWait? RecordWait { get; init; }
     public EndpointFailureKind? LastFailureKind { get; init; }
     public string? LastFailureMessage { get; init; }
     public string? CompletionMessage { get; init; }
@@ -513,6 +517,9 @@ public sealed record EndpointWorkItemState
             throw new ArgumentOutOfRangeException(nameof(AttemptCount), AttemptCount, "Attempt count cannot be negative.");
         if (StorageRetryCount < 0 || (Status == EndpointWorkItemStatus.WaitingForStorage && RetryAfterUtc is null))
             throw new InvalidDataException("A storage wait requires a valid retry schedule.");
+        if (RecordWait is { } wait && (LockedSinceUtc is null || wait.SinceUtc == default ||
+            LockedSinceUtc != (wait.PayloadSinceUtc ?? wait.SinceUtc) || wait.PayloadSinceUtc > wait.SinceUtc))
+            throw new InvalidDataException("Invalid transfer record wait.");
         if (Status == EndpointWorkItemStatus.WaitingForStorage && LastFailureKind == EndpointFailureKind.FileLocked &&
             LockedSinceUtc is null)
             throw new InvalidDataException("A locked file requires the original observation time.");

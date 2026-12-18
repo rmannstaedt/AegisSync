@@ -45,12 +45,16 @@ public sealed class OrchestratorDeferredCompletionTests
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
             orchestrationClock: clock, serviceClock: clock, endpointHash: verification);
         var (plan, destination) = await WritePlanAsync(host.JobsRoot, "unattended", ct);
+        var waits = new WaitLimits(7, 0, recoveryHours == 0 ? 0 : 3, 8, 1);
         string run;
         using (var desktop = new HttpOrchestratorControlClient(host.BaseAddress))
         {
             var settings = await desktop.GetConfigurationAsync(ct);
-            await desktop.UpdateConfigurationAsync(settings with { RecoveryHours = recoveryHours }, ct);
+            await desktop.UpdateConfigurationAsync(settings with { RecoveryHours = recoveryHours, Waits = waits }, ct);
+            Assert.Equal(waits, (await desktop.GetConfigurationAsync(ct)).Waits);
             run = (await desktop.SubmitReviewedAsync(new SubmitDto(plan), ct)).RunId;
+            var updated = await desktop.GetConfigurationAsync(ct);
+            await desktop.UpdateConfigurationAsync(updated with { Waits = settings.Waits }, ct);
         }
 
         // The services stay alive. No client polls the run or sends a control ticket.
@@ -62,11 +66,24 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Equal(JobStatus.Completed, finished.Status);
         Assert.Null(finished.InterruptedAt);
         Assert.Equal(recoveryHours, finished.RecoveryHours);
+        Assert.Equal(waits, finished.Waits);
+        if (waits.JobRecordMinutes == 0)
+        {
+            var reopened = new FileSystemJobStore(host.JobsRoot, clock);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            using (File.Open(Path.Combine(host.JobsRoot, run, "job.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                await Assert.ThrowsAsync<FileBusyException>(() => host.JobStore.ReadMetadataAsync(run, timeout.Token));
+                await Assert.ThrowsAsync<FileBusyException>(() => reopened.ListJobsAsync(timeout.Token));
+            }
+            Assert.Equal(JobStatus.Completed, (await reopened.ReadMetadataAsync(run, ct)).Status);
+        }
         foreach (var id in finished.ExecutionDispatchProof!.EndpointOperationIds)
         {
             var signed = await new JsonEndpointWorkArtifactStore().ReadRequestAsync(
                 Path.Combine(host.JobsRoot, run, "endpoint-dispatch", EndpointJobLayout.EndpointWorkRequestFileName(id)), ct);
             Assert.Equal(recoveryHours, signed.RecoveryHours);
+            Assert.Equal(waits, signed.Waits);
         }
         Assert.Equal(clock.UtcNow, finished.LastUpdatedAt);
         Assert.Equal("Payload for unattended", await File.ReadAllTextAsync(destination, ct));
@@ -1107,11 +1124,31 @@ public sealed class OrchestratorDeferredCompletionTests
             Assert.Contains("temporarily locked", active?.ExecutionProgress?.FileWait);
             var job = await host.JobStore.LoadJobAsync(runId, ct);
             var progress = Path.Combine(job.JobFolder, "progress.json");
-            using (File.Open(progress, FileMode.Open, FileAccess.Read, FileShare.None))
+            // The producer replaces this optional sample while the payload is held.
+            // Synchronize only the fault injection, never retry a status assertion.
+            using (await AcquireCheckpointAsync())
                 await AssertWaiting(unavailable: true);
             var moved = Path.Combine(job.JobFolder, "previous-progress.json");
-            File.Move(progress, moved);
+            await WaitForAsync(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                try { File.Move(progress, moved); return Task.FromResult(true); }
+                catch (IOException ex) when (Replacing(ex)) { return Task.FromResult(false); }
+            }, ct);
             await AssertWaiting();
+
+            static bool Replacing(IOException ex) => ex is FileNotFoundException ||
+                ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
+
+            async Task<FileStream> AcquireCheckpointAsync()
+            {
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try { return File.Open(progress, FileMode.Open, FileAccess.Read, FileShare.None); }
+                    catch (IOException ex) when (Replacing(ex)) { await Task.Delay(20, ct); }
+                }
+            }
 
             async Task AssertWaiting(bool unavailable = false)
             {

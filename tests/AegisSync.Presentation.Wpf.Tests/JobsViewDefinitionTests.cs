@@ -30,6 +30,14 @@ public sealed class JobsViewDefinitionTests
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 var input = Assert.IsType<TextBox>(window.FindName("RecoveryHoursBox"));
                 Assert.Equal("24", input.Text);
+                var lockInput = Assert.IsType<TextBox>(window.FindName("FileLockMinutesBox"));
+                Assert.Equal("10", lockInput.Text);
+                lockInput.SetCurrentValue(TextBox.TextProperty, "0");
+                Assert.Equal("0", settings.FileLockMinutes);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("TransferRecordMinutesBox")).Text);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("JobRecordMinutesBox")).Text);
+                Assert.Equal("5", Assert.IsType<TextBox>(window.FindName("PreparationPickupMinutesBox")).Text);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("StalledEndpointMinutesBox")).Text);
                 input.SetCurrentValue(TextBox.TextProperty, "0");
                 Assert.Equal("0", settings.RecoveryHours);
                 input.SetCurrentValue(TextBox.TextProperty, "1.5");
@@ -37,6 +45,7 @@ public sealed class JobsViewDefinitionTests
                 settings.ResetConfigurationDefaults();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Assert.Equal("24", input.Text);
+                Assert.Equal("10", lockInput.Text);
             }
             finally { window.Close(); }
         });

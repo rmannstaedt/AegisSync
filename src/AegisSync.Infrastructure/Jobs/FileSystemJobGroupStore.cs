@@ -199,6 +199,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             {
                 RunId = c.RunId,
                 RecoveryHours = c.RecoveryHours,
+                Waits = c.Waits,
                 PlanPath = c.PlanPath,
                 FolderPairId = c.FolderPairId,
                 DisplayName = c.DisplayName,
@@ -267,7 +268,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 SafetyAssessmentRevision: c.SafetyAssessmentRevision,
                 QueuedProgress: c.QueuedProgress,
                 JobDefinitionId: c.JobDefinitionId)
-                { RecoveryHours = AutomaticRecovery.ValidateHours(c.RecoveryHours) }).ToArray(),
+                { RecoveryHours = AutomaticRecovery.ValidateHours(c.RecoveryHours), Waits = c.Waits.Validate() }).ToArray(),
             AdmissionFingerprint: dto.AdmissionFingerprint);
 
     // Carries the job group file fields exchanged through this contract.
@@ -285,6 +286,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     private sealed class JobGroupChildFileDto
     {
         public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+        public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
         public string RunId { get; init; } = "";
         public string PlanPath { get; init; } = "";
         public string? FolderPairId { get; init; }

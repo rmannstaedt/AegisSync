@@ -234,6 +234,7 @@ public sealed class OrchestratorHostedService : BackgroundService
             SubmittedAt = claim.Request.SubmittedAt,
             RecoveredClaim = claim.Request.RecoveredClaim,
             RecoveryHours = claim.Request.RecoveryHours,
+            Waits = claim.Request.Waits,
             SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
             PlanRevision = claim.Request.PlanRevision,
             SafetyAssessmentRevision = claim.Request.SafetyAssessmentRevision,
@@ -253,9 +254,9 @@ public sealed class OrchestratorHostedService : BackgroundService
             {
                 if (waits.TryAdd(path, DateTimeOffset.UtcNow))
                     Console.WriteLine($"[orchestrator] {request.RunId} {result.Message}");
-                if (DateTimeOffset.UtcNow - waits[path] >= FileBusyException.RecordLimit)
+                if (DateTimeOffset.UtcNow - waits[path] >= TimeSpan.FromMinutes(request.Waits.JobRecordMinutes))
                 {
-                    result = result with { Message = $"Admission blocked by a file lock for two minutes. {result.Message}" };
+                    result = result with { Message = $"Admission blocked by a file lock for {request.Waits.JobRecordMinutes} minute(s). {result.Message}" };
                     break;
                 }
                 await Task.Delay(FileBusyException.RecordInterval, ct);

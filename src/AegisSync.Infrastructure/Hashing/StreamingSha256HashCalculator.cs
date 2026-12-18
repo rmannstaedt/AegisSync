@@ -28,6 +28,18 @@ public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? res
         string absolutePath, WindowsEndpointPathPolicy? pathPolicy, CancellationToken cancellationToken,
         IProgress<HashProgress>? progress)
     {
+        try { return await ReadHashAsync(absolutePath, pathPolicy, cancellationToken, progress); }
+        catch (IOException ex) when (SystemFileSystem.IsStorageUnavailable(ex, absolutePath))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new FileStorageUnavailableException(ex);
+        }
+    }
+
+    private async Task<HashOutcome> ReadHashAsync(
+        string absolutePath, WindowsEndpointPathPolicy? pathPolicy, CancellationToken cancellationToken,
+        IProgress<HashProgress>? progress)
+    {
         using var pins = pathPolicy?.Pin(absolutePath, holdLeaf: true);
         var beforeInfo = new FileInfo(absolutePath);
         var beforeSize = beforeInfo.Length;

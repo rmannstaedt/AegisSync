@@ -58,6 +58,7 @@ public sealed record JobGroupChildRecord(
     string? JobDefinitionId = null)
 {
     public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
 }
 
 // Carries approved work totals before a child job has published its own progress.

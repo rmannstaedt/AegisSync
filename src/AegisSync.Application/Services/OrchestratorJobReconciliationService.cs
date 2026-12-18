@@ -49,7 +49,7 @@ public class OrchestratorJobReconciliationService
                 Observations.Settled(job.RunId, operation);
                 continue;
             }
-            Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, null, active == true);
+            Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, null, job.Waits, active == true);
             foreach (var root in locations.Where(CanReadRoot))
             {
                 var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(route.OperationId));
@@ -59,7 +59,7 @@ public class OrchestratorJobReconciliationService
                     if (progress.OperationId == operation && progress.EndpointId == endpoint)
                     {
                         FileWaits.Update(job.RunId, operation, progress.FileWait);
-                        Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, progress);
+                        Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, progress, job.Waits);
                         break;
                     }
                 }
@@ -113,7 +113,7 @@ public class OrchestratorJobReconciliationService
         IReadOnlySet<string> Actions, EndpointWorkerTiming? Copy, EndpointWorkerTiming? Verify);
 
     internal async Task<ProgressObservation> ReadProgressAsync(
-        string runId, JobExecutionDispatchProof proof, IReadOnlyList<string> roots, CancellationToken ct)
+        string runId, JobExecutionDispatchProof proof, IReadOnlyList<string> roots, WaitLimits waits, CancellationToken ct)
     {
         var sourceSide = proof.SourceSide;
         var actions = new HashSet<string>(StringComparer.Ordinal);
@@ -136,7 +136,7 @@ public class OrchestratorJobReconciliationService
                 FileWaits.Update(runId, operation, null);
             }
             else
-                Observations.Observe(runId, operation, endpointId, _clock.UtcNow, null, active == true);
+                Observations.Observe(runId, operation, endpointId, _clock.UtcNow, null, waits, active == true);
             foreach (var root in locations.Where(CanReadRoot))
             {
                 var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(operation.Value));
@@ -154,7 +154,7 @@ public class OrchestratorJobReconciliationService
                 if (progress.OperationId != operation || progress.EndpointId != endpointId)
                     continue;
                 if (!settled)
-                    Observations.Observe(runId, operation, endpointId, _clock.UtcNow, progress);
+                    Observations.Observe(runId, operation, endpointId, _clock.UtcNow, progress, waits);
                 FileWaits.Update(runId, operation, settled ? null : progress.FileWait);
                 if (isCopy)
                     copy = progress.WorkerTiming;
@@ -257,6 +257,20 @@ public class OrchestratorJobReconciliationService
             {
                 return new(0, DisputedEvidence: $"Invalid item evidence for {action.ActionId}. {ex.Message}");
             }
+            // A peer may already have succeeded using the very proof the other endpoint
+            // has parked. Neither side can establish this action until the owner settles it.
+            if (Pending(source) || Pending(receiver))
+            {
+                if (publishing || StoppedWithPendingRow(source) || StoppedWithPendingRow(receiver))
+                    return new(0, DisputedEvidence: $"Unsettled endpoint evidence for action {action.ActionId}.");
+                continue;
+            }
+
+            static bool Pending(EndpointActionEvidence? evidence) =>
+                evidence?.ItemState is { } state && !EndpointItemEvidence.HasSettledDisposition(state);
+            bool StoppedWithPendingRow(EndpointActionEvidence? evidence) =>
+                Pending(evidence) && terminal.ContainsKey(evidence!.OperationId);
+
             var sent = source is null ? null : TargetStateForSourceEvidence(source);
             var received = receiver is null ? null : TargetStateForDestinationEvidence(receiver);
             bool ClaimedSuccess(bool onSource) => CopyOperation(job, side, onSource) is { } id &&
@@ -444,7 +458,7 @@ public class OrchestratorJobReconciliationService
             var itemStatePath = EndpointJobLayout.EndpointWorkItemStatePath(root, operationId.Value, action.ActionId);
             var state = await TryReadItemStateAsync(itemStatePath, cancellationToken);
             _availability?.RequireAccess(root);
-            if (state is null || !EndpointItemEvidence.HasSettledDisposition(state) ||
+            if (state is null ||
                 !EndpointCompletionEvidence.MatchesIdentity(
                     state, operationId, endpointId, job.RunId, action.ActionId, action.RelativePath.Value, side) ||
                 !string.Equals(destination, state.FinalDestinationPath, StringComparison.OrdinalIgnoreCase))

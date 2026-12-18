@@ -25,7 +25,8 @@ internal static class FileContention
     // ReplaceFile can also leave a very short gap at the published name. Only an existing
     // journal is evidence that a missing name might be transient.
     public static async Task<T> RetryAsync<T>(string path, Func<Task<T>> action, CancellationToken ct,
-        Func<bool>? expected = null, bool underAdmissionGate = false)
+        Func<bool>? expected = null, bool underAdmissionGate = false, TimeSpan? recordLimit = null,
+        Func<TimeSpan>? readLimit = null)
     {
         long? started = null;
         while (true)
@@ -35,8 +36,11 @@ internal static class FileContention
             catch (Exception ex) when (IsLock(ex) || ex is FileNotFoundException && expected?.Invoke() == true)
             {
                 // The submission worker re-enters admission outside the gate until the full deadline.
-                var budget = underAdmissionGate ? TimeSpan.FromMilliseconds(50)
-                    : IsLock(ex) ? FileBusyException.RecordLimit : TimeSpan.FromSeconds(1);
+                var locked = IsLock(ex);
+                if (locked && !underAdmissionGate)
+                    recordLimit ??= readLimit?.Invoke() ?? FileBusyException.RecordLimit;
+                var budget = underAdmissionGate ? (locked ? TimeSpan.Zero : FileBusyException.RecordInterval)
+                    : locked ? recordLimit!.Value : TimeSpan.FromSeconds(1);
                 started ??= System.Diagnostics.Stopwatch.GetTimestamp();
                 if (System.Diagnostics.Stopwatch.GetElapsedTime(started.Value) >= budget)
                 {
@@ -57,10 +61,10 @@ internal static class FileContention
             File.Move(temp, path);
     }
 
-    public static Task PublishAsync(string temp, string path, CancellationToken ct) =>
+    public static Task PublishAsync(string temp, string path, CancellationToken ct, TimeSpan? recordLimit = null) =>
         RetryAsync(path, () =>
         {
             Publish(temp, path);
             return Task.FromResult(true);
-        }, ct);
+        }, ct, recordLimit: recordLimit);
 }

@@ -493,7 +493,7 @@ AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 - Process restart is not a row processing failure attempt. Valid signed claimed work is recovered;
   real row processing failures retry twice, for three total attempts, before a row is failed.
 - Endpoint progress may include `fileWait`. Sharing and byte-range locks defer dependent work
-  for at least ten minutes per file while independent work continues. An expired action records
+  for the configured minimum per file (default ten minutes) while independent work continues. An expired action records
   `FileLocked` without any further access to that file. Incomplete scans block the pair.
 - A busy job record can return HTTP 503 after retries. Its reservations remain protected.
 - Failed endpoint work writes structured failure artifacts and may preserve failed payload evidence.

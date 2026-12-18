@@ -198,7 +198,7 @@ internal sealed class EndpointMirrorWork(
             await WriteIntentAsync(jobsRoot, request, item, intent with { Disposition = disposition }, CancellationToken.None);
             return new(path, heldPath, DisposalMessage(disposition, heldPath), Changed: true);
         }
-        catch (Exception ex) when (ex is not JournalUnavailableException &&
+        catch (Exception ex) when (ex is not (JournalUnavailableException or FileBusyException) &&
                                    ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new IOException($"{ex.Message} Mirror holding path '{heldPath}'.", ex);
@@ -239,6 +239,7 @@ internal sealed class EndpointMirrorWork(
         EndpointMirrorIntent intent, CancellationToken cancellationToken)
     {
         try { await artifacts.WriteMirrorIntentAsync(intent, IntentPath(jobsRoot, request, item), cancellationToken); }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new JournalUnavailableException(ex); }
     }
 

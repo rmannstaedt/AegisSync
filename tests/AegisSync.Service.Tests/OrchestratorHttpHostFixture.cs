@@ -216,7 +216,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             OrchestratorIdentity.Parse(options.OrchestratorId),
             pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(10),
-            preparationControl: preparationControl);
+            preparationControl: preparationControl, timing: runtimeConfigurationStore);
         builder.Services.AddSingleton<IEndpointRunPreparationWorker>(preparationWorker);
         var files = new FileTwoWayBaselineStore(jobsRoot);
         var baselineStore = wrapBaselineStore?.Invoke(files) ?? files;
@@ -232,7 +232,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
         builder.Services.AddSingleton(runtimeConfigurationStore);
-        builder.Services.AddSingleton<IRecoveryHoursProvider>(runtimeConfigurationStore);
+        builder.Services.AddSingleton<IRunTimingProvider>(runtimeConfigurationStore);
         builder.Services.AddSingleton(new PreflightService(fs, destinationSpaceScheduler));
         var mdWriter = new MarkdownReportWriter();
         var jsonWriter = new JsonReportWriter();

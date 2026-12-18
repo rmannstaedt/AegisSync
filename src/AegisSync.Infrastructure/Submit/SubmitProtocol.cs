@@ -13,6 +13,7 @@ public sealed record SubmitRequest
     public DateTimeOffset SubmittedAt { get; init; }
     public bool RecoveredClaim { get; init; }
     public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public bool SafetyOverrideApproved { get; init; }
     public string? PlanRevision { get; init; }
     public string? SafetyAssessmentRevision { get; init; }
@@ -140,6 +141,9 @@ public static class SubmitProtocol
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
                 RecoveredClaim = root.TryGetProperty("recoveredClaim", out var recovered) && recovered.GetBoolean(),
+                Waits = root.TryGetProperty("waits", out var waits)
+                    ? (waits.Deserialize<WaitLimits>(WriteOptions) ?? throw new InvalidDataException("Missing wait limits.")).Validate()
+                    : WaitLimits.Defaults,
                 RecoveryHours = root.TryGetProperty("recoveryHours", out var hours)
                     ? AutomaticRecovery.ValidateHours(hours.GetInt32()) : AutomaticRecovery.DefaultHours,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
@@ -218,6 +222,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             PlanRevision = request.PlanRevision,
             SubmittedAt = request.SubmittedAt,
             RecoveryHours = request.RecoveryHours,
+            Waits = request.Waits,
             SafetyOverrideApproved = request.SafetyOverrideApproved,
             SafetyAssessmentRevision = request.SafetyAssessmentRevision,
             JobDefinitionName = request.JobDefinitionName,
@@ -372,7 +377,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var group = await ReadCommittedGroupAsync(request.GroupId!, ct);
         return group is not null && group.Children.Any(child =>
             child.RunId == request.RunId &&
-            child.RecoveryHours == request.RecoveryHours &&
+            child.RecoveryHours == request.RecoveryHours && child.Waits == request.Waits &&
             child.PlanPath == request.PlanPath &&
             child.PlanRevision == request.PlanRevision &&
             child.SafetyAssessmentRevision == request.SafetyAssessmentRevision &&

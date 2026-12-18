@@ -31,7 +31,7 @@ public sealed class EndpointTransferResultReader(IEndpointWorkArtifactStore arti
                 EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId), ct);
             // A failed batch still reports its failure if a foreign state occupied this slot.
             // An unrelated row can neither establish success nor conceal a terminal failure.
-            if (state?.Status == EndpointWorkItemStatus.Succeeded &&
+            if (state?.Status == EndpointWorkItemStatus.Succeeded && EndpointItemEvidence.HasSettledDisposition(state) &&
                 EndpointCompletionEvidence.MatchesIdentity(state, request.OperationId, request.EndpointId,
                     request.RunId!, item.ActionId, item.RelativePath, item.SourceSide!.Value))
                 rows.Add(await RequireStateAsync(request, item, state, ct));
@@ -48,7 +48,7 @@ public sealed class EndpointTransferResultReader(IEndpointWorkArtifactStore arti
         var source = request.OperationKind == EndpointOperationKind.SourceTransferBatch;
         var proofPath = source
             ? EndpointJobLayout.EndpointSourceProofFileName(request.OperationId.Value, item.ActionId) : item.SourceProofPath;
-        if (state.Status != EndpointWorkItemStatus.Succeeded ||
+        if (state.Status != EndpointWorkItemStatus.Succeeded || !EndpointItemEvidence.HasSettledDisposition(state) ||
             !EndpointCompletionEvidence.MatchesIdentity(state, request.OperationId, request.EndpointId,
                 request.RunId!, item.ActionId, item.RelativePath, item.SourceSide!.Value) ||
             !string.Equals(source ? Path.GetFileName(state.SourceProofPath) : state.SourceProofPath,

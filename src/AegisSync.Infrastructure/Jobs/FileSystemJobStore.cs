@@ -89,6 +89,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
             RecoveryHours = AutomaticRecovery.ValidateHours(recovery?.Hours ?? AutomaticRecovery.DefaultHours),
+            Waits = (recovery?.Waits ?? WaitLimits.Defaults).Validate(),
             RejectedBeforeDispatch = recovery?.RejectedBeforeDispatch == true,
             InterruptedAt = recovery?.InterruptedAt,
             OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
@@ -107,6 +108,11 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
                 HistoryKey = PerformanceHistoryKeyBuilder.TryBuild(plan, profileId, folderPairId, dispatchProof?.ExecutorKind),
                 UseAdaptiveEta = dispatchProof?.ExecutorKind == JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
             }, cancellationToken);
+        // Publish the immutable read budget together with the job. A locked job.json
+        // cannot itself tell the reader how long to retry, particularly after restart.
+        if (metadata.Waits.JobRecordMinutes != WaitLimits.Defaults.JobRecordMinutes)
+            await WriteJsonAtomicallyAsync(Path.Combine(stagingFolder, "record-wait.json"),
+                new RecordWait(runId, metadata.Waits.JobRecordMinutes), cancellationToken);
         await WriteJobJsonAsync(stagingFolder, metadata, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         Directory.Move(stagingFolder, jobFolder);
@@ -128,7 +134,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
 
         var metadata = await ReadJobJsonAsync(jobFolder, cancellationToken);
-        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken, _underAdmissionGate);
+        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken, _underAdmissionGate,
+            TimeSpan.FromMinutes(metadata.Waits.JobRecordMinutes));
         return new JobHandle
         {
             RunId = runId,
@@ -223,7 +230,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), cancellationToken, _underAdmissionGate);
+                var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), cancellationToken, _underAdmissionGate,
+                    readLimit: () => ReadLimit(directory));
                 plans.Add(string.Equals(JobFolder(plan.RunIdCandidate), directory, StringComparison.OrdinalIgnoreCase) ? plan : null);
             }
             catch (Exception ex) when (IsUnreadable(ex)) { plans.Add(null); }
@@ -619,7 +627,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
                     if (strict && !MaintenanceRecords.Exists(jobJsonPath))
                         throw new FileNotFoundException("Missing job metadata.", jobJsonPath);
                     return Task.FromResult(ReadJobJsonDocument(jobJsonPath, strict));
-                }, ct, () => HasJournal(jobFolder), _underAdmissionGate);
+                }, ct, () => HasJournal(jobFolder), _underAdmissionGate, readLimit: () => ReadLimit(jobFolder));
                 var root = doc.RootElement;
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
@@ -712,6 +720,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             orchestratorExecutionInterrupted = metadata.OrchestratorExecutionInterrupted,
             interruptedAt = metadata.InterruptedAt,
             recoveryHours = metadata.RecoveryHours,
+            waits = metadata.Waits,
             rejectedBeforeDispatch = metadata.RejectedBeforeDispatch,
             pendingCompletion = metadata.PendingCompletion,
             disputedCompletion = metadata.DisputedCompletion,
@@ -736,10 +745,11 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
                     volumeReservations = metadata.ExecutionDispatchProof.VolumeReservations
                 }
         };
-        await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
+        await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct,
+            recordLimit: TimeSpan.FromMinutes(metadata.Waits.JobRecordMinutes));
     }
 
-    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct, bool telemetry = false) =>
+    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct, bool telemetry = false, TimeSpan? recordLimit = null) =>
         WriteAtomicallyAsync(path, async tempPath =>
         {
             await using var stream = new FileStream(
@@ -747,13 +757,13 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
             await stream.FlushAsync(ct);
             stream.Flush(flushToDisk: true);
-        }, ct, telemetry);
+        }, ct, telemetry, recordLimit);
 
     private static async Task WriteAtomicallyAsync(
         string path,
         Func<string, Task> writeTempFileAsync,
         CancellationToken ct,
-        bool telemetry = false)
+        bool telemetry = false, TimeSpan? recordLimit = null)
     {
         var directory = Path.GetDirectoryName(path)
             ?? throw new InvalidOperationException($"Path has no directory: {path}");
@@ -769,7 +779,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             if (telemetry)
                 FileContention.Publish(tempPath, path);
             else
-                await FileContention.PublishAsync(tempPath, path, ct);
+                await FileContention.PublishAsync(tempPath, path, ct, recordLimit);
         }
         finally
         {
@@ -804,12 +814,34 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
         return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowDuplicateProperties = false }, ct);
     }
 
+    private sealed record RecordWait(string RunId, int Minutes);
+
+    private TimeSpan ReadLimit(string folder)
+    {
+        var path = Path.Combine(folder, "record-wait.json");
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var saved = JsonSerializer.Deserialize<RecordWait>(stream, Options);
+            if (saved is null || saved.Minutes < 0 ||
+                !string.Equals(JobFolder(saved.RunId), folder, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid job record wait policy.");
+            return TimeSpan.FromMinutes(saved.Minutes);
+        }
+        catch (FileNotFoundException) { return FileBusyException.RecordLimit; }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(path, ex); }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Unreadable job record wait policy.", ex);
+        }
+    }
+
     private async Task<JsonDocument> ReadKnownJobDocumentAsync(string path, string folder, CancellationToken ct)
     {
         try
         {
             return await FileContention.RetryAsync(path, () => ReadJobJsonDocumentAsync(path, ct), ct,
-                () => HasJournal(folder), _underAdmissionGate);
+                () => HasJournal(folder), _underAdmissionGate, readLimit: () => ReadLimit(folder));
         }
         catch (FileNotFoundException ex) when (HasJournal(folder))
         {
@@ -848,6 +880,9 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
                                                interrupted.ValueKind == JsonValueKind.True,
             InterruptedAt = root.TryGetProperty("interruptedAt", out var interruptedAt) && interruptedAt.ValueKind != JsonValueKind.Null
                 ? interruptedAt.GetDateTimeOffset() : null,
+            Waits = root.TryGetProperty("waits", out var waits)
+                ? (waits.Deserialize<WaitLimits>(Options) ?? throw new InvalidDataException("Missing wait limits.")).Validate()
+                : WaitLimits.Defaults,
             RecoveryHours = root.TryGetProperty("recoveryHours", out var recoveryHours)
                 ? AutomaticRecovery.ValidateHours(recoveryHours.GetInt32()) : AutomaticRecovery.DefaultHours,
             RejectedBeforeDispatch = root.TryGetProperty("rejectedBeforeDispatch", out var rejected) && rejected.GetBoolean(),

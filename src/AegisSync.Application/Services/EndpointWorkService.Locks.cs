@@ -15,7 +15,7 @@ public sealed partial class EndpointWorkService
         {
             var path = Path.Combine(EndpointJobLayout.Working(root), request.OperationId.Value + ".transfer-locks.json");
             if ((await _artifacts.ReadLocksAsync(path, ct)).SingleOrDefault() is { } saved &&
-                _clock.UtcNow - saved.Since >= FileBusyException.Limit)
+                _clock.UtcNow >= EndpointLockDeadline.For(saved, request.Waits))
                 return await ExpireSingleAsync(root, workingPath, request, saved, ct);
         }
         if (request.Items is { Count: > 0 } items)
@@ -34,7 +34,7 @@ public sealed partial class EndpointWorkService
                         continue;
                     }
                 }
-                catch (InvalidDataException ex)
+                catch (Exception ex) when (ex is InvalidDataException or EndpointItemEvidence.ProofUnavailable or FileBusyException)
                 {
                     // This operation has expired. Preserve the journal and never probe its payload.
                     rows.Add(RejectedItem(item, $"Expired with unverified evidence. {ex.Message}",
@@ -46,7 +46,7 @@ public sealed partial class EndpointWorkService
                     rows.Add(settled);
                     continue;
                 }
-                if (state?.LockedSinceUtc is not null && Expired(state, _clock.UtcNow))
+                if (state?.LockedSinceUtc is not null && EndpointLockDeadline.Expired(state, _clock.UtcNow, request.Waits))
                 {
                     var failure = FailedItem(item, $"Expired file lock. {state.LastFailureMessage}",
                         EndpointFailureKind.FileLocked, null, null);
@@ -86,52 +86,85 @@ public sealed partial class EndpointWorkService
         Task<ProcessOutcome> ExpireAsync(EndpointFileLock expired, CancellationToken token) =>
             ExpireSingleAsync(root, workingPath, request, expired, token);
 
+        var attemptsPath = Path.Combine(EndpointJobLayout.Working(root), id.Value + ".transfer-attempts.json");
+        var prior = await _artifacts.ReadAttemptsAsync(attemptsPath, ct);
+        if (prior is not null && (prior.Operation != id.Value || prior.Signature != request.Authorization?.Signature ||
+            prior.Count is < 1 or > MaxItemAttempts || string.IsNullOrWhiteSpace(prior.Message)))
+            throw new InvalidDataException("Invalid attempt record for single transfer.");
+        if (prior?.Count == MaxItemAttempts)
+            return await FailAsync(root, request, workingPath, prior.Message, null, null, false, ct);
+
         // Both restricted-path validation and volume resolution can open Windows handles.
-        if (saved is not null && _clock.UtcNow - saved.Since >= FileBusyException.Limit)
-            return await ExpireAsync(saved, ct);
-
-        if (!pathPolicy.IsAllowed(path))
+        for (var attempt = (prior?.Count ?? 0) + 1; ; attempt++)
         {
-            var side = request.OperationKind == EndpointOperationKind.SourceTransfer ? "Source" : "Destination";
-            return await RejectAsync(root, request, workingPath, $"{side} path is outside endpoint path policy.",
-                EndpointFailureKind.PathPolicyRejected, ct);
-        }
+            ct.ThrowIfCancellationRequested();
+            if (saved is not null && _clock.UtcNow >= EndpointLockDeadline.For(saved, request.Waits))
+                return await ExpireAsync(saved, ct);
+            try
+            {
+                if (!pathPolicy.IsAllowed(path))
+                {
+                    var side = request.OperationKind == EndpointOperationKind.SourceTransfer ? "Source" : "Destination";
+                    return await RejectAsync(root, request, workingPath, $"{side} path is outside endpoint path policy.",
+                        EndpointFailureKind.PathPolicyRejected, ct);
+                }
+                if (_payloadPaths.StagingProblem(request, request.DestinationPath!, request.StagedPayloadPath!, pathPolicy) is { } problem)
+                    return await RejectAsync(root, request, workingPath, problem, EndpointFailureKind.PathPolicyRejected, ct);
 
-        if (_payloadPaths.StagingProblem(request, request.DestinationPath!, request.StagedPayloadPath!, pathPolicy) is { } problem)
-            return await RejectAsync(root, request, workingPath, problem, EndpointFailureKind.PathPolicyRejected, ct);
-
-        return await RunScheduledAsync(request, path, EndpointVolumeWorkLaneKind.ContentHash, async token =>
-        {
-            if (saved is not null && _clock.UtcNow - saved.Since >= FileBusyException.Limit)
-                return await ExpireAsync(saved, token);
-
-            try { return await work(token); }
+                return await RunScheduledAsync(request, path, EndpointVolumeWorkLaneKind.ContentHash,
+                    token => saved is not null && _clock.UtcNow >= EndpointLockDeadline.For(saved, request.Waits)
+                        ? ExpireAsync(saved, token) : work(token), ct);
+            }
+            catch (PayloadAttemptFailure ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                await _artifacts.SaveAttemptsAsync(attemptsPath,
+                    new(id.Value, request.Authorization?.Signature, attempt, ex.Message), CancellationToken.None);
+                if (attempt >= MaxItemAttempts)
+                    return await FailAsync(root, request, workingPath, ex.Message, null, null, false, ct);
+            }
             catch (Exception ex) when (Locked(ex))
             {
-                token.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
                 var now = _clock.UtcNow;
-                if (saved is null)
-                {
-                    var inspector = _fs as IFileLockInspector;
-                    var users = inspector?.DescribeFileUsers(path) ?? inspector?.DescribeFileUsers(request.StagedPayloadPath!);
-                    saved = new EndpointFileLock(Path.GetFileName(path), now,
-                        FileWaitMessage.Describe(request.EndpointId.Value, path, now, ex, users));
-                    await _artifacts.SaveLocksAsync(journal, [saved], token);
-                }
-
+                saved = DescribeWait(request, Path.GetFileName(path), path, ex, now, saved);
+                await _artifacts.SaveLocksAsync(journal, [saved], ct);
+                var deadline = EndpointLockDeadline.For(saved, request.Waits);
+                if (now >= deadline)
+                    return await ExpireAsync(saved, ct);
                 var notice = $"Temporarily locked. Waiting for access. {saved.Detail}";
                 _lockNotices[id] = notice;
-                var deadline = saved.Since + FileBusyException.Limit;
                 _storageRetryAt[id] = now.AddSeconds(5) < deadline ? now.AddSeconds(5) : deadline;
-                await WriteProgressAsync(root, request, EndpointOperationStatus.Running, 1, token,
+                await WriteProgressAsync(root, request, EndpointOperationStatus.Running, 1, ct,
                     filesDiscovered: 1, currentPath: path, message: notice);
                 ReleaseRequestToIncoming(root, workingPath, id);
                 return new ProcessOutcome(EndpointOperationStatus.Running, request.RunId, id.Value, notice);
             }
-        }, ct);
+        }
     }
 
-    private sealed class LockPass(IClock clock)
+    private EndpointFileLock DescribeWait(EndpointWorkRequest request, string relative, string fallback,
+        Exception error, DateTimeOffset now, EndpointFileLock? prior)
+    {
+        if (prior is not null && now >= EndpointLockDeadline.For(prior, request.Waits))
+            return prior;
+        var path = (error as FileBusyException)?.FilePath ?? fallback;
+        var record = error is FileBusyException { TransferRecord: true };
+        var payloadSince = prior?.RecordWait is { } existing ? existing.PayloadSinceUtc : prior?.Since;
+        var recordWait = record ? prior?.RecordWait ?? new TransferRecordWait(now, payloadSince, prior?.Detail) : null;
+        var since = payloadSince ?? recordWait?.SinceUtc ?? now;
+        var users = (_fs as IFileLockInspector)?.DescribeFileUsers(path);
+        var detail = FileWaitMessage.Describe(request.EndpointId.Value, path, recordWait?.SinceUtc ?? since, error, users);
+        if (record)
+        {
+            detail = "Transfer record unavailable. The outcome cannot be confirmed. " + detail;
+            if (recordWait?.PayloadDetail is { } original)
+                detail += $" Earlier file lock: {original}";
+        }
+        return new(relative, since, detail) { RecordWait = recordWait };
+    }
+
+    private sealed class LockPass(IClock clock, WaitLimits waits)
     {
         private readonly HashSet<string> _expired = new(StringComparer.Ordinal);
         private DateTimeOffset _checkAt;
@@ -167,14 +200,15 @@ public sealed partial class EndpointWorkService
         public bool IsWaiting(EndpointWorkItem item) =>
             Pending.Count > 0 && Pending[^1].Item.ActionId == item.ActionId;
 
-        public void Defer(EndpointWorkItem item, EndpointWorkItemState state)
+        public void Defer(EndpointWorkItem item, EndpointWorkItemState state, bool newlyBlocked = false)
         {
-            if (!RetryingDuringWork && Expired(state, clock.UtcNow))
+            if (!newlyBlocked && !RetryingDuringWork && EndpointLockDeadline.Expired(state, clock.UtcNow, waits))
                 _expired.Add(item.ActionId);
             Pending.Add((item, state));
         }
 
-        public DateTimeOffset Next => Pending.Min(row => row.State.RetryAfterUtc!.Value);
+        public bool IsExpired(EndpointWorkItemState state) => EndpointLockDeadline.Expired(state, clock.UtcNow, waits);
+        public DateTimeOffset Next => Pending.Min(row => row.State.RetryAfterUtc ?? clock.UtcNow);
         public string Message => $"{Pending.Count} temporarily locked. Waiting for access. " +
             string.Join(Environment.NewLine, Pending.Take(8).Select(row => row.State.LastFailureMessage));
     }
@@ -182,19 +216,16 @@ public sealed partial class EndpointWorkService
     private bool Locked(Exception ex) => ex is FileBusyException ||
         (_fs as IFileLockInspector)?.IsFileLocked(ex) == true;
 
-    private static bool Expired(EndpointWorkItemState state, DateTimeOffset now) =>
-        state.LockedSinceUtc is { } since && now - since >= FileBusyException.Limit;
-
-    private void ThrowIfLockExpired(EndpointWorkItemState? previous, EndpointWorkItem item)
+    private void ThrowIfLockExpired(EndpointWorkItemState? previous, EndpointWorkItem item, WaitLimits waits)
     {
-        if (previous?.LockedSinceUtc is not null && Expired(previous, _clock.UtcNow))
+        if (previous is not null && EndpointLockDeadline.Expired(previous, _clock.UtcNow, waits))
             throw new FileBusyException(item.RelativePath, new IOException("The file lock deadline elapsed while waiting."));
     }
 
     private bool Parked(LockPass pass, EndpointWorkItem item, EndpointWorkItemState? state)
     {
         if (state?.LockedSinceUtc is null ||
-            ((pass.RetryingDuringWork || !Expired(state, _clock.UtcNow)) && !(state.RetryAfterUtc > _clock.UtcNow)))
+            ((pass.RetryingDuringWork || !pass.IsExpired(state)) && !(state.RetryAfterUtc > _clock.UtcNow)))
             return false;
         pass.Defer(item, state);
         return true;
@@ -211,39 +242,53 @@ public sealed partial class EndpointWorkService
         _lastBatchProgress.TryRemove(request.OperationId, out _);
     }
 
+    // A published success must never become executable again because its proof is locked.
+    private async Task<(EndpointWorkItemState? State, bool Waiting)> ReadTransferRowAsync(string root,
+        EndpointWorkRequest request, EndpointWorkItem item, IPathAllowlist? policy, LockPass pass, CancellationToken ct)
+    {
+        try { return (await _evidence.ReadAsync(root, request, item, ct, policy, pass.RetryingDuringWork), false); }
+        catch (EndpointItemEvidence.ProofUnavailable ex)
+        {
+            var state = ex.Success;
+            if (!Parked(pass, item, state))
+                await ParkAsync(root, request, item, state, state.AttemptCount, state.SourceProofPath, pass, ex.Error, ct);
+            return (null, true);
+        }
+    }
+
     private async Task ParkAsync(string root, EndpointWorkRequest request, EndpointWorkItem item,
         EndpointWorkItemState? state, int attempt, string? proof, LockPass pass, Exception error, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var now = _clock.UtcNow;
-        var since = state?.LockedSinceUtc ?? now;
+        var path = request.OperationKind switch
+        {
+            EndpointOperationKind.SourceTransferBatch => item.SourcePath!,
+            EndpointOperationKind.DestinationVerifyFinalizeBatch => item.DestinationPath!,
+            _ => Path.Combine(request.RootPath!, item.RelativePath)
+        };
+        var prior = state?.LockedSinceUtc is { } start
+            ? new EndpointFileLock(item.RelativePath, start, state.LastFailureMessage ?? item.RelativePath)
+                { RecordWait = state.RecordWait }
+            : null;
+        var wait = DescribeWait(request, item.RelativePath, path, error, now, prior);
         var count = Math.Min(MaxStorageRetryExponent, state?.StorageRetryCount ?? 0);
         var next = now.AddSeconds(1 << count);
-        if (now < since + FileBusyException.Limit && next > since + FileBusyException.Limit)
-            next = since + FileBusyException.Limit;
-
-        var message = state?.LockedSinceUtc is not null ? state.LastFailureMessage : null;
-        if (message is null && state is not null && Expired(state, now))
-            message = $"{request.EndpointId.Value} — '{item.RelativePath}' locked since {since:u}.";
-        if (message is null)
+        var deadline = EndpointLockDeadline.For(wait, request.Waits);
+        if (now < deadline && next > deadline)
+            next = deadline;
+        var problem = FailedItem(item, wait.Detail, EndpointFailureKind.FileLocked, null, null);
+        EndpointWorkItemState saved;
+        if (state?.Status == EndpointWorkItemStatus.Succeeded)
         {
-            var path = request.OperationKind switch
-            {
-                EndpointOperationKind.SourceTransferBatch => item.SourcePath!,
-                EndpointOperationKind.DestinationVerifyFinalizeBatch => item.DestinationPath!,
-                _ => Path.Combine(request.RootPath!, item.RelativePath)
-            };
-            var inspector = _fs as IFileLockInspector;
-            var users = inspector?.DescribeFileUsers(path);
-            if (item.StagedPayloadPath is { } stage && users is null)
-                users = inspector?.DescribeFileUsers(stage);
-            message = FileWaitMessage.Describe(request.EndpointId.Value, path, since, error, users);
+            saved = state with { LockedSinceUtc = wait.Since, RecordWait = wait.RecordWait, RetryAfterUtc = next,
+                StorageRetryCount = count + 1, LastFailureMessage = wait.Detail };
+            await _artifacts.WriteItemStateAsync(saved, ItemStatePath(root, request, item), ct);
         }
-
-        var problem = FailedItem(item, message, EndpointFailureKind.FileLocked, null, null);
-        var saved = await WriteItemStateAsync(root, request, item, EndpointWorkItemStatus.WaitingForStorage,
-            attempt, ct, proof, problem, count + 1, next, since);
-        pass.Defer(item, saved);
+        else
+            saved = await WriteItemStateAsync(root, request, item, EndpointWorkItemStatus.WaitingForStorage,
+                attempt, ct, proof, problem, count + 1, next, wait.Since, recordWait: wait.RecordWait);
+        pass.Defer(item, saved, newlyBlocked: prior is null);
         _lockNotices[request.OperationId] = pass.Message;
         if (pass.Pending.Count == 1)
         {
@@ -259,7 +304,7 @@ public sealed partial class EndpointWorkService
     {
         var now = _clock.UtcNow;
         // Never reopen an expired path, even for diagnostics. Settle from the journal only.
-        foreach (var (item, state) in pass.Pending.Where(row => Expired(row.State, now)))
+        foreach (var (item, state) in pass.Pending.Where(row => EndpointLockDeadline.Expired(row.State, now, request.Waits)))
         {
             var message = $"File lock timed out after {now - state.LockedSinceUtc!.Value:g}. " +
                 $"No further access will be attempted for this action. {state.LastFailureMessage}";
@@ -267,7 +312,7 @@ public sealed partial class EndpointWorkService
             await WriteItemStateAsync(root, request, item, EndpointWorkItemStatus.Failed,
                 state.AttemptCount, ct, state.SourceProofPath, failure, lockedSinceUtc: state.LockedSinceUtc);
         }
-        pass.Pending.RemoveAll(row => Expired(row.State, now));
+        pass.Pending.RemoveAll(row => EndpointLockDeadline.Expired(row.State, now, request.Waits));
         var notice = "Settling expired file locks.";
         if (pass.Pending.Count != 0)
         {

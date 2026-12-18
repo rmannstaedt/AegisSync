@@ -208,6 +208,11 @@ Endpoint, orchestrator, UI, or host process restart must not by itself count as 
 failure. Real row processing failures may retry twice, for three total attempts, before the row is
 marked failed.
 
+Count returned and thrown failures of repeatable precommit payload access alike. Storage
+outages, contention and interrupted work consume no attempts. A blocked proof or rename
+record must identify that record and leave unrelated rows runnable. A prior payload deadline
+still applies. Reconcile ambiguous finalization from saved evidence before any replay.
+
 An endpoint must settle an expired file lock from stored evidence only, including after
 restart. No access to that file is permitted for the expired action, including diagnostics,
 cleanup, hashing and replacement. Any new sync requires its own authorization. An incomplete

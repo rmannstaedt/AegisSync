@@ -184,7 +184,7 @@ public class OrchestratorJobRecoveryService
                  !endpoint.NeedsCopyBatchDelivery(runId)))
             {
                 observingWork = true;
-                observation = await _reconciliation.ReadProgressAsync(runId, dispatchProof, endpointRoots, ct);
+                observation = await _reconciliation.ReadProgressAsync(runId, dispatchProof, endpointRoots, metadata.Waits, ct);
                 var interval = TimeSpan.FromSeconds(Math.Clamp(10 + metadata.PlannedActions / 10_000, 10, 60));
                 if (!_lastProgressObservation.TryGetValue(runId, out var last) || TimeProvider.System.GetElapsedTime(last) >= interval)
                     progressActions = observation.Actions;
@@ -197,7 +197,7 @@ public class OrchestratorJobRecoveryService
         // after publishing a result. Observation must not depend on acquiring its lease.
         if (observation is null && !JobStatuses.IsTerminal(metadata.Status) &&
             metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0, EndpointRoutes.Count: 0 } observedProof)
-            observation = await _reconciliation.ReadProgressAsync(runId, observedProof, endpointRoots, ct);
+            observation = await _reconciliation.ReadProgressAsync(runId, observedProof, endpointRoots, metadata.Waits, ct);
         await using var writer = await _jobStore.TryAcquireRunWriterAsync(runId, ct);
         if (writer is null)
             return new RecoveredJob(runId, RecoveryOutcome.Running, "Another worker owns the run.");

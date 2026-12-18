@@ -413,6 +413,33 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
+    public async Task WaitSettingsKeepIndependentValuesAndAllowZeroMinutes()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new SettingsViewModel(client);
+        await vm.LoadConfigurationAsync();
+        Assert.Equal("10", vm.FileLockMinutes);
+        Assert.Equal("2", vm.TransferRecordMinutes);
+        Assert.Equal("2", vm.JobRecordMinutes);
+        Assert.Equal("5", vm.PreparationPickupMinutes);
+        Assert.Equal("2", vm.StalledEndpointMinutes);
+        foreach (var invalid in new[] { "-1", "3.5", "2,5", "unknown", "" })
+        {
+            vm.FileLockMinutes = invalid;
+            await vm.SaveConfigurationAsync();
+            Assert.NotNull(vm.ConfigurationErrorMessage);
+            Assert.Empty(client.UpdateConfigurationCalls);
+        }
+        vm.FileLockMinutes = "0";
+        vm.TransferRecordMinutes = "1";
+        vm.JobRecordMinutes = "2";
+        vm.PreparationPickupMinutes = "3";
+        vm.StalledEndpointMinutes = "4";
+        await vm.SaveConfigurationAsync();
+        Assert.Equal(new WaitLimits(0, 1, 2, 3, 4), Assert.Single(client.UpdateConfigurationCalls).Waits);
+    }
+
+    [Fact]
     public async Task RecoverySettingDefaultsTo24AllowsZeroAndRejectsFractionalOrNegativeHours()
     {
         var client = new FakeOrchestratorControlClient();

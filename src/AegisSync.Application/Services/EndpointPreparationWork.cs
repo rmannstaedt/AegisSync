@@ -38,6 +38,7 @@ internal sealed class EndpointPreparationWork(
             IncludeDirectories: request.IncludeDirectories,
             ObservedRoot: observedRoot, RootObservationOnly: request.ObserveRootOnly)
         {
+            Waits = request.Waits,
             YieldLane = yieldLane,
             LockJournal = artifacts,
             LockJournalPath = Path.Combine(EndpointJobLayout.Working(jobsRoot), request.OperationId.Value + ".scan-locks.json")

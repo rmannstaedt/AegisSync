@@ -2,7 +2,7 @@ namespace AegisSync.Application.Tests;
 
 // In-memory filesystem fake. All mutations are guarded by a single lock so the staged executor
 // and an endpoint runner can run concurrently against the same fake state.
-public sealed class FakeFileSystem : IFileSystem
+public class FakeFileSystem : IFileSystem
 {
     // Provides a controllable file so the test can exercise its caller in isolation.
     public sealed class FakeFile
@@ -26,8 +26,10 @@ public sealed class FakeFileSystem : IFileSystem
     public Action<string>? AfterSetTimestamp { get; set; }
     public Func<CancellationToken, Task>? BeforeCopyAsync { get; set; }
 
+    public Action<string>? BeforeIdentity { get; set; }
     public FileObjectIdentity? TryGetFileIdentity(string absolutePath)
     {
+        BeforeIdentity?.Invoke(absolutePath);
         lock (_lock)
             return _files.GetValueOrDefault(absolutePath)?.Identity;
     }
@@ -108,8 +110,10 @@ public sealed class FakeFileSystem : IFileSystem
         }
     }
 
+    public Action<string>? BeforeMetadata { get; set; }
     public FileMetadataSnapshot? TryGetMetadata(string absolutePath)
     {
+        BeforeMetadata?.Invoke(absolutePath);
         lock (_lock)
         {
             return _files.TryGetValue(absolutePath, out var f)

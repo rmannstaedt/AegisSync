@@ -68,7 +68,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 closed | | Stable completion and replay |
 | 4 | H10 closed | | History safe for deletion decisions |
-| 5 | M3, M4 | R1 | Waits and truthful status |
+| 5 | M3, M4 closed | R1 closed | Waits and truthful status |
 | 6 | H4, M1, M2 | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 | | Parked scans and bounded retry work |
 | 8 | M9, M14 | | Profile contention and schema validation |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 4 accepted, Stage 5 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 5 accepted, Stage 6 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -133,16 +133,18 @@ Store A then B for the same pair. Hide or damage B's summary, remove one side an
 
 ### Stage 5 — Keep waits visible and terminal counts authoritative
 
-**In progress · Status and UI · M3, M4, R1.** Add a deterministic HTTP test that opens progress.json exclusively during a source lock and another that simulates a transient replacement gap. In `OrchestratorStatusQueries` and group projection, preserve live `EndpointFileWaits` independently of a missing checkpoint. Represent unavailable telemetry honestly. Queue bounded repair outside polling. Keep the two-minute record policy for authoritative records. A stale progress sample must not outvote a terminal summary.
+**Accepted · Status and UI · M3, M4, R1.** Add a deterministic HTTP test that opens progress.json exclusively during a source lock and another that simulates a transient replacement gap. In `OrchestratorStatusQueries` and group projection, preserve live `EndpointFileWaits` independently of a missing checkpoint. Represent unavailable telemetry honestly. Queue bounded repair outside polling. Keep the two-minute record policy for authoritative records. A stale progress sample must not outvote a terminal summary.
 
-Service regressions: OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling OrchestratorDeferredCompletionTests.SilentQueuedRequestShowsElapsedWaitEvenWithoutProgress OrchestratorHttpContractTests.GetJobGroup_KnownGroup_IncludesAggregateExecutionProgress OrchestratorHttpContractTests.GetJobGroup_QueuedChild_IncludesQueuedPlanBytesInExecutionProgress OrchestratorHttpContractTests.GetJob_KnownRunId_IncludesExecutionProgress OrchestratorHttpContractTests.GetJob_PendingJobWithHistory_UsesHistoricalEtaSeed OrchestratorEngineHttpContractTests.WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip OrchestratorEngineHttpContractTests.WizardTask_DeepVerification_WritesReportsAndResultPaths TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorEngineHttpContractTests.PreparationPublishesDeepWaitsUntilTheLastLockedCounterpartIsReleased LargePlanProgressProjectionTests
+
 
 * Trace `RunPreparationDirector` → `WizardTaskService` → `WizardStepViewModels`. Surface first-file and zero-byte Deep waits even without totals. Update and clear on message-only changes. Exercise two waits, release and expiry. Preserve the Deep activity stream.
 * Drop the final checkpoint write in `ProgressTrackingActionEventLog`. Compare list, single, group, retained Review and both reports before and after restart. Bind counts to the completion revision or journal position. Exercise R1 on both endpoints, with no arbitrary sleeps in assertions. Repeat the 28 × 200 poll workload and require zero lost active waits, zero invented failures and no stale notices after release. Update status contracts, UI behavior and recovery docs.
 
 ### Stage 6 — Separate payload attempts, blocked paths and internal records
 
-**Pending · Endpoint I/O · H4, M1, M2.** Capture the Stage 7 cost baseline before changing row traversal. Classify faults at the read, write, identity, proof and intent boundaries in `EndpointWorkService`, its lock handling, `EndpointMirrorWork`, `EndpointFinalization`, `WindowsEndpointPathPolicy`, `SystemFileSystem` and `JsonEndpointWorkArtifactStore`. Match returned and thrown failures. Keep three total attempts for eligible precommit payload faults. Keep offline storage, locks, interruption and internal record contention out of that budget.
+**In progress · Endpoint I/O · H4, M1, M2.** Capture the Stage 7 cost baseline before changing row traversal. Classify faults at the read, write, identity, proof and intent boundaries in `EndpointWorkService`, its lock handling, `EndpointMirrorWork`, `EndpointFinalization`, `WindowsEndpointPathPolicy`, `SystemFileSystem` and `JsonEndpointWorkArtifactStore`. Match returned and thrown failures. Keep three total attempts for eligible precommit payload faults. Keep offline storage, locks, interruption and internal record contention out of that budget.
+
+Service regressions: MirrorRecoveryTests OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorDeferredCompletionTests.RestartSettlesFailedSourceWithoutDispatchingItsPreparedDestination OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata TwoWayServiceTests.FastOverwritePreservesOldFileOnStagedChecksumMismatch TwoWayServiceTests.ScanEfficiency_FastMirrorRemovesWithoutReadingContent OrchestratorDeferredCompletionTests.DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun
 
 Test one failing row before two good rows on each endpoint. Exercise access denial, transient read, persistent write fault, exclusive identity handle, replaced disallowed path, locked intent alone, locked stage alone, locked final file alone and lost rename acknowledgement. Verify the right path, attempts, original deadline and unchanged policy on retry. Test single and batch work, restart after expiry and zero subsequent probes. Stop on policy bypass, replay or starvation. Update SR-JOB, service standards and lock guidance.
 
@@ -231,12 +233,20 @@ Pending implementation. These are operator acceptance scenarios, independent of 
    ```
 2. Prepare a Fast pair with one missing file, one changed file and one unchanged file. Change direction on selected rows, then Refresh and Run. Confirm no Fast comparison hashing, visible approved removals, retained selection and checksum evidence on actual transfers. Repeat with Deep, including a same-size mismatch.
 3. Open an editor for A, then B, cancel B and save A. Reload both. Check only the intended definition changed. Prepare A with changes in two pairs. Choose **Skip** for one pair in Review. Verify only the other pair executes, the saved list stays intact and a fresh run prepares both pairs. Open another desktop during preparation and during Review. Verify the first can still submit. Save sound off, restart and verify the preference.
-4. On FIREBIRD and AEGIS with disposable pairs, lock one source and let another file transfer. Confirm visible waits, unaffected progress and successful recovery on release. Repeat with a destination lock through the approved deadline. Restart after expiry, release the lock and verify no later access for that action. Use the deterministic tests for precise handle counts. Confirm a fresh approved run is independent.
+4. In Configuration, confirm the five wait defaults (10, 2, 2, 5, 2 minutes), save a zero lock minimum and check it survives reopening. Use disposable files to confirm that an older approved run retains its own limits. Restore defaults. On FIREBIRD and AEGIS with disposable pairs, lock one source and let another file transfer. Confirm visible waits, unaffected progress and successful recovery on release. Repeat with a destination lock through the approved deadline. Restart after expiry, release the lock and verify no later access for that action. Use the deterministic tests for precise handle counts. Confirm a fresh approved run is independent.
 5. Interrupt observation after dispatch and try another job, including one with no overlapping paths or endpoints on the same Orchestrator. Verify it stays blocked while the first job is active. Use controlled fixtures to verify the two legacy status labels and the configured automatic recovery limit independently of deliberate pauses and the per-file lock deadline. Compare the endpoint outcome, action journal, reports, live counters, reservation and next baseline. Use controlled fixtures for damaged evidence and checksum mismatches. Do not damage real job records or payloads.
 6. From a test shell run `aegissync scan <isolated-root> --out <new-manifest.jsonl>` with one inaccessible entry. Verify explicit counts and exit code `2`. Check that subsequent planning refuses incomplete input. Retry an uncertain test submission using the original request ID and verify one receipt.
 7. Save test evidence before retiring test jobs. Release handles and stop only fixture processes. Preview cleanup, verify references and leave unknown artifacts alone. Record pending two-machine and installed-service tests separately from automated completion.
 
 ## Recorded Decisions
+
+* **Waits in Settings, stages 6–8 and 12.** Ruben selected whole minutes for file locks (10),
+  transfer records (2), job records (2), preparation pickup (5) and the stalled endpoint notice (2).
+  Zero allows failure once no independent work remains, or immediate display for the notice.
+  Capture new limits for new work. Sign endpoint limits, keep old defaults for legacy data
+  and preserve in-flight deadlines. An internal proof or rename record is distinct from a
+  payload. Report uncertainty at expiry and preserve evidence. An earlier payload deadline
+  always wins. Keep technical polling intervals automatic and recovery in hours.
 
 These are approved targets awaiting implementation, not descriptions of the current build.
 
@@ -257,6 +267,58 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 6 gate `c324a9d4bcf64fda835a19fea0072802` passed 1,736 tests.
+  Independent re-review found that reconciliation could bypass a pending proof wait.
+  Four sender/receiver restart combinations advanced the action prematurely. Two result
+  fallback cases read the proof prematurely. The shared settlement check now defers
+  that action while the endpoint decides, even with a successful peer. A stopped
+  writer cannot supply success from an unsettled row. All six regressions passed,
+  plus three overwrite cases for identity, metadata and checksum access before intent.
+  Solution build passed with no diagnostics.
+
+* 2026-12-18 · Stage 6 gate `8c958c639c254d638485916a6f0950fd` stopped before re-review.
+  GroupKeepsLiveWaitWithoutCheckpoint caught a FileNotFoundException while the test was
+  acquiring its exclusive handle to progress.json during publication. Synchronize acquisition
+  and the test move across temporary publication gaps and sharing violations. The same
+  single and group assertions then passed 4/4 in Service.Tests Release, on both endpoints.
+
+* 2026-12-18 · Stage 6 initial gate `04d35e1a70844920b508d628a96a9406` passed 1,731 tests
+  with 15 opt-in skips. Independent review blocked four cases. Reproduced all four, then
+  passed five endpoint cases (SingleTransferRetainsTwoFailedAttemptsAcrossALockAndRestart,
+  ExpiredSuccessfulProofIsNeverReopened and DeniedOverwriteIdentityBeforeIntentDoesNotBlockLaterRows)
+  and all three DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun cases.
+  Persist single attempt counts and approved job read budgets separately. Check proof expiry
+  before reading even on saved success and classify pre-intent overwrite access. Address the
+  advisory on managed observation pickup deadlines in Stage 7 with the queue tests.
+
+* 2026-12-18 · Stage 6 gate candidate. EndpointPayloadAccess counts repeatable errors, including
+  returned access failures, outside rename and proof publication. Windows path and identity
+  contention and busy transfer records retain the resource, diagnostic and earlier deadline.
+  Settings supplies five waits through configuration, admission, claims, jobs and signed work.
+  Updated service standards, recovery, SR-JOB, CLI, UI, operator and project guidance.
+  Debug solution build clean. Release Application suite passed 624/624 including all six
+  original failing cases, record and payload expiry, policy changes and lost acknowledgement.
+  Infrastructure filters SystemFileSystemTests, FileEndpointExecutionWorkClientTests and
+  FileEndpointRunPreparationWorkerTests passed 116/116. Windows permitted attributes on a
+  held file, so the test exercises the conflicting identity and data opens. SettingsViewModelTests
+  passed 19/19 and the interactive WPF suite passed 42/42. The three 160-hour service scenarios
+  passed with a Settings edit after submission. The first test edit correctly failed stale
+  revision validation before the test reloaded Configuration. The shared fixture requires full
+  gate fallback. Stage 7 owns scan scheduling and retry cost, Stage 8 owns admission retry.
+
+* 2026-12-18 · Stage 6 pre-change measurements. Six thrown access-denied and transient or
+  persistent stream faults returned Running and blocked two good rows on both endpoints.
+  `AEGISSYNC_WAIT_STRESS=1` with Application.Tests Release filter RepeatedLockWorkPreservesEveryRow
+  measured a retry pass over 2,000 rows. The sender read 2,000 states and 2,000 proofs each time.
+  The receiver did the same with early locks, or one state and proof per lock at the end.
+  For 1, 100 and 1,000 locks, the in-memory artifact probe serialized 240, 2,350,599 and
+  235,005,999 bytes of scan journal data including release for either placement. Process
+  peak working set was 103,354,368 bytes. A one-lock sender retry allocated about 7 MB,
+  a 1,000-lock retry 15.7 MB. These are isolated test-process measurements.
+
+* 2026-12-18 · Stage 5 accepted in local commit `df6bb341`, gate `0e93e991130f441e8d02b98886468bb8`. M3, M4 and R1 closed. Release gate passed 1,453 tests with 15 opt-in skips. Accepted tree `2f222402086d9a2ec117f0656e5048f73eaa26e1`. The Jobs desktop subset passed 8/8. Revisit the missing-entire-child case in Stage 14.
+* 2026-12-18 · Stage 6 preflight `30f2fa4d60964e0095e02d7295d66014`. Measure retry costs before changing traversal. Endpoints own attempt accounting and lock expiry. Infrastructure identifies native resource and operation failures.
 
 * 2026-12-18 · Stage 5 initial gate `d0f0345c8d5f47418e9e57aca532907a` passed 1,445 tests
   with 15 opt-in skips. Independent review identified the Jobs progress bar and a group fallback

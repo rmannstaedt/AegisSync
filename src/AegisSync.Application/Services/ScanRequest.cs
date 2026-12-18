@@ -12,6 +12,7 @@ public sealed record ScanRequest(
     ObservedSyncRoot? ObservedRoot = null,
     bool RootObservationOnly = false)
 {
+    internal WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     internal Func<TimeSpan, Task>? YieldLane { get; init; }
     internal IEndpointLockJournal? LockJournal { get; init; }
     internal string? LockJournalPath { get; init; }

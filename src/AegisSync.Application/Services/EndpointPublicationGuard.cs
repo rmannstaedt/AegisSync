@@ -16,6 +16,7 @@ public sealed class EndpointPublicationGuard
     }
 
     public int RecoveryHours => _job.RecoveryHours;
+    public WaitLimits Waits => _job.Waits;
 
     internal bool Expired => (_job.OrchestratorExecutionInterrupted || _job.InterruptedAt.HasValue) &&
         RecoveryWindow.Closed(_job, _control?.CurrentIntent(_job.RunId), _clock.UtcNow);

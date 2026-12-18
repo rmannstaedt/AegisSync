@@ -218,7 +218,7 @@ observed error. Source proof consumers may pass that gap to process later ready 
 A dependent directory removal waits for its children. The destination cursor covers
 only the contiguous settled prefix. Replay checks every later row against its evidence.
 
-An endpoint gives each file ten minutes from the first observed lock. It can continue
+An endpoint applies the configured minimum (default ten minutes) from the first observed lock. It can continue
 retrying while independent work in the same batch is proceeding. When only waits
 remain, each one expires at its own deadline. A recovered wait already past its deadline
 is closed to further access. The endpoint records `FileLocked` from saved evidence alone.
@@ -226,13 +226,29 @@ There is no final probe, lock-owner lookup, cleanup or replacement of that file.
 restart and loss of Orchestrator contact cannot grant a new wait. A new approved sync
 has its own operation identity.
 
+The approved job, group children and signed endpoint requests carry the whole-minute
+`waits` settings. Legacy work retains the defaults. New preparation requests capture their
+own limits. Changing Configuration cannot restart an existing timer. A zero lock minimum
+allows failure as soon as independent work in the endpoint batch is done.
+
+A blocked proof or rename intent has its own `recordWait` in the item or single-file journal.
+Its default is two minutes. Preserve an earlier payload lock and apply the earlier deadline.
+Report the affected record and uncertainty if the wait expires. Do not retry a mutation to
+discover whether it happened. The pickup limit defaults to five minutes. The stalled endpoint
+notice defaults to two minutes and never terminates work.
+
 Preparation and single-file transfers keep operation-specific `.scan-locks.json` and
-`.transfer-locks.json` records in the endpoint working directory. A failed scan cannot
+`.transfer-locks.json` records in the endpoint working directory. Single transfers also
+record consumed attempts in a signature-bound `.transfer-attempts.json` on payload errors.
+A lock or service restart cannot reset that count. A failed scan cannot
 publish a successful comparison for the affected pair. Never convert unresolved paths
 into an empty inventory.
 
-Job metadata has a separate policy. Reads and atomic publication retry sharing conflicts
-at roughly 50 ms intervals for two minutes. Admission releases its shared gate between
+Job metadata has a separate policy. A non-default budget is published in the job directory
+as `record-wait.json` before the job becomes visible. Readers consult it only on contention,
+so a locked `job.json` cannot force the reader to use the current Settings value. Legacy and
+default jobs use the original two minutes. Reads and atomic publication retry sharing conflicts
+at roughly 50 ms intervals for the configured wait (default two minutes). Admission releases its shared gate between
 probes. A known journal with missing metadata blocks admission even if the temporary
 publication gap outlasts its retry window. Status may report temporary unavailability.
 
@@ -434,7 +450,7 @@ has stopped says nothing by itself about whether a particular transfer was verif
 
 An incoming or working request still blocks release, even if a terminal result is already
 visible. A crash, inaccessible share or stalled worker cannot prove cessation. While waiting,
-show `Verifying...` for a disputed outcome. After two minutes without an observed update,
+show `Verifying...` for a disputed outcome. After the configured delay without an observed update (default two minutes),
 show the endpoint and elapsed wait. This timer begins with observation by the current
 Orchestrator process. It authorizes no retry or timeout.
 

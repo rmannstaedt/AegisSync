@@ -166,7 +166,7 @@ public sealed class OrchestratorPlanSubmissionService
                     folderPairId: request.FolderPairId,
                     dispatchProof: BuildExecutionDispatchProof(
                         reservationPlan, dispatchPreconditions, request, schedule.Volumes),
-                    recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null));
+                    recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null, Waits: request.Waits));
             }
         }
         catch (OperationCanceledException)
@@ -286,7 +286,7 @@ public sealed class OrchestratorPlanSubmissionService
             job = await _jobStore.CreateJobAsync(
                 plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId,
                 recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null,
-                    RejectedBeforeDispatch: true));
+                    RejectedBeforeDispatch: true, Waits: request.Waits));
         }
         catch (OperationCanceledException)
         {

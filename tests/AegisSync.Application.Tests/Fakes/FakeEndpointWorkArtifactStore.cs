@@ -22,6 +22,15 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         return Task.CompletedTask;
     }
 
+    private readonly Dictionary<string, SingleTransferAttempts> _attempts = [];
+    public Task<SingleTransferAttempts?> ReadAttemptsAsync(string path, CancellationToken ct) =>
+        Task.FromResult(_attempts.GetValueOrDefault(path));
+    public Task SaveAttemptsAsync(string path, SingleTransferAttempts attempts, CancellationToken ct)
+    {
+        _attempts[path] = attempts;
+        return Task.CompletedTask;
+    }
+
     private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
     public Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct) =>
         Task.FromResult(_locks.GetValueOrDefault(path) ?? []);

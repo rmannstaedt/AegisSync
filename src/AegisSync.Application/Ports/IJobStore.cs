@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Persist the approved recovery policy and any earlier interruption atomically with the new job.
-public sealed record JobRecoveryContext(int Hours, DateTimeOffset? InterruptedAt = null, bool RejectedBeforeDispatch = false);
+public sealed record JobRecoveryContext(int Hours, DateTimeOffset? InterruptedAt = null, bool RejectedBeforeDispatch = false, WaitLimits? Waits = null);
 
 // Called only under the run writer lease for a continuously active Orchestrator.
 public interface IRunActivityCheckpoint

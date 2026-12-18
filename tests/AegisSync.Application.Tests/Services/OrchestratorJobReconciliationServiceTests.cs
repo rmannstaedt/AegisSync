@@ -153,6 +153,30 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Assert.Equal(countAfterFirst, log.Events.Count);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task RestartWaitsForEndpointSettlementEvenWhenTheProofIsAccessible(bool sender, bool both)
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        const string action = "act-0001";
+        const string source = "run-1-copy-batch-source";
+        const string receiver = "run-1-copy-batch-destination";
+        AddItemState(artifacts, Jobs, sender ? source : receiver, action, EndpointWorkItemStatus.Succeeded);
+        var (key, saved) = Assert.Single(artifacts.ItemStates);
+        var since = Now.AddMinutes(-3);
+        artifacts.ItemStates[key] = saved with { LockedSinceUtc = since, RecordWait = new(since, null, null) };
+        if (both)
+            AddItemState(artifacts, Jobs, sender ? receiver : source, action, EndpointWorkItemStatus.Succeeded);
+
+        var outcome = await Reconciler(artifacts).ReconcileAsync(BatchJob("run-1", log, action), Jobs);
+        Assert.Null(outcome.DisputedEvidence);
+        Assert.Empty(log.Events);
+    }
+
     [Fact]
     public async Task Reconcile_SourceBatchItemStateSucceeded_AppendsCopiedToStagingEvent()
     {

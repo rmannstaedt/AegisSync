@@ -14,6 +14,20 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
+    public async Task<SingleTransferAttempts?> ReadAttemptsAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            using var document = await ReadDocumentAsync(path, ct);
+            return document.Deserialize<SingleTransferAttempts>(Options)
+                ?? throw new InvalidDataException("Missing transfer attempt record.");
+        }
+        catch (FileNotFoundException) { return null; }
+    }
+
+    public Task SaveAttemptsAsync(string path, SingleTransferAttempts attempts, CancellationToken ct) =>
+        WriteJsonAtomicAsync(path, attempts, ct, flushToDisk: true);
+
     public async Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct)
     {
         try
@@ -86,6 +100,9 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedDestinationChecksum = ReadNullableString(root, "expectedDestinationChecksum"),
             Items = ReadItems(root),
             RequestedAt = root.GetProperty("requestedAt").GetDateTimeOffset(),
+            Waits = root.TryGetProperty("waits", out var waits)
+                ? (waits.Deserialize<WaitLimits>(Options) ?? throw new InvalidDataException("Missing wait limits.")).Validate()
+                : WaitLimits.Defaults,
             RecoveryHours = root.TryGetProperty("recoveryHours", out var hours)
                 ? hours.GetInt32() : AutomaticRecovery.DefaultHours,
             Authorization = ReadAuthorization(root)
@@ -296,7 +313,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         EndpointSourceProof proof,
         string path,
         CancellationToken cancellationToken = default) =>
-        await WriteJsonAtomicAsync(path, SourceProofDto(proof.Validate()), cancellationToken);
+        await WriteJsonAtomicAsync(path, SourceProofDto(proof.Validate()), cancellationToken, transferRecord: true);
 
     public Task<EndpointSourceProof?> TryReadSourceProofAsync(
         string path, CancellationToken cancellationToken = default) =>
@@ -321,7 +338,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
         // Access or sharing failures cannot prove that the receiver has no handoff.
         JsonDocument proof;
-        try { proof = await ReadDocumentAsync(path, cancellationToken); }
+        try { proof = await ReadTransferRecordAsync(path, cancellationToken); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         using var doc = proof;
@@ -404,6 +421,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             RetryAfterUtc = ReadNullableDateTimeOffset(root, "retryAfterUtc"),
             PerformedAt = ReadNullableDateTimeOffset(root, "performedAt"),
             LockedSinceUtc = ReadNullableDateTimeOffset(root, "lockedSinceUtc"),
+            RecordWait = root.TryGetProperty("recordWait", out var wait) ? wait.Deserialize<TransferRecordWait>(Options) : null,
             LastFailureKind = ReadNullableEnum<EndpointFailureKind>(root, "lastFailureKind"),
             LastFailureMessage = ReadNullableString(root, "lastFailureMessage"),
             CompletionMessage = ReadNullableString(root, "completionMessage"),
@@ -472,14 +490,14 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     public Task WriteFinalizationIntentAsync(
         EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken) =>
-        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true);
+        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true, transferRecord: true);
 
     public async Task<EndpointFinalizationIntent?> TryReadFinalizationIntentAsync(
         string path, CancellationToken cancellationToken)
     {
         try
         {
-            using var document = await ReadDocumentAsync(path, cancellationToken);
+            using var document = await ReadTransferRecordAsync(path, cancellationToken);
             return document.Deserialize<EndpointFinalizationIntent>(Options)
                 ?? throw new InvalidDataException("Finalization intent is empty.");
         }
@@ -488,18 +506,28 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     }
 
     public Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken) =>
-        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true);
+        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true, transferRecord: true);
 
     public async Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken)
     {
         try
         {
-            using var document = await ReadDocumentAsync(path, cancellationToken);
+            using var document = await ReadTransferRecordAsync(path, cancellationToken);
             return document.Deserialize<EndpointMirrorIntent>(Options)
                 ?? throw new InvalidDataException("Mirror removal intent is empty.");
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
+    }
+
+    // The endpoint parks this row and releases the volume lane while other files run.
+    private static async Task<JsonDocument> ReadTransferRecordAsync(string path, CancellationToken ct)
+    {
+        try { return await OpenDocumentAsync(path, ct); }
+        catch (IOException ex) when (FileContention.IsLock(ex))
+        {
+            throw new FileBusyException(path, ex) { TransferRecord = true };
+        }
     }
 
     // Request intake and progress/result observation have their own non-blocking polling loops.
@@ -520,7 +548,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     }
 
     private static async Task WriteJsonAtomicAsync(
-        string path, object dto, CancellationToken cancellationToken, bool flushToDisk = false, bool progressOnly = false)
+        string path, object dto, CancellationToken cancellationToken, bool flushToDisk = false, bool progressOnly = false,
+        bool transferRecord = false)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
@@ -545,10 +574,14 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
             // On Windows an open reader can block move-with-overwrite even when it shares deletes.
             // A locked observation can be superseded by the next snapshot without stalling the batch.
-            if (progressOnly)
+            if (progressOnly || transferRecord)
                 FileContention.Publish(tempPath, path);
             else
                 await FileContention.PublishAsync(tempPath, path, cancellationToken);
+        }
+        catch (IOException ex) when (transferRecord && FileContention.IsLock(ex))
+        {
+            throw new FileBusyException(path, ex) { TransferRecord = true };
         }
         finally
         {
@@ -732,6 +765,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         items = request.Items?.Select(ItemDto).ToArray(),
         requestedAt = request.RequestedAt,
         recoveryHours = request.RecoveryHours,
+        waits = request.Waits,
         authorization = request.Authorization is null
             ? null
             : new
@@ -820,6 +854,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         storageRetryCount = state.StorageRetryCount,
         retryAfterUtc = state.RetryAfterUtc,
         lockedSinceUtc = state.LockedSinceUtc,
+        recordWait = state.RecordWait,
         lastFailureKind = state.LastFailureKind?.ToString(),
         lastFailureMessage = state.LastFailureMessage,
         completionMessage = state.CompletionMessage,
