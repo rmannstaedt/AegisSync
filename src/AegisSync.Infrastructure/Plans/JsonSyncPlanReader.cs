@@ -20,7 +20,9 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             bufferSize: 4096,
             useAsync: true);
 
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        // A second actions array or nested approval must never hide an earlier write.
+        using var doc = await JsonDocument.ParseAsync(stream,
+            new JsonDocumentOptions { AllowDuplicateProperties = false }, cancellationToken);
         var root = doc.RootElement;
 
         var schemaVersion = root.GetProperty("schemaVersion").GetString()!;

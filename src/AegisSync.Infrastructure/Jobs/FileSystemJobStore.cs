@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace AegisSync.Infrastructure;
 
 // Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
-public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
+public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IReviewHistoryStore
 {
     internal const string UnpublishedJobsDirectory = ".aegissync-unpublished-jobs";
     private const string SupportedJobSchemaVersion = "2";
@@ -212,6 +212,48 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
         EnumerateSummariesAsync(filter: null, ct: cancellationToken);
+
+    public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(CancellationToken cancellationToken)
+    {
+        var missing = new List<string>();
+        var jobs = await EnumerateSummariesAsync(null, ct: cancellationToken, missing: missing);
+        var plans = new List<SyncPlan?>(missing.Count);
+        foreach (var directory in missing)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), cancellationToken, _underAdmissionGate);
+                plans.Add(string.Equals(JobFolder(plan.RunIdCandidate), directory, StringComparison.OrdinalIgnoreCase) ? plan : null);
+            }
+            catch (Exception ex) when (IsUnreadable(ex)) { plans.Add(null); }
+        }
+        return new(jobs, plans);
+    }
+
+    // A readable index entry does not guarantee that the full record or plan can be
+    // decoded. Only the history port translates those failures into missing evidence.
+    Task<JobMetadata> IReviewHistoryStore.ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
+        ReadHistoryRecordAsync(() => ReadMetadataAsync(runId, cancellationToken));
+
+    Task<JobHandle> IReviewHistoryStore.LoadJobAsync(string runId, CancellationToken cancellationToken) =>
+        ReadHistoryRecordAsync(() => LoadJobAsync(runId, cancellationToken));
+
+    private static async Task<T> ReadHistoryRecordAsync<T>(Func<Task<T>> read)
+    {
+        try { return await read(); }
+        catch (Exception ex) when (IsMalformed(ex))
+        {
+            throw new InvalidDataException("Review could not decode a historical record.", ex);
+        }
+    }
+
+    private static bool IsUnreadable(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidDataException || IsMalformed(ex);
+
+    private static bool IsMalformed(Exception ex) =>
+        ex is NotSupportedException or JsonException or
+            FormatException or InvalidOperationException or KeyNotFoundException or ArgumentException;
 
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(JobFolder(runId), cancellationToken);
@@ -552,63 +594,52 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
     }
 
     private async Task<IReadOnlyList<JobSummary>> EnumerateSummariesAsync(
-        Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default)
+        Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default,
+        List<string>? missing = null)
     {
         var summaries = new List<JobSummary>();
-        if (!(maintenance ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
+        var strict = maintenance || missing is not null;
+        if (!(strict ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
             return summaries;
 
         foreach (var jobFolder in EnumerateJobFolders(ct))
         {
             var jobJsonPath = Path.Combine(jobFolder, "job.json");
             ct.ThrowIfCancellationRequested();
-            if (maintenance && !MaintenanceRecords.Exists(jobFolder, directory: true))
+            if (strict && !MaintenanceRecords.Exists(jobFolder, directory: true))
                 throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
             try
             {
-                if (!File.Exists(jobJsonPath) && !(maintenance && MaintenanceRecords.Exists(jobJsonPath)) &&
+                if (!File.Exists(jobJsonPath) && !(strict && MaintenanceRecords.Exists(jobJsonPath)) &&
                     !HasJournal(jobFolder))
                     continue;
 
                 using var doc = await FileContention.RetryAsync(jobJsonPath, () =>
                 {
-                    if (maintenance && !MaintenanceRecords.Exists(jobJsonPath))
+                    if (strict && !MaintenanceRecords.Exists(jobJsonPath))
                         throw new FileNotFoundException("Missing job metadata.", jobJsonPath);
-                    return Task.FromResult(ReadJobJsonDocument(jobJsonPath, maintenance));
+                    return Task.FromResult(ReadJobJsonDocument(jobJsonPath, strict));
                 }, ct, () => HasJournal(jobFolder), _underAdmissionGate);
                 var root = doc.RootElement;
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
-                if ((maintenance && ReadOwner(root) != _owner) ||
+                if ((strict && ReadOwner(root) != _owner) ||
                     !string.Equals(JobFolder(runId), jobFolder, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Job identity or owner does not match the maintenance root.");
-                var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
-                var status = ReadRequiredJobStatus(root);
-                var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
-                    ? lu.GetDateTimeOffset()
-                    : (DateTimeOffset?)null;
-                var displayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
-                    ? dn.GetString()
-                    : null;
-                var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
-                    ? pid.GetString()
-                    : null;
-                var failedActions = ReadOptionalNonNegativeInt(root, "failedActions");
-                var verificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions");
-                var summary = new JobSummary(
-                    runId,
-                    createdAt,
-                    jobFolder,
-                    status,
-                    lastUpdatedAt,
-                    displayName,
-                    profileId,
-                    failedActions,
-                    verificationFailedActions,
-                    ReadOwner(root),
-                    root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null);
+                var summary = ReadSummary(root, runId, jobFolder);
+                if (missing is not null && (!HasIdentifier(root, "jobDefinitionId") ||
+                    !HasIdentifier(root, "folderPairId") || summary.LastUpdatedAt is null))
+                {
+                    // This record cannot prove either its scope or its order relative to other writes.
+                    missing.Add(jobFolder);
+                    continue;
+                }
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
+            }
+            catch (Exception ex) when (missing is not null && IsUnreadable(ex))
+            {
+                missing.Add(jobFolder);
             }
             catch (Exception ex) when (maintenance && ex is JsonException or FormatException or InvalidOperationException
                 or KeyNotFoundException or ArgumentException)
@@ -620,13 +651,46 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
                 throw new InvalidDataException("Job journal has no metadata.", ex);
             }
             catch (FileBusyException) { throw; }
-            catch when (!maintenance && !ct.IsCancellationRequested)
+            catch when (!strict && !ct.IsCancellationRequested)
             {
                 // Skip unreadable job folders.
             }
         }
         return summaries;
     }
+
+    private static JobSummary ReadSummary(JsonElement root, string runId, string jobFolder)
+    {
+        var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
+        var status = ReadRequiredJobStatus(root);
+        var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
+            ? lu.GetDateTimeOffset()
+            : (DateTimeOffset?)null;
+        var displayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
+            ? dn.GetString()
+            : null;
+        var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
+            ? pid.GetString()
+            : null;
+        var failedActions = ReadOptionalNonNegativeInt(root, "failedActions");
+        var verificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions");
+        return new JobSummary(
+            runId,
+            createdAt,
+            jobFolder,
+            status,
+            lastUpdatedAt,
+            displayName,
+            profileId,
+            failedActions,
+            verificationFailedActions,
+            ReadOwner(root),
+            root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null);
+    }
+
+    private static bool HasIdentifier(JsonElement record, string name) =>
+        record.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(value.GetString());
 
     private static async Task WriteJobJsonAsync(string jobFolder, JobMetadata metadata, CancellationToken ct)
     {

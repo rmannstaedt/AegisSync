@@ -4,6 +4,7 @@ namespace AegisSync.Application;
 public sealed record TwoWaySnapshot(TwoWaySnapshotMetadata Metadata, ManifestDocument Left, ManifestDocument Right)
 {
     public IReadOnlyList<OneWayCopyProof>? PriorOneWayCopies { get; init; }
+    public IReadOnlyList<string>? IncompleteHistoryPaths { get; init; }
 }
 
 // Records a common file version proved by a finalized one-way copy.

@@ -190,6 +190,11 @@ If both files are present and exactly one version matches the verified copy, Rev
 copying from the changed side. If one file is missing, Review can propose removing the surviving
 copy when both folder IDs still match and the survivor's size and modification time match the verified copy.
 Choose the direction from the surviving side to copy it back.
+The Jobs list may omit unreadable records. Review checks for gaps separately. If a later
+write cannot be ruled out, the affected difference requires a choice and explains that
+the copy history is incomplete. Keep an unaffected file's own evidence when the gap can
+be narrowed to other paths or another pair. Refresh reevaluates history. Compatible explicit
+choices are retained. Fast comparison uses no content reads to fill gaps in history.
 For copies and overwrites, a single arrow shows a direction set by the job or chosen in Review.
 Double chevrons point in the direction determined by the two-way comparison.
 **Run** waits for remaining conflicts to be resolved.

@@ -363,6 +363,148 @@ public sealed class OrchestratorEngineHttpContractTests
             retainedState: retained);
     }
 
+    [Theory]
+    [InlineData("damaged")]
+    [InlineData("missing")]
+    public async Task IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles(string gap)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryRight"));
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        const string definition = "gap";
+        await SaveProfileAsync(client, definition, "History", left, right, compareMode: "Fast");
+        var pair = new RunPreparationFolderPairDto("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast");
+        var request = new RunPreparationRequestDto("History", [pair], JobDefinitionName: definition);
+        var stamp = new DateTime(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc);
+        foreach (var file in new[] { "gone", "edited", "separate" })
+            await Put(left, file, "version A", stamp);
+        var older = await CopyAsync();
+        foreach (var file in new[] { "gone", "edited" })
+            await Put(left, file, "second version B", stamp.AddMinutes(1));
+        var newer = await CopyAsync();
+        var jobFile = Path.Combine((await host.JobStore.LoadJobAsync(newer, ct)).JobFolder, "job.json");
+        var saved = await File.ReadAllTextAsync(jobFile, ct);
+        File.Delete(Path.Combine(left, "gone"));
+        File.Delete(Path.Combine(left, "separate"));
+        await Put(right, "gone", "version A", stamp);
+        await Put(right, "edited", "version A", stamp);
+        await Put(left, "edited", "third change", stamp.AddMinutes(2));
+        var intact = await ReviewAsync();
+        AssertConflicts(intact);
+        if (gap == "damaged")
+        {
+            foreach (var field in new[] { "jobDefinitionId", "folderPairId" })
+            {
+                var partial = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+                Assert.True(partial.Remove(field));
+                await File.WriteAllTextAsync(jobFile, partial.ToJsonString(), ct);
+                AssertConflicts(await ReviewAsync());
+            }
+        }
+        if (gap == "damaged")
+            await File.WriteAllTextAsync(jobFile, "{broken", ct);
+        else
+            File.Delete(jobFile);
+        var incomplete = await ReviewAsync();
+        AssertConflicts(incomplete);
+        foreach (var row in incomplete.Actions.Where(row => row.RelativePath != "separate"))
+            Assert.Contains("history", row.Message, StringComparison.OrdinalIgnoreCase);
+        var revised = await client.ChangeReviewDirectionsAsync(new(incomplete.PlanPath, [], incomplete.PlanRevision,
+            [new("gone", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.Equal("CopyNew", revised.Actions.Single(row => row.RelativePath == "gone").Type);
+        var refreshed = await ReviewAsync(revised);
+        Assert.Equal("CopyNew", refreshed.Actions.Single(row => row.RelativePath == "gone").Type);
+        Assert.True(refreshed.Actions.Single(row => row.RelativePath == "edited").NeedsResolution);
+        var planFile = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+        var planText = await File.ReadAllTextAsync(planFile, ct);
+        if (gap == "damaged")
+        {
+            foreach (var duplicate in new[] { "\"actions\":[]", "\"jobDefinitionId\":\"other\"" })
+            {
+                var ambiguous = planText.Insert(planText.LastIndexOf('}'), "," + duplicate);
+                await File.WriteAllTextAsync(planFile, ambiguous, ct);
+                AssertUnknownScope(await ReviewAsync());
+            }
+            await File.WriteAllTextAsync(planFile,
+                planText.Replace("\"approval\":", "\"approval\":\"Skipped\",\"approval\":", StringComparison.Ordinal), ct);
+        }
+        else
+        {
+            var unsupported = System.Text.Json.Nodes.JsonNode.Parse(planText)!;
+            unsupported["schemaVersion"] = "unknown";
+            await File.WriteAllTextAsync(planFile, unsupported.ToJsonString(), ct);
+            AssertUnknownScope(await ReviewAsync());
+        }
+        await File.WriteAllTextAsync(jobFile, saved, ct);
+        AssertUnknownScope(await ReviewAsync());
+        await File.WriteAllTextAsync(planFile, planText, ct);
+        var repaired = await ReviewAsync(refreshed);
+        Assert.Equal("CopyNew", repaired.Actions.Single(row => row.RelativePath == "gone").Type);
+        Assert.DoesNotContain("history is incomplete", repaired.Actions.Single(row => row.RelativePath == "edited").Message,
+            StringComparison.OrdinalIgnoreCase);
+        AssertConflicts(await ReviewAsync());
+        var original = (await host.JobStore.LoadJobAsync(older, ct)).Plan;
+        var unrelated = await host.JobStore.CreateJobAsync(original with
+        {
+            RunIdCandidate = Guid.NewGuid().ToString("N"), JobDefinitionId = "other"
+        }, cancellationToken: ct, folderPairId: "pair-1");
+        await host.JobStore.UpdateStatusAsync(unrelated, JobStatus.Completed, ct);
+        await File.WriteAllTextAsync(Path.Combine(unrelated.JobFolder, "job.json"), "{broken", ct);
+        AssertConflicts(await ReviewAsync());
+        await File.WriteAllTextAsync(Path.Combine(unrelated.JobFolder, "plan.json"), "{broken", ct);
+        AssertUnknownScope(await ReviewAsync());
+
+        static void AssertUnknownScope(PlanResultDto plan)
+        {
+            Assert.Equal(["edited", "gone", "separate"], plan.Actions.Select(row => row.RelativePath).Order(StringComparer.Ordinal));
+            Assert.All(plan.Actions, row => Assert.True(row.NeedsResolution, row.RelativePath));
+        }
+
+        static void AssertConflicts(PlanResultDto plan)
+        {
+            Assert.True(plan.Actions.Single(row => row.RelativePath == "gone").NeedsResolution);
+            Assert.True(plan.Actions.Single(row => row.RelativePath == "edited").NeedsResolution);
+            Assert.Equal("Delete", plan.Actions.Single(row => row.RelativePath == "separate").Type);
+        }
+
+        async Task Put(string root, string file, string value, DateTime time)
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, file), value, ct);
+            File.SetLastWriteTimeUtc(Path.Combine(root, file), time);
+        }
+
+        async Task<string> CopyAsync()
+        {
+            var review = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
+            var submitted = await client.SubmitAsync(new SubmitDto(review.PlanPath, false, definition, "History", "pair-1",
+                review.PlanRevision, null, Guid.NewGuid()), ct);
+            while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+                       job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+                await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+            Assert.Equal(JobStatus.Completed, (await host.JobStore.ReadMetadataAsync(submitted.RunId, ct)).Status);
+            return submitted.RunId;
+        }
+
+        async Task<PlanResultDto> ReviewAsync(PlanResultDto? previous = null)
+        {
+            var response = await client.PrepareRunAsync(new("History",
+                [pair with { DirectionChoices = previous is null ? [new(".", true, nameof(TwoWayChoice.TwoWay))] : [] }],
+                definition, null, previous is null ? null : new Dictionary<string, PlanApprovalRequestDto>
+                {
+                    ["pair-1"] = new(previous.PlanPath, [], previous.PlanRevision)
+                }), ct);
+            Assert.Equal((0L, 0L), (response.Snapshot.ContentFilesHashed, response.Snapshot.ContentBytesHashed));
+            return Assert.Single(response.Plans);
+        }
+    }
+
     [Fact]
     public async Task ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile()
     {

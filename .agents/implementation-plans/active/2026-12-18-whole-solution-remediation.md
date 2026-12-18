@@ -66,7 +66,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | --- | --- | --- | --- |
 | 1 | H1 closed | R2 closed | Active writers and failure disposition |
 | 2 | H2 closed | | Consistent transfer evidence |
-| 3 | H3 | | Stable completion and replay |
+| 3 | H3 closed | | Stable completion and replay |
 | 4 | H10 | | History safe for deletion decisions |
 | 5 | M3, M4 | R1 | Waits and truthful status |
 | 6 | H4, M1, M2 | | Endpoint attempts, path policy and record contention |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 2 accepted, Stage 3 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 3 accepted, Stage 4 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -117,15 +117,17 @@ Use a controlled clock to test immediately before, exactly at and after the conf
 
 ### Stage 3 — Bind completion to immutable evidence
 
-**In progress · Persistence and recovery · H3 · Decision D1.** In `JobCompletionService`, `JobMetadata`, `FileSystemJobStore`, `JsonlActionEventLog` and `ReportBuilder`, bind the pending revision to the reviewed plan, terminal action snapshot or verified journal prefix, verdict and any settled generation. Validate the entire binding on retry. Only replay publication. Keep diagnostic uncertainty visible and preserve valid partial cancellation reports.
+**Accepted · Persistence and recovery · H3 · Decision D1.** In `JobCompletionService`, `JobMetadata`, `FileSystemJobStore`, `JsonlActionEventLog` and `ReportBuilder`, bind the pending revision to the reviewed plan, terminal action snapshot or verified journal prefix, verdict and any settled generation. Validate the entire binding on retry. Only replay publication. Keep diagnostic uncertainty visible and preserve valid partial cancellation reports.
 
-Service regressions: TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart TwoWayServiceTests.ExpiredTwoWayRecoveryOnlyUsesExistingSettlement TwoWayServiceTests.SettlementCannotPublishWhileTheEndpointStillOwnsItsProbe TwoWayServiceTests.RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun OrchestratorDeferredCompletionTests.QueuedWorkWaitsButStoppedWritersWithBadProofFinishUnverified OrchestratorHttpContractTests.PublishedMarkdown_StreamsOnLocalControlChannelAndRejectsAnUnpublishedOrStaleFile OrchestratorDeferredCompletionTests.RejectedSubmissionFinishesAfterReportInterruption TwoWayServiceTests.ScanEfficiency_TwoWayPreparationAndRootOnlySettlement OrchestratorDeferredCompletionTests.DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun OrchestratorDeferredCompletionTests.DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile OrchestratorDeferredCompletionTests.DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports
+
 
 Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry intact, with a shortened journal, a valid substitute plan reusing action IDs, and a different baseline generation. Require the exact same revision and counts in metadata, both reports and the published generation on intact retry. Block mismatches without transfer or rollback of a published generation. Update ResumeRecoveryDesign and persistence rules.
 
 ### Stage 4 — Keep incomplete history from strengthening a deletion
 
-**Pending · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+**In progress · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+
+Service regressions: OrchestratorEngineHttpContractTests.IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile PreparationHistoryMeasurements TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart TwoWayServiceTests.ScanEfficiency_FastMirrorRefreshAndReversalReadNoContent TwoWayServiceTests.RootRemovalCanRestoreOneFileThenRemoveAndRecreateTheConfiguredRoot
 
 Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
 
@@ -253,6 +255,31 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 4 re-review `52f1f25c7915467dba169299e5102b58` found a separate load path
+  for intact summaries and malformed plans. Both HTTP cases reproduced the missing Review plan.
+  The history adapter now normalizes malformed records without changing cancellation or execution.
+  Both reruns passed, asserting all three expected rows require choices when scope is unknown.
+
+* 2026-12-18 · Stage 4 gate `5c3365c21408456e952dac5e00405428` passed 1,434 tests with 15 opt-in skips.
+  Independent review found ambiguous duplicate plan properties and unsupported versions in damaged history.
+  Both failed the expanded HTTP regression before the fixes. Both now require choices until history is
+  repaired and Refresh clears the warning. The two HTTP cases and 45 storage and JSON tests passed.
+  The manual now explains that unresolved rows need a direction before Skip becomes available.
+
+* 2026-12-18 · Stage 4 reproduced H10 through the HTTP service. A malformed newer record
+  let an older copy classify a restored survivor. A missing record prevented planning.
+  Removing a job or pair ID also hid a possible write. FileSystemJobStore now exposes gaps
+  separately from display summaries through IReviewHistoryStore. Application uses surviving
+  plans to narrow the affected scope, persists uncertainty with each immutable Review
+  and recomputes it on Refresh. Unrelated paths keep their own proof. With neither summary
+  nor plan, the scope is unknown. Tests cover two edited sides, a missing counterpart,
+  correction of the record, retained manual copy-back, unrelated writes and no Fast hashes.
+  Build clean, 41 Application, 51 Infrastructure and 16 Service tests passed. Updated UI
+  behavior and the manual. The Jobs list and strict reservation checks retain their contracts.
+
+* 2026-12-18 · Stage 3 accepted in local commit `7762b67a`, gate `72c05b5e3148471ab192ce3e1d25017b`. H3 closed. The build, 1,459 tests and focused independent review passed with 15 opt-in skips. Accepted tree `2ca6160ac38b619376b18f5ec6b827d2e4808f25`. Stage 13 should document the exact pending-record comparison on IJobStore.WriteCompletionAsync for adapters.
+* 2026-12-18 · Stage 4 preflight `bff8bad36f334eaa8922c066d79f9660`. Infrastructure reports gaps in the history index. Application determines which writes could affect Review. Preserve explicit choices and keep Fast metadata-only.
 
 * 2026-12-18 · Stage 3 re-review `a9d9cea2ec1449fbac5e1e0d7f2d4694` passed 1,459 tests with
   15 opt-in skips. Reproduced journal truncation during terminal progress repair and a

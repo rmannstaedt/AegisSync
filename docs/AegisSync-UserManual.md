@@ -121,6 +121,12 @@ Read across a row from **Left path** through **Action** to **Right path**. Befor
 
 Choose **Refresh**. Review keeps compatible choices for the same items. New differences receive the saved defaults, even inside a previously skipped folder. Recheck new rows, direction changes and removals. Repeat a choice if an outage prevented it from being applied.
 
+If Review says the copy history is incomplete, AegisSync cannot tell which version was last
+shared. Check both sides before choosing a direction. To keep the only remaining copy,
+choose the direction from the side that has the file. To leave it alone, resolve the direction
+first and then choose **Skip** where available. If you restore missing job records, choose
+**Refresh** to compare again.
+
 ## Keep a file that would be removed
 
 After the practice copy, leave `hello.txt` alone. Put a small file called `extra.txt` in the right folder only. In Jobs, select **Practice copy** and choose **Run** to prepare a new plan.

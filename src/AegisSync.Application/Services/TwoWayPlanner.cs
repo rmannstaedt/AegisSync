@@ -4,6 +4,8 @@ namespace AegisSync.Application;
 internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? baseline)
 {
     private readonly TwoWaySnapshotMetadata _metadata = captured.Metadata;
+    private readonly HashSet<RelativeFilePath>? _incompleteHistory =
+        captured.IncompleteHistoryPaths?.Select(RelativeFilePath.Parse).ToHashSet();
     private readonly bool _startingChecksumHistory =
         captured.Metadata.CompareMode == CompareMode.Checksum && baseline?.Metadata.CompareMode == CompareMode.Fast;
     private readonly TwoWayInventory _left = new(captured.Left);
@@ -157,7 +159,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             var selection = ChoiceFor(path, isFolder: false, choices);
             var skipped = selection?.Choice == TwoWayChoice.Skip;
             var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
-            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices;
+            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices &&
+                _incompleteHistory?.Contains(path) != true;
             var source = direction is null or TwoWayChoice.TwoWay
                 ? resolution.AutomaticSource
                 : ResolveFileDirection(direction, left, right);
@@ -274,6 +277,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
     {
         if (_metadata.RequiresFreshChoices)
             return new(null, "The previous settlement could not be verified. Choose how to resolve this difference.");
+        if (_incompleteHistory?.Contains(path) == true)
+            return new(null, "The copy history is incomplete. Choose how to resolve this difference.");
         if (_priorOneWayCopies?.GetValueOrDefault(path) is { } prior &&
             ClassifyPriorCopy(left, right, prior) is { } known)
             return known;

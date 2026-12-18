@@ -4,12 +4,12 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 3](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-3--bind-completion-to-immutable-evidence)
+Resume [Stage 4](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-4--keep-incomplete-history-from-strengthening-a-deletion)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
 as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`. Inspect
-JobCompletionService, ReportBuilder and the two-way settlement and Review consumers. Preserve the
+OneWayReviewHistory and the two-way Review consumers. Stage 3 closed H3 in `7762b67a`. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)

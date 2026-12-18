@@ -89,7 +89,7 @@ public sealed class PreparationHistoryMeasurements
         }
     }
 
-    private sealed class HistoryReads(FileSystemJobStore storage) : IJobStore
+    private sealed class HistoryReads(FileSystemJobStore storage) : IReviewHistoryStore
     {
         public int Listings { get; private set; }
         public int SummaryReads { get; private set; }
@@ -99,7 +99,7 @@ public sealed class PreparationHistoryMeasurements
         public string? UnreadableRun { get; set; }
         public Action? BeforeList { get; set; }
 
-        public async Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken ct = default)
+        public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(CancellationToken ct = default)
         {
             BeforeList?.Invoke();
             Listings++;
@@ -107,11 +107,11 @@ public sealed class PreparationHistoryMeasurements
             var started = Stopwatch.GetTimestamp();
             // The uncontended pass stays synchronous. A file wait can resume on another thread.
             var listingThread = Environment.CurrentManagedThreadId;
-            var result = await storage.ListJobsAsync(ct);
+            var result = await storage.ReadReviewHistoryAsync(ct);
             ListTime += Stopwatch.GetElapsedTime(started);
             if (listingThread == Environment.CurrentManagedThreadId)
                 ListAllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-            SummaryReads += result.Count;
+            SummaryReads += result.Jobs.Count;
             return result;
         }
 
@@ -125,18 +125,5 @@ public sealed class PreparationHistoryMeasurements
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken ct = default) => storage.LoadJobAsync(runId, ct);
         public Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken ct = default) => storage.ReadPublishedReportAsync(job, ct);
-
-        public Task<JobHandle> CreateJobAsync(SyncPlan plan, string? profileId = null, string? displayName = null,
-            CancellationToken ct = default, string? folderPairId = null, JobExecutionDispatchProof? dispatchProof = null,
-            JobRecoveryContext? recovery = null) =>
-            throw new NotSupportedException();
-        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken ct = default) => throw new NotSupportedException();
-        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task UpdateExecutionDispatchProofAsync(JobHandle job, JobExecutionDispatchProof proof, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public Task WriteCurrentStateAsync(JobHandle job, IReadOnlyList<ActionCurrentState> states, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public Task WriteReportAsync(JobHandle job, string name, string content, CancellationToken ct = default) =>
-            throw new NotSupportedException();
     }
 }

@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Finds the latest verified shared versions of files that differ in Review.
-public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
+public sealed class OneWayReviewHistory(IReviewHistoryStore jobs, IFileSystem fileSystem)
 {
     // A generation can become visible just before the run publishes its reports.
     // A later discrepancy revokes its use as deletion evidence without rolling it back.
@@ -21,7 +21,7 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
         catch (Exception ex) when (IsUnavailable(ex)) { return false; }
     }
 
-    internal async Task<OneWayCopyProof[]> ReadAsync(
+    internal async Task<TwoWaySnapshot> WithEvidenceAsync(
         TwoWaySnapshot snapshot, TwoWaySnapshot? head, CancellationToken ct)
     {
         var binding = snapshot.Metadata.Binding;
@@ -30,7 +30,6 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
         var rightFiles = snapshot.Right.Entries.ToDictionary(file => file.RelativePath);
         var leftRoot = snapshot.Left.Header.ObservedRoot;
         var rightRoot = snapshot.Right.Header.ObservedRoot;
-        var canCheckAbsence = leftRoot is { Present: true } && rightRoot is { Present: true };
         var remaining = leftFiles.Keys.Union(rightFiles.Keys).Where(path =>
         {
             var left = leftFiles.GetValueOrDefault(path);
@@ -38,100 +37,132 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
             if (left is not null && right is not null)
                 return !comparison.Matches(left, right);
             var present = (left ?? right)!;
-            return canCheckAbsence && present.Status == FileStatus.Ok;
+            return present.Status == FileStatus.Ok;
         }).ToHashSet();
         if (remaining.Count == 0)
-            return [];
+            return snapshot;
 
-        // Settlement and one-way completion are ordered by the Orchestrator's clock.
-        var after = DateTimeOffset.MinValue;
-        if (head?.Metadata.SettlementRunId is { } settlementRun)
-        {
-            try
-            {
-                var settled = await jobs.ReadMetadataAsync(settlementRun, ct);
-                if (settled.Status != JobStatus.Completed || settled.LastUpdatedAt is not { } completedAt)
-                    return [];
-                after = completedAt;
-            }
-            catch (Exception ex) when (IsUnavailable(ex)) { return []; }
-        }
-
+        var roots = new Lazy<(string Left, string Right)>(() =>
+            (fileSystem.ResolveStorageLocation(binding.LeftPath).CanonicalPath,
+             fileSystem.ResolveStorageLocation(binding.RightPath).CanonicalPath));
+        var gaps = new HashSet<RelativeFilePath>();
         var proofs = new List<OneWayCopyProof>();
-        var history = await jobs.ListJobsAsync(ct);
-        (string Left, string Right)? reservationRoots = null;
-        foreach (var summary in history.Where(job => job.Owner == JobOwner.Orchestrator &&
-                     job.JobDefinitionId == binding.JobDefinitionId && (job.LastUpdatedAt ?? job.CreatedAt) > after)
-                     .OrderByDescending(job => job.LastUpdatedAt ?? job.CreatedAt)
-                     .ThenByDescending(job => job.CreatedAt))
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            if (remaining.Count == 0)
-                break;
-
-            JobHandle job;
-            try
+            var after = await LastSettlementAsync(head, ct);
+            var history = await jobs.ReadReviewHistoryAsync(ct);
+            IdentifyGaps(history, binding, remaining, gaps, ct);
+            remaining.ExceptWith(gaps);
+            foreach (var summary in history.Jobs.Where(job => job.Owner == JobOwner.Orchestrator &&
+                         job.JobDefinitionId == binding.JobDefinitionId && (job.LastUpdatedAt ?? job.CreatedAt) > after)
+                         .OrderByDescending(job => job.LastUpdatedAt ?? job.CreatedAt)
+                         .ThenByDescending(job => job.CreatedAt))
             {
+                ct.ThrowIfCancellationRequested();
+                if (remaining.Count == 0)
+                    break;
                 var metadata = await jobs.ReadMetadataAsync(summary.RunId, ct);
                 if (metadata.FolderPairId != binding.FolderPairId)
                     continue;
-                job = await jobs.LoadJobAsync(summary.RunId, ct);
+                var job = await jobs.LoadJobAsync(summary.RunId, ct);
+                if (!MatchesPair(job, binding))
+                {
+                    gaps.UnionWith(remaining);
+                    break;
+                }
+
+                // Consume each path at its most recent approved write, including a failed attempt.
+                var writes = job.Plan.Actions.Where(action => PlanExecutionAdmission.IsApprovedWrite(action) &&
+                    remaining.Contains(action.RelativePath)).ToArray();
+                if (writes.Length == 0)
+                    continue;
+                var byId = await ReadProofsAsync(job, roots, ct);
+                foreach (var action in writes)
+                {
+                    remaining.Remove(action.RelativePath);
+                    if (byId is not null &&
+                        TryGetProof(job, action, byId[action.ActionId], leftRoot, rightRoot) is { } proof &&
+                        (proof.SameFolders || leftFiles.ContainsKey(action.RelativePath) && rightFiles.ContainsKey(action.RelativePath)))
+                        proofs.Add(proof);
+                    else
+                        gaps.Add(action.RelativePath);
+                }
             }
-            catch (Exception ex) when (IsUnavailable(ex))
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
+            gaps.UnionWith(remaining);
+        }
+
+        return snapshot with
+        {
+            PriorOneWayCopies = proofs.Count == 0 ? null : proofs.OrderBy(proof => proof.Path, StringComparer.OrdinalIgnoreCase).ToArray(),
+            IncompleteHistoryPaths = gaps.Count == 0 ? null : gaps.Order().Select(path => path.Value).ToArray()
+        };
+    }
+
+    // There is no trustworthy timestamp for a missing summary. A surviving plan
+    // can disprove a write to an unrelated file, but cannot supply a copy proof.
+    private static void IdentifyGaps(ReviewHistoryIndex history, TwoWayPairBinding binding,
+        HashSet<RelativeFilePath> remaining, HashSet<RelativeFilePath> gaps, CancellationToken ct)
+    {
+        foreach (var plan in history.MissingSummaries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (plan is null)
             {
-                // This unreadable run may have superseded older evidence.
+                gaps.UnionWith(remaining);
                 break;
             }
-
-            var plan = job.Plan;
-            if (job.Metadata.JobDefinitionId != binding.JobDefinitionId || job.Metadata.FolderPairId != binding.FolderPairId ||
-                plan.JobDefinitionId != binding.JobDefinitionId || plan.ReviewedFolderPairId != binding.FolderPairId ||
-                (plan.EndpointPathRevision ?? "") != binding.EndpointPathRevision ||
-                !TwoWayReviewService.PathEquals(plan.LeftRoot, binding.LeftPath) ||
-                !TwoWayReviewService.PathEquals(plan.RightRoot, binding.RightPath))
-                break;
-
-            var writes = plan.Actions.Where(action => PlanExecutionAdmission.IsApprovedWrite(action) &&
-                remaining.Contains(action.RelativePath)).ToArray();
-            if (writes.Length == 0)
+            if (!string.IsNullOrWhiteSpace(plan.JobDefinitionId) && plan.JobDefinitionId != binding.JobDefinitionId ||
+                !string.IsNullOrWhiteSpace(plan.ReviewedFolderPairId) && plan.ReviewedFolderPairId != binding.FolderPairId)
                 continue;
-
-            // A newer approved write to this file can supersede an older copy even if it failed or was interrupted.
-            foreach (var action in writes)
-                remaining.Remove(action.RelativePath);
-
-            if (!plan.SyncMode.IsOneWay() || !JobStatuses.IsTerminal(job.Metadata.Status) ||
-                job.Metadata.Status == JobStatus.Unverified)
-                continue;
-
-            try
+            foreach (var action in plan.Actions)
             {
-                // Dispatch recorded the Orchestrator's addresses. Endpoint-local addresses can differ under path mappings.
-                reservationRoots ??= (fileSystem.ResolveStorageLocation(binding.LeftPath).CanonicalPath,
-                    fileSystem.ResolveStorageLocation(binding.RightPath).CanonicalPath);
+                ct.ThrowIfCancellationRequested();
+                if (remaining.Contains(action.RelativePath) && PlanExecutionAdmission.IsApprovedWrite(action))
+                    gaps.Add(action.RelativePath);
             }
-            catch (Exception ex) when (IsUnavailable(ex)) { break; }
-            if (!MatchesPhysicalRoots(job, reservationRoots.Value.Left, reservationRoots.Value.Right))
-                continue;
+        }
+    }
 
-            RunReport? report;
-            try { report = await jobs.ReadPublishedReportAsync(job, ct); }
-            catch (Exception ex) when (IsUnavailable(ex)) { continue; }
+    private async Task<DateTimeOffset> LastSettlementAsync(TwoWaySnapshot? head, CancellationToken ct)
+    {
+        if (head?.Metadata.SettlementRunId is not { } settlementRun)
+            return DateTimeOffset.MinValue;
+        var settled = await jobs.ReadMetadataAsync(settlementRun, ct);
+        if (settled.Status != JobStatus.Completed || settled.LastUpdatedAt is not { } completedAt)
+            throw new InvalidDataException("The last two-way settlement cannot be dated.");
+        return completedAt;
+    }
+
+    private static bool MatchesPair(JobHandle job, TwoWayPairBinding binding) =>
+        job.Metadata.JobDefinitionId == binding.JobDefinitionId && job.Metadata.FolderPairId == binding.FolderPairId &&
+        job.Plan.JobDefinitionId == binding.JobDefinitionId && job.Plan.ReviewedFolderPairId == binding.FolderPairId &&
+        (job.Plan.EndpointPathRevision ?? "") == binding.EndpointPathRevision &&
+        TwoWayReviewService.PathEquals(job.Plan.LeftRoot, binding.LeftPath) &&
+        TwoWayReviewService.PathEquals(job.Plan.RightRoot, binding.RightPath);
+
+    private async Task<ILookup<string, ActionReportEntry>?> ReadProofsAsync(JobHandle job,
+        Lazy<(string Left, string Right)> roots, CancellationToken ct)
+    {
+        var plan = job.Plan;
+        if (!plan.SyncMode.IsOneWay() || !JobStatuses.IsTerminal(job.Metadata.Status) ||
+            job.Metadata.Status == JobStatus.Unverified)
+            return null;
+
+        try
+        {
+            if (!MatchesPhysicalRoots(job, roots.Value.Left, roots.Value.Right))
+                return null;
+            var report = await jobs.ReadPublishedReportAsync(job, ct);
             if (report is not { Actions: not null } || report.SyncMode != plan.SyncMode || report.CompareMode != plan.CompareMode ||
                 !TwoWayReviewService.PathEquals(report.LeftRoot, plan.LeftRoot) ||
                 !TwoWayReviewService.PathEquals(report.RightRoot, plan.RightRoot))
-                continue;
-
-            var byId = report.Actions.ToLookup(action => action.ActionId, StringComparer.Ordinal);
-            foreach (var action in writes)
-            {
-                if (TryGetProof(job, action, byId[action.ActionId], leftRoot, rightRoot) is { } proof &&
-                    (proof.SameFolders || leftFiles.ContainsKey(action.RelativePath) && rightFiles.ContainsKey(action.RelativePath)))
-                    proofs.Add(proof);
-            }
+                return null;
+            return report.Actions.ToLookup(action => action.ActionId, StringComparer.Ordinal);
         }
-
-        return proofs.OrderBy(proof => proof.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        catch (Exception ex) when (IsUnavailable(ex)) { return null; }
     }
 
     private static bool MatchesPhysicalRoots(JobHandle job, string leftRoot, string rightRoot)

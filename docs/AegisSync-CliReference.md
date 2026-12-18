@@ -113,6 +113,8 @@ manifest or recorded scan error produces exit code `2` and no new diff.
 
 Generate a sync plan from two manifests.
 
+When AegisSync reads a plan, it rejects duplicate JSON property names, including those inside individual actions.
+
 ```powershell
 aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|oneway-rl> --compare <fast|checksum> --out <plan.json>
 ```

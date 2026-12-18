@@ -118,7 +118,8 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
         await WriteManifestAsync(left, snapshot.Left, ct);
         await WriteManifestAsync(right, snapshot.Right, ct);
         await WriteJsonAsync(Path.Combine(pending, "snapshot.json"), new Descriptor(
-            snapshot.Metadata, await DigestAsync(left, ct), await DigestAsync(right, ct), snapshot.PriorOneWayCopies), false, ct);
+            snapshot.Metadata, await DigestAsync(left, ct), await DigestAsync(right, ct), snapshot.PriorOneWayCopies,
+            snapshot.IncompleteHistoryPaths), false, ct);
         ct.ThrowIfCancellationRequested();
         Directory.Move(pending, target);
     }
@@ -144,7 +145,11 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
             !MatchesBinding(leftDocument, binding.FolderPairId, binding.LeftPath, binding.LeftPhysicalPath, binding.LeftVolumeIdentity) ||
             !MatchesBinding(rightDocument, binding.FolderPairId, binding.RightPath, binding.RightPhysicalPath, binding.RightVolumeIdentity))
             throw new InvalidDataException("A stored inventory does not match the two-way snapshot binding.");
-        return new TwoWaySnapshot(metadata, leftDocument, rightDocument) { PriorOneWayCopies = descriptor.PriorOneWayCopies };
+        return new TwoWaySnapshot(metadata, leftDocument, rightDocument)
+        {
+            PriorOneWayCopies = descriptor.PriorOneWayCopies,
+            IncompleteHistoryPaths = descriptor.IncompleteHistoryPaths
+        };
     }
 
     private static bool MatchesBinding(ManifestDocument document, string pair, string root, string physical, string volume) =>
@@ -252,5 +257,6 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
 
     // A streaming digest per inventory detects damage before the records become planning input.
     private sealed record Descriptor(TwoWaySnapshotMetadata Metadata, string LeftSha256, string RightSha256,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneWayCopyProof>? PriorOneWayCopies = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OneWayCopyProof>? PriorOneWayCopies = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? IncompleteHistoryPaths = null);
 }
