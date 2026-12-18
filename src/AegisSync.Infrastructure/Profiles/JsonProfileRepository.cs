@@ -91,7 +91,7 @@ public sealed class JsonProfileRepository : IProfileRepository
             {
                 id = p.Id,
                 displayName = p.DisplayName,
-                isEnabled = p.IsEnabled,
+                isEnabled = true,
                 leftPath = p.LeftPath,
                 rightPath = p.RightPath,
                 leftEndpointId = p.LeftEndpointId,

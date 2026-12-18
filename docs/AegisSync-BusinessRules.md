@@ -23,13 +23,14 @@ Profiles collect the folder pairs and policy settings for a named job.
 
 ### BR-FOLDERPAIR-001 - Folder pairs are one-to-one mappings
 
-Each enabled folder pair maps one left root to one right root.
+Each folder pair maps one left root to one right root.
 
 ### BR-FOLDERPAIR-002 - Every listed folder pair is active
 
 Each new run prepares every folder pair listed in the job. Choosing **Skip** for a pair in
 Review excludes its actions from that run only. Removing the pair from the saved job excludes
-it from future runs.
+it from future runs. A legacy `isEnabled` value cannot suppress a listed pair. Reading the
+definition does not rewrite it or add actions to any previous approval.
 
 ### BR-FOLDERPAIR-003 - Internal model uses left/right terminology
 

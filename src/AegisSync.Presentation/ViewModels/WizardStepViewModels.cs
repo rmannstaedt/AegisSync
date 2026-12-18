@@ -218,12 +218,12 @@ public partial class FolderPairsStepViewModel : ObservableObject
     {
         ProfileErrorMessage = null;
         JobPairs.Clear();
-        foreach (var pair in pairs.Where(p => p.IsEnabled))
+        foreach (var pair in pairs)
             AddProfilePair(summary, pair);
 
         if (JobPairs.Count > 0)
         {
-            var first = pairs.First(p => p.IsEnabled);
+            var first = pairs[0];
             SelectedProfile = summary;
             SelectedFolderPair = first;
             LeftPath = CleanPathText(first.LeftPath);
@@ -233,7 +233,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
         }
         else
         {
-            SetProfileError($"Job definition '{summary.DisplayName}' has no enabled folder pairs.");
+            SetProfileError($"Job definition '{summary.DisplayName}' has no folder pairs.");
         }
 
         OnPropertyChanged(nameof(IsReady));

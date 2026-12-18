@@ -575,35 +575,21 @@ public partial class JobsView : UserControl
 
     private async Task OpenSelectedDefinitionEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.LoadSelectedDefinitionForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Edit job definition");
+        if (DataContext is JobsListViewModel vm && await vm.OpenDefinitionDraftAsync(copy: false) is { } editor)
+            OpenDefinitionEditorWindow(vm, editor, "Edit job definition");
     }
 
     private async Task OpenSelectedDefinitionCopyEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.PrepareSelectedDefinitionCopyForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Copy job");
+        if (DataContext is JobsListViewModel vm && await vm.OpenDefinitionDraftAsync(copy: true) is { } editor)
+            OpenDefinitionEditorWindow(vm, editor, "Copy job");
     }
 
-    private async Task OpenNewDefinitionEditorAsync()
+    private Task OpenNewDefinitionEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.PrepareEmptyDefinitionForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Add job", isNewDefinition: true);
+        if (DataContext is JobsListViewModel vm)
+            OpenDefinitionEditorWindow(vm, vm.CreateDefinitionDraft(), "Add job", isNewDefinition: true);
+        return Task.CompletedTask;
     }
 
     private void OpenDefinitionEditorWindow(

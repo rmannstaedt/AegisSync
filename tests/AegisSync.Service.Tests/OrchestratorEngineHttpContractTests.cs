@@ -780,8 +780,10 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Contains("shutting down", ex.Message);
     }
 
-    [Fact]
-    public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths(bool storedFlag)
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
@@ -812,6 +814,12 @@ public sealed class OrchestratorEngineHttpContractTests
                 ],
                 Endpoints: [])));
 
+        var profilePath = Path.Combine(host.ProfilesFolder, "verify-profile.profile.json");
+        var persisted = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(profilePath))!;
+        persisted["folderPairs"]![0]!["isEnabled"] = storedFlag;
+        var original = persisted.ToJsonString();
+        await File.WriteAllTextAsync(profilePath, original);
+
         var stale = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartDeepVerificationTaskAsync(
             new DeepVerificationRequestDto("verify-profile", "deleted-definition")));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, stale.StatusCode);
@@ -830,6 +838,11 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(saved.DefinitionId, completed.JobDefinitionId);
         Assert.NotNull(completed.DeepVerificationResult);
         Assert.Equal(1, completed.DeepVerificationResult!.Problems);
+        Assert.Equal(1, completed.DeepVerificationResult.PairCount);
+        Assert.Equal(1, completed.DeepVerificationResult.Mismatched);
+        Assert.Equal(original, await File.ReadAllTextAsync(profilePath));
+        Assert.Contains("different.txt", await File.ReadAllTextAsync(completed.DeepVerificationResult.JsonReportPath));
+        Assert.Contains("different.txt", await File.ReadAllTextAsync(completed.DeepVerificationResult.MarkdownReportPath));
         Assert.True(File.Exists(completed.DeepVerificationResult.MarkdownReportPath));
         Assert.True(File.Exists(completed.DeepVerificationResult.JsonReportPath));
         Assert.StartsWith(host.DeepVerificationRoot, completed.DeepVerificationResult.OutputFolder, StringComparison.OrdinalIgnoreCase);

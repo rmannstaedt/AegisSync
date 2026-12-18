@@ -71,7 +71,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 5 | M3, M4 closed | R1 closed | Waits and truthful status |
 | 6 | H4, M1, M2 closed | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 closed | | Parked scans and bounded retry work |
-| 8 | M9, M14 | | Profile contention and schema validation |
+| 8 | M9, M14 closed | | Profile contention and schema validation |
 | 9 | H5, M13 | | Independent editors and lossless saves |
 | 10 | H7, H8, M6 | | Preparation ownership, recovery and inventory lifetime |
 | 11 | H9, M10, L1 | | Submission identity, rejection and claim handling |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 7 accepted, Stage 8 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 8 accepted, Stage 9 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -158,15 +158,17 @@ Use a controlled clock and five scan requests within one preparation. Park four 
 
 ### Stage 8 — Protect approved profiles during contention and writes
 
-**In progress · Admission and persistence · M9, M14.** Through `JsonProfileRepository`, `JobAdmissionService`, `TwoWayReviewService` and dispatch, propagate typed busy results. Release shared gates before retry. Retain the same receipt and recheck all admission conditions on reacquisition. Hold the profile before admission and during child dispatch. Release it unchanged, edited and after the contention budget. Confirm one effective job, responsive status and controls, no competing job start and only a real change invalidates approval.
+**Accepted · Admission and persistence · M9, M14.** Through `JsonProfileRepository`, `JobAdmissionService`, `TwoWayReviewService` and dispatch, propagate typed busy results. Release shared gates before retry. Retain the same receipt and recheck all admission conditions on reacquisition. Hold the profile before admission and during child dispatch. Release it unchanged, edited and after the contention budget. Confirm one effective job, responsive status and controls, no competing job start and only a real change invalidates approval.
 
-Service regressions: TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsForAcceptedReviews OrchestratorEngineHttpContractTests.Profiles_UnsupportedVersionCannotCreateOrHideTheCurrentRevision OrchestratorEngineHttpContractTests.Profiles_SaveListGet_RoundTrips OrchestratorEngineHttpContractTests.Profiles_ConcurrentEditorsCannotOverwriteOrDeleteTheWinningRevision OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata OrchestratorHttpContractTests.SeparateSubmissions_RespectDurablePathAndVolumeReservations OrchestratorHttpContractTests.FailedSingleAdmissionSurvivesQueueCleanupAndDuplicateSubmission OrchestratorHttpContractTests.Group_ChildWithRecordedSubmissionFailureIsFailed OrchestratorHttpContractTests.SubmitGroup_LostResponseCanRetryFromTheReceiptAndRejectsChangedContent OrchestratorHttpContractTests.AdmissionDoesNotHoldTheSetupGateDuringPlanAccessAndRejectsAnInterveningClear TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest TwoWayServiceTests.ReportHeaderWaitHonorsTheControlTimeout
+
 
 Align `ProfileValidator`, `OrchestratorEngineEndpoints` and every profile writer with the supported reader version before atomic replacement. Test unsupported create and replace, missing legacy version and valid version 1. Check listing, exact previous revision and successful reload. Stop if a caller can hide a saved definition or bypass stale-revision checks. Update profile API and persistence contracts.
 
 ### Stage 9 — Isolate job drafts and preserve unrelated fields
 
-**Pending · MVVM and persisted settings · H5, M13 · Decision D3.** Move draft lifetime from shared composition state to each Add, Edit or Copy window. Keep shared clients and the separate inline flow. In `App`, `JobsListViewModel`, `JobsView` and `ProfileEditorViewModel`, require a successful identity-matched load and bind save completion to its draft and revision. Keep WPF code-behind visual only. Align editor and server normalization with D3.
+**In progress · MVVM and persisted settings · H5, M13 · Decision D3.** Move draft lifetime from shared composition state to each Add, Edit or Copy window. Keep shared clients and the separate inline flow. In `App`, `JobsListViewModel`, `JobsView` and `ProfileEditorViewModel`, require a successful identity-matched load and bind save completion to its draft and revision. Keep WPF code-behind visual only. Align editor and server normalization with D3.
+
+Service regressions: TwoWayServiceTests.LegacyFlagCannotDisableAListedPairAndReviewSkipIsLimitedToOneRun TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsForAcceptedReviews TwoWayServiceTests.ScanEfficiency_TwoWayPreparationAndRootOnlySettlement OrchestratorEngineHttpContractTests.Profiles_SaveListGet_RoundTrips OrchestratorEngineHttpContractTests.Profiles_ConcurrentEditorsCannotOverwriteOrDeleteTheWinningRevision OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata OrchestratorEngineHttpContractTests.WizardTask_DeepVerification_WritesReportsAndResultPaths
 
 Open A, edit B, add C, cancel B, save A and reopen all. Repeat with missing B, delayed load and edits during save. Test a name-only change and a copy with saved endpoint IDs and machine names. Verify visible values, dirty flags, serialized profile, IDs, revisions and next Review. Preserve initial focus, keyboard flow and selection. Stop on any unintended scope change.
 
@@ -271,6 +273,26 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 9 review correction. Independent review identified a
+  gap in the legacy-pair scope checks for Deep reports. Verified both stored
+  flag values through local and endpoint comparison, summary, the service's
+  reported mismatch and both persisted report formats. Seven Application
+  checks and four Service scenarios passed, along with the solution build.
+
+* 2026-12-18 · Stage 9. Preflight skipped a listed legacy pair and both service
+  modes accepted an incomplete request. All three red cases now pass. Profile
+  reads leave the saved bytes intact and fresh preparation checks exact pair
+  membership. The two-pair tests apply Skip to a subtree, verify execution on
+  the first pair only, and prepare both pairs again after reload, rename and copy.
+  Each Jobs window has an independent editor. Saves preserve endpoint machine
+  names, IDs and revisions. The Presentation suite passed 335 cases and
+  preflight passed seven. Both end-to-end Service cases passed. The solution
+  built and all 43 WPF checks passed with `AEGISSYNC_RUN_UI_TESTS=1`, including
+  three open Add and Edit windows, a single save, cancellation, reopen and focus.
+
+* 2026-12-18 · Stage 8 accepted in local commit `4c95753f`, gate `793e7c5a3be74a1d892c7daa8eeb5761`. M9, M14 closed. Release gate passed 1,774 tests with 15 skips. Accepted tree `992c270774cb248cdff0b8e59af2a8a4aee9229b`.
+* 2026-12-18 · Stage 9 preflight `ce07bf4744224d70b50987221a0b451b`. Separate each window draft and preserve saved endpoint data. Make Skip the per-run choice on fresh preparation.
 
 * 2026-12-18 · Stage 8 third review corrections. The second fallback passed
   1,770 tests with 15 skips. The normal plan reader had an internal wait under

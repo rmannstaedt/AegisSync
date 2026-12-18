@@ -63,6 +63,11 @@ Every pair listed in a named job is active. The job editor has no enable/disable
 In Review, choosing **Skip** for a pair excludes it from this run only. In Jobs, **Remove**
 excludes it from future runs once the job is saved.
 
+Each Add, Edit or Copy window retains its own draft and revision. Renaming or copying
+keeps the saved endpoint identifiers and machine names. If a save is still running,
+subsequent edits stay unsaved. A missing or replaced definition cannot open another
+job's draft.
+
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
 For one-way sync, the UI must make the saved default clear. Copy arrows, side-by-side metadata,

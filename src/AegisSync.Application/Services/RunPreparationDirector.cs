@@ -51,7 +51,6 @@ public sealed class RunPreparationDirector
         var overall = Stopwatch.StartNew();
         var runId = CreateRunId();
         var preparations = request.FolderPairs
-            .Where(pair => pair.IsEnabled)
             .Select(dto => ToPairPreparation(dto, request.PreviousTwoWayReviews, request.JobDefinitionId is not null))
             .Select(preparation => preparation with
             {
@@ -63,10 +62,10 @@ public sealed class RunPreparationDirector
         if (pairs.Length == 0)
             throw new WizardEngineValidationException(
                 "folder-pairs-required",
-                "At least one enabled folder pair is required.");
+                "At least one folder pair is required.");
 
         _logger.LogInformation(
-            "Run preparation {RunId} started for job '{JobName}' with {PairCount} enabled folder pair(s).",
+            "Run preparation {RunId} started for job '{JobName}' with {PairCount} folder pair(s).",
             runId,
             request.JobName,
             pairs.Length);
@@ -866,7 +865,7 @@ public sealed class RunPreparationDirector
         {
             Id = string.IsNullOrWhiteSpace(dto.Id) ? Guid.NewGuid().ToString("N") : dto.Id,
             DisplayName = dto.DisplayName,
-            IsEnabled = dto.IsEnabled,
+            IsEnabled = true,
             LeftPath = dto.LeftPath,
             RightPath = dto.RightPath,
             LeftEndpointId = dto.LeftEndpointId,

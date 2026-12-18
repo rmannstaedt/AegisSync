@@ -150,7 +150,8 @@ aegissync profile show --profile <profile.json>
 aegissync profile validate --profile <profile.json>
 ```
 
-`profile new` creates one enabled folder pair when both `--left` and `--right` are supplied.
+`profile new` creates one active folder pair when both `--left` and `--right` are supplied.
+`profile show` treats every listed pair as active, including legacy entries with `isEnabled` set to false.
 
 ## `preflight`
 

@@ -55,14 +55,13 @@ public partial class App : System.Windows.Application
         services.AddSingleton<NewJobWizardViewModel>();
         services.AddSingleton<WizardTasksViewModel>();
         services.AddSingleton<ProfilesViewModel>();
-        services.AddSingleton<ProfileEditorViewModel>();
+        services.AddTransient<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton(sp => new JobsListViewModel(
             sp.GetRequiredService<IOrchestratorControlClient>(),
             sp.GetRequiredService<JobDetailsViewModel>(),
             sp.GetRequiredService<WizardTasksViewModel>(),
-            sp.GetRequiredService<ProfileEditorViewModel>(),
             sp.GetRequiredService<IFolderPicker>(),
             sp.GetRequiredService<IFileOpener>(),
             diagnosticsLog: runtimeLog.Write));

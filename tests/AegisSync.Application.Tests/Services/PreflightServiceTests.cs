@@ -57,7 +57,7 @@ public class PreflightServiceTests
     }
 
     [Fact]
-    public void Run_DisabledPair_IsNotChecked()
+    public void Run_LegacyDisabledPairIsChecked()
     {
         var fs = new FakeFileSystem();
         var profile = Build(new FolderPair
@@ -69,9 +69,8 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        // No pair-level checks should fire for a disabled pair.
-        Assert.DoesNotContain(results, r =>
-            r.Code is "PREFLIGHT_LEFT_MISSING" or "PREFLIGHT_RIGHT_MISSING" or "PREFLIGHT_LOW_FREE_SPACE");
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_LEFT_MISSING");
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING");
     }
 
     [Fact]

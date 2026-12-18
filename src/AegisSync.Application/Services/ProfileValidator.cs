@@ -40,7 +40,7 @@ public static class ProfileValidator
         // Per-pair checks.
         foreach (var pair in profile.FolderPairs)
         {
-            if (pair.IsEnabled && !ManagedEndpointRoles.MatchesConfiguredPair(pair))
+            if (!ManagedEndpointRoles.MatchesConfiguredPair(pair))
             {
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Error, "PROFILE_PAIR_ENDPOINTS_UNSUPPORTED",

@@ -52,7 +52,7 @@ internal enum SubmitMessagePresentation
 // control channel — no CLI fallback.
 //
 // Step transitions:
-//   Pairs       — collect or load the named job definition         → prepare all enabled folder pairs
+//   Pairs       — collect or load the named job definition         → prepare all folder pairs
 //   Prepare     — invoke orchestrator run-preparation task         → combined review ready
 //   PlanReview  — show one run-level action list                   → Run submits the reviewed combined plan
 public partial class NewJobWizardViewModel : ObservableObject
@@ -1611,9 +1611,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 if (profile is null || (_currentJobDefinitionId is { } expected && profile.Id != expected))
                     throw new InvalidOperationException("The saved job was removed or replaced. Open its current definition from Jobs.");
 
-                var pairs = PairsForRun(profile).Where(pair => pair.IsEnabled).Select(ToWizardPair).ToArray();
+                var pairs = PairsForRun(profile).Select(ToWizardPair).ToArray();
                 if (pairs.Length == 0)
-                    throw new InvalidOperationException("The saved job needs an enabled folder pair before refreshing Review.");
+                    throw new InvalidOperationException("The saved job needs a folder pair before refreshing Review.");
 
                 _currentJobDefinitionId = profile.Id;
                 JobName = string.IsNullOrWhiteSpace(profile.Name) ? definitionName : profile.Name;
@@ -1805,7 +1805,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
-    /// <summary>Pulls a saved definition's enabled folder pairs into the run state.</summary>
+    /// <summary>Pulls a saved definition's listed folder pairs into the run state.</summary>
     public async Task ApplyProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
         var draftRevision = _draftRevision;

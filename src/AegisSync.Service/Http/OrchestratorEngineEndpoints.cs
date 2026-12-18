@@ -80,7 +80,7 @@ public static class OrchestratorEngineEndpoints
 
             if (request.FolderPairs.Count == 0)
                 return Results.BadRequest(new { error = "folder-pairs-required" });
-            foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+            foreach (var pair in request.FolderPairs)
             {
                 if (string.IsNullOrWhiteSpace(pair.LeftPath))
                     return Results.BadRequest(new { error = "left-path-required", folderPairId = pair.Id });
@@ -472,13 +472,12 @@ public static class OrchestratorEngineEndpoints
         RunPreparationRequestDto request,
         SyncProfile profile)
     {
-        var enabledPairs = profile.FolderPairs
-            .Where(p => p.IsEnabled)
+        var savedPairs = profile.FolderPairs
             .ToDictionary(p => p.Id, StringComparer.Ordinal);
 
-        foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+        foreach (var pair in request.FolderPairs)
         {
-            if (!enabledPairs.TryGetValue(pair.Id, out var savedPair))
+            if (!savedPairs.TryGetValue(pair.Id, out var savedPair))
             {
                 return Results.BadRequest(new
                 {
@@ -502,6 +501,11 @@ public static class OrchestratorEngineEndpoints
                 });
             }
         }
+
+        if (request.FolderPairs.Count != savedPairs.Count ||
+            request.FolderPairs.Select(pair => pair.Id).Distinct(StringComparer.Ordinal).Count() != savedPairs.Count)
+            return Results.BadRequest(new { error = "folder-pair-scope-changed",
+                detail = "Prepare all listed pairs. Use Skip in Review to exclude a pair for this run." });
 
         return null;
     }
@@ -548,7 +552,7 @@ public static class OrchestratorEngineEndpoints
         FolderPairs: profile.FolderPairs.Select(p => new FolderPairDto(
             Id: p.Id,
             DisplayName: p.DisplayName,
-            IsEnabled: p.IsEnabled,
+            IsEnabled: true,
             LeftPath: p.LeftPath,
             RightPath: p.RightPath,
             LeftEndpointId: p.LeftEndpointId,
@@ -578,7 +582,7 @@ public static class OrchestratorEngineEndpoints
             {
                 Id = p.Id,
                 DisplayName = p.DisplayName,
-                IsEnabled = p.IsEnabled,
+                IsEnabled = true,
                 LeftPath = p.LeftPath,
                 RightPath = p.RightPath,
                 LeftEndpointId = p.LeftEndpointId,

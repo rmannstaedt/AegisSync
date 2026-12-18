@@ -250,7 +250,7 @@ public sealed class JobAdmissionService(
         }
         var pairs = profile.FolderPairs.Where(pair => pair.Id == item.FolderPairId).ToArray();
         if (profile.Id != plan.JobDefinitionId ||
-            pairs is not [{ IsEnabled: true, DeletePolicy: DeletePolicy.Delete } pair] ||
+            pairs is not [{ DeletePolicy: DeletePolicy.Delete } pair] ||
             pair.SyncMode != plan.SyncMode || !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
             !SamePath(pair.LeftPath, plan.LeftRoot) || !SamePath(pair.RightPath, plan.RightRoot))
             throw Changed();
@@ -275,11 +275,11 @@ public sealed class JobAdmissionService(
             foreach (var definition in reviews.GroupBy(entry => entry.item.JobDefinitionName, StringComparer.OrdinalIgnoreCase))
             {
                 var profile = await service.ReadDefinitionAsync(definition.Key, ct);
-                var required = profile.FolderPairs.Where(pair => pair.IsEnabled && pair.SyncMode == SyncMode.TwoWay)
+                var required = profile.FolderPairs.Where(pair => pair.SyncMode == SyncMode.TwoWay)
                     .Select(pair => pair.Id).ToHashSet(StringComparer.Ordinal);
                 if (!required.IsSubsetOf(definition.Select(entry => entry.item.FolderPairId!)))
                     throw new JobAdmissionException("two-way-combined-review-required",
-                        "Submit the reviewed plans for every enabled two-way pair in the saved job.");
+                        "Submit the reviewed plans for every two-way pair in the saved job.");
             }
         }
         catch (WizardEngineValidationException ex)

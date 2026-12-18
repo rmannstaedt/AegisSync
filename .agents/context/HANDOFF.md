@@ -4,7 +4,7 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 8](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-8--protect-approved-profiles-during-contention-and-writes)
+Resume [Stage 9](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-9--isolate-job-drafts-and-preserve-unrelated-fields)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
@@ -12,7 +12,8 @@ as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
 Stage 3 closed H3 in `7762b67a`. Stage 4 closed H10 in `73d1f900`.
 Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
 Stage 7 closed H6, M8 in `cbb6846b`.
-Check busy definitions and profile revisions. Preserve the
+Stage 8 closed M9, M14 in `4c95753f`.
+Verify draft ownership and per-run pair scope. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)

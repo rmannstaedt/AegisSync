@@ -7,8 +7,10 @@ public sealed class DeepVerificationServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
 
-    [Fact]
-    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsAndClassifiesResults()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsAndClassifiesResults(bool storedFlag)
     {
         var reader = new RootedReader(new Dictionary<string, IReadOnlyList<FileSystemEntry>>
         {
@@ -40,7 +42,7 @@ public sealed class DeepVerificationServiceTests
             hasher,
             new FakeClock(Now));
 
-        var report = await service.VerifyAsync(Profile(), runId: "verify-run");
+        var report = await service.VerifyAsync(Profile(storedFlag), runId: "verify-run");
 
         Assert.Equal("verify-run", report.RunId);
         Assert.Equal(Now, report.GeneratedAt);
@@ -131,7 +133,7 @@ public sealed class DeepVerificationServiceTests
             e => e.RelativePath == "bad-hash.txt" && e.Status == DeepVerificationStatus.Error && e.Message == "hash failed");
     }
 
-    private static SyncProfile Profile() => new()
+    private static SyncProfile Profile(bool storedFlag = true) => new()
     {
         Id = "profile-1",
         Name = "Profile 1",
@@ -143,7 +145,7 @@ public sealed class DeepVerificationServiceTests
                 DisplayName = "Pair 1",
                 LeftPath = @"C:\Left",
                 RightPath = @"D:\Right",
-                IsEnabled = true
+                IsEnabled = storedFlag
             }
         ]
     };

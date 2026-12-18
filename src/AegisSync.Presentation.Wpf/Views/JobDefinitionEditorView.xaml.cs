@@ -20,7 +20,7 @@ public partial class JobDefinitionEditorView : UserControl
             return;
 
         await viewModel.SaveAsync();
-        if (string.IsNullOrWhiteSpace(viewModel.ErrorMessage))
+        if (!viewModel.IsDirty && string.IsNullOrWhiteSpace(viewModel.ErrorMessage))
             Window.GetWindow(this)?.Close();
     }
 

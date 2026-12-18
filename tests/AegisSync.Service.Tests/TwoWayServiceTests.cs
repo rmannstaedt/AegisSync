@@ -878,6 +878,96 @@ public sealed class TwoWayServiceTests
         }
     }
 
+    [Theory]
+    [InlineData(SyncMode.OneWayLeftToRight)]
+    [InlineData(SyncMode.TwoWay)]
+    public async Task LegacyFlagCannotDisableAListedPairAndReviewSkipIsLimitedToOneRun(SyncMode mode)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        await using var host = await StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var first = NewPair(roots.Root, "first", syncMode: mode);
+        var second = NewPair(roots.Root, "second", syncMode: mode);
+        await SaveDefinitionAsync(host, DefinitionName, [first, second], ct);
+        var path = Path.Combine(host.ProfilesFolder, DefinitionName + ".profile.json");
+        var legacy = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
+        legacy["folderPairs"]![1]!["isEnabled"] = false;
+        var original = legacy.ToJsonString();
+        await File.WriteAllTextAsync(path, original, ct);
+        foreach (var pair in new[] { first, second })
+        {
+            await PutBothAsync(pair, "keep.txt", "same", ct);
+            await PutAsync(pair.LeftPath, "item.txt", "new", ct);
+        }
+        await PutAsync(second.LeftPath, "hidden/sub.txt", "subtree", ct);
+        var request = new RunPreparationRequestDto("Test", [ToRequest(first), ToRequest(second) with { IsEnabled = false }],
+            DefinitionName, DefinitionName);
+        var loaded = Assert.IsType<ProfileDto>(await client.GetProfileAsync(DefinitionName, ct));
+        Assert.Equal(2, loaded.FolderPairs.Count);
+        Assert.Equal(original, await File.ReadAllTextAsync(path, ct));
+        var incomplete = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.PrepareRunAsync(request with { FolderPairs = [ToRequest(first)] }, ct));
+        Assert.Contains("folder-pair-scope-changed", incomplete.Message);
+        var initial = await client.PrepareRunAsync(request, ct);
+        Assert.Equal(2, initial.Plans.Count);
+        var run = initial.Plans[0];
+        var skip = initial.Plans[1];
+        Assert.Contains(skip.Actions, row => row.RelativePath == "hidden/sub.txt");
+        if (mode == SyncMode.TwoWay)
+        {
+            run = await client.SavePlanApprovalsAsync(new(run.PlanPath, [], run.PlanRevision,
+                [new("item.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+            // Resolve the initial two-way conflicts before exercising the folder-wide Skip.
+            skip = await client.SavePlanApprovalsAsync(new(skip.PlanPath, [], skip.PlanRevision,
+                [new("item.txt", false, nameof(TwoWayChoice.LeftToRight)),
+                 new("hidden", true, nameof(TwoWayChoice.LeftToRight))]), ct);
+            skip = await client.SavePlanApprovalsAsync(new(skip.PlanPath, [], skip.PlanRevision,
+                [new(".", true, nameof(TwoWayChoice.Skip))]), ct);
+        }
+        else
+            skip = await client.SavePlanApprovalsAsync(new(skip.PlanPath, skip.Actions.Select(row =>
+                new PlanActionApprovalDto(row.ActionId, "Ignore")).ToArray(), skip.PlanRevision), ct);
+
+        var submitted = await client.SubmitGroupAsync(new(
+            [new(run.PlanPath, first.Id, first.DisplayName, JobDefinitionName: DefinitionName, PlanRevision: run.PlanRevision),
+             new(skip.PlanPath, second.Id, second.DisplayName, JobDefinitionName: DefinitionName, PlanRevision: skip.PlanRevision)],
+            Guid.NewGuid()), ct);
+        Assert.Equal(2, submitted.Children.Count);
+        while ((await host.JobStore.ListJobsAsync(ct)).Count(j => JobStatuses.IsTerminal(j.Status)) != 2)
+            await Task.Delay(25, ct);
+        Assert.All(await host.JobStore.ListJobsAsync(ct), job => Assert.Equal(JobStatus.Completed, job.Status));
+        Assert.True(File.Exists(Path.Combine(first.RightPath, "item.txt")));
+        Assert.False(File.Exists(Path.Combine(second.RightPath, "item.txt")));
+        Assert.False(Directory.Exists(Path.Combine(second.RightPath, "hidden")));
+        Assert.Equal(original, await File.ReadAllTextAsync(path, ct));
+        var refreshed = await client.PrepareRunAsync(request, ct);
+        Assert.Equal(2, refreshed.Plans.Count);
+        Assert.Contains(refreshed.Plans[1].Actions, row => row.RelativePath == "item.txt");
+        Assert.Equal(original, await File.ReadAllTextAsync(path, ct));
+
+        var endpoints = new EndpointDefinitionDto[] { new("firebird", "LEFT-PC"), new("aegis", "RIGHT-PC") };
+        var rename = await client.SaveProfileAsync(new(DefinitionName,
+            loaded with { Name = "Renamed", Endpoints = endpoints }, loaded.Revision), ct);
+        var renamed = Assert.IsType<ProfileDto>(await client.GetProfileAsync(DefinitionName, ct));
+        Assert.Equal(loaded.Id, renamed.Id);
+        Assert.Equal(rename.Revision, renamed.Revision);
+        Assert.All(renamed.FolderPairs, pair => Assert.True(pair.IsEnabled));
+        Assert.Equal(endpoints, renamed.Endpoints);
+        Assert.Equal(2, (await client.PrepareRunAsync(request, ct)).Plans.Count);
+        var duplicate = await client.SaveProfileAsync(new("copy", renamed with { Name = "Copy" }), ct);
+        var copied = Assert.IsType<ProfileDto>(await client.GetProfileAsync("copy", ct));
+        Assert.Equal(duplicate.DefinitionId, copied.Id);
+        Assert.NotEqual(loaded.Id, copied.Id);
+        Assert.Equal(endpoints, copied.Endpoints);
+        Assert.Equal(renamed.FolderPairs.ToArray(), copied.FolderPairs.ToArray());
+        var copyReview = await client.PrepareRunAsync(request with
+            { JobDefinitionName = "copy", JobDefinitionId = copied.Id }, ct);
+        Assert.Equal(2, copyReview.Plans.Count);
+        Assert.Equal(renamed.Revision, (await client.GetProfileAsync(DefinitionName, ct))?.Revision);
+    }
+
     [Fact]
     public async Task ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate() =>
         await MeasureAdmissionAsync(3, changeBetweenRounds: true);

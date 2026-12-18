@@ -135,7 +135,7 @@ public sealed class TwoWayReviewService(
         var snapshot = await ValidateAsync(plan, ct);
         var binding = snapshot.Metadata.Binding;
         var profile = await ReadDefinitionAsync(definitionName, ct);
-        var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId && pair.IsEnabled);
+        var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId);
         var defaults = snapshot.Metadata.Defaults;
         if (profile.Id != binding.JobDefinitionId || folderPairId != binding.FolderPairId ||
             pair is null || pair.SyncMode != (defaults?.Mode ?? SyncMode.TwoWay) ||
