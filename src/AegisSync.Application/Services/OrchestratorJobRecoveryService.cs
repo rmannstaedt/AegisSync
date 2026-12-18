@@ -14,6 +14,7 @@ namespace AegisSync.Application;
 public class OrchestratorJobRecoveryService
 {
     private readonly IJobStore _jobStore;
+    private readonly IClock _clock;
     private readonly IStagedPlanExecutor _executor;
     private readonly OrchestratorJobReconciliationService _reconciliation;
     private readonly JobCompletionService _completion;
@@ -37,9 +38,10 @@ public class OrchestratorJobRecoveryService
         PerformanceObservationBuilder? performanceObservationBuilder = null,
         IJobPauseController? jobControl = null,
         TwoWayRunVerification? twoWayVerification = null,
-        IJobOperationCache? operations = null)
+        IEndpointDispatchLifetime? operations = null)
     {
         _jobStore = jobStore;
+        _clock = clock;
         _executor = executor;
         _reconciliation = reconciliation;
         _jobControl = jobControl;
@@ -57,13 +59,13 @@ public class OrchestratorJobRecoveryService
         IReadOnlyList<string> reconciliationEndpointJobRoots,
         CancellationToken cancellationToken = default)
     {
-        var summaries = await _jobStore.ListNonTerminalJobsAsync(cancellationToken);
+        var summaries = await _jobStore.InspectActiveJobsAsync(cancellationToken);
         return await RecoverJobsAsync(
             summaries.OrderBy(s => s.CreatedAt).Select(s => s.RunId),
             executionEndpointJobRoot,
             reconciliationEndpointJobRoots,
             waitForBatchResults: false,
-            cancellationToken);
+            cancellationToken, summaries);
     }
 
     // Probe only deferred runs, without loading their plans or replaying events while endpoints are busy.
@@ -78,9 +80,15 @@ public class OrchestratorJobRecoveryService
         string executionEndpointJobRoot,
         IReadOnlyList<string> reconciliationEndpointJobRoots,
         bool waitForBatchResults,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<JobSummary>? active = null)
     {
         var jobs = runIds.Distinct(StringComparer.Ordinal).ToArray();
+        // Share one ownership decision across a pass. Progress-only polls need no history walk.
+        var owner = new Lazy<Task<JobSummary?>>(async () =>
+            (active ?? await _jobStore.InspectActiveJobsAsync(cancellationToken))
+                .Where(j => j.Owner == JobOwner.Orchestrator)
+                .OrderBy(j => j.CreatedAt).ThenBy(j => j.RunId, StringComparer.Ordinal).FirstOrDefault());
         var recovered = new RecoveredJob?[jobs.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, jobs.Length),
             new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 }, async (index, ct) =>
@@ -90,7 +98,7 @@ public class OrchestratorJobRecoveryService
             try
             {
                 recovered[index] = await RecoverJobAsync(
-                    runId, executionEndpointJobRoot, reconciliationEndpointJobRoots, waitForBatchResults, ct);
+                    runId, executionEndpointJobRoot, reconciliationEndpointJobRoots, waitForBatchResults, owner, ct);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -111,7 +119,7 @@ public class OrchestratorJobRecoveryService
 
     private async Task<RecoveredJob?> RecoverJobAsync(
         string runId, string executionEndpointJobRoot, IReadOnlyList<string> endpointRoots,
-        bool waitForBatchResults, CancellationToken ct)
+        bool waitForBatchResults, Lazy<Task<JobSummary?>> owner, CancellationToken ct)
     {
         JobMetadata metadata;
         try { metadata = await _jobStore.ReadMetadataAsync(runId, ct); }
@@ -132,6 +140,15 @@ public class OrchestratorJobRecoveryService
         var intent = _jobControl?.CurrentIntent(runId);
         if (metadata.PendingCompletion is null && intent is { Mode: JobControlMode.Pause } or { Acknowledged: false })
             return new RecoveredJob(runId, RecoveryOutcome.Running, intent!.Phase ?? "Waiting for operator control.");
+
+        if (waitForBatchResults && metadata is { Status: JobStatus.Running, OrchestratorExecutionInterrupted: false,
+                PendingCompletion: null, LastUpdatedAt: { } updated } && _clock.UtcNow - updated >= TimeSpan.FromMinutes(1)
+            && _jobStore is IRunActivityCheckpoint activity)
+        {
+            await using var lease = await _jobStore.TryAcquireRunWriterAsync(runId, ct);
+            if (lease is not null)
+                await activity.CheckpointAsync(runId, ct);
+        }
 
         IReadOnlySet<string>? progressActions = null;
         OrchestratorJobReconciliationService.ProgressObservation? observation = null;
@@ -203,7 +220,10 @@ public class OrchestratorJobRecoveryService
             }
             _lastProgressObservation[runId] = TimeProvider.System.GetTimestamp();
             var selected = await rows.SelectAsync(metadata, progressActions, ct);
-            await _reconciliation.ReconcileAsync(selected.Job, endpointRoots, selected.States, ct);
+            var observed = await _reconciliation.ReconcileAsync(selected.Job, endpointRoots, selected.States, ct);
+            if (observed.DisputedEvidence is { } problem)
+                return new RecoveredJob(runId, RecoveryOutcome.Running, problem);
+            await RecordResumptionAsync(metadata, observed, ct);
             return null;
         }
         _deferredRows.TryRemove(runId, out _);
@@ -212,7 +232,9 @@ public class OrchestratorJobRecoveryService
         JobHandle job;
         try
         {
-            if (!waitForBatchResults && metadata.Status == JobStatus.Running)
+            // Persist the original anchor before changing Created to Running, including a
+            // deferred first attempt. A later heartbeat must never renew this window.
+            if (metadata.Status == JobStatus.Created || !waitForBatchResults && metadata.Status == JobStatus.Running)
                 await _jobStore.RecordOrchestratorInterruptionAsync(runId, ct);
             job = await _jobStore.LoadJobAsync(runId, ct);
         }
@@ -244,15 +266,34 @@ public class OrchestratorJobRecoveryService
             return await FinishAsync(job, JobStatus.Failed, proofError, ct);
         }
 
+        var reconcile = await _reconciliation.ReconcileAsync(job, endpointRoots, ct);
+        if (reconcile.DisputedEvidence is { } dispute)
+            return new RecoveredJob(runId, RecoveryOutcome.Running, dispute);
         if (_jobControl?.CurrentIntent(runId) is { Mode: JobControlMode.Cancel, Acknowledged: true })
-        {
-            await _reconciliation.ReconcileAsync(job, endpointRoots, ct);
             return await FinishAsync(job, JobStatus.Cancelled, "Endpoint cancellation acknowledged.", ct);
+        if (await RecordResumptionAsync(job.Metadata, reconcile, ct))
+            job = await OrchestratorRunEvents.OpenAsync(await _jobStore.LoadJobAsync(runId, ct), ct);
+        // A restart may read existing proof indefinitely, but must never regenerate a stale request.
+        if (RecoveryWindow.Closed(job.Metadata, _jobControl?.CurrentIntent(runId), _clock.UtcNow))
+        {
+            const string expired = "The automatic recovery window has closed. No more work can be dispatched.";
+            if (!await _completion.WritersStoppedAsync(job, ct))
+                return new RecoveredJob(runId, RecoveryOutcome.Running, $"{expired} Awaiting endpoint evidence.");
+            await _completion.MarkUnfinishedActionsFailedAsync(job, expired, "RecoveryWindowClosed", ct);
+            return await FinishAsync(job, null, expired, ct);
+        }
+        // A pre-upgrade store can contain several independent active runs. Only one launch
+        // can resume dispatch. Existing evidence and control acknowledgements remain observable.
+        if (_executor is IEndpointPreconditionedStagedPlanExecutor)
+        {
+            var first = await owner.Value;
+            if (first is null)
+                return new RecoveredJob(runId, RecoveryOutcome.Running, "Waiting for confirmed launch ownership.");
+            if (GroupedRunId.Launch(first.RunId) != GroupedRunId.Launch(runId))
+                return new RecoveredJob(runId, RecoveryOutcome.Running, $"Waiting for active job {first.RunId}.");
         }
         if (job.Metadata.Status == JobStatus.Created && dispatch is not null)
             await _jobStore.UpdateStatusAsync(job, JobStatus.Running, ct);
-
-        var reconcile = await _reconciliation.ReconcileAsync(job, endpointRoots, ct);
         try
         {
             if (_executor is IEndpointPreconditionedStagedPlanExecutor endpointExecutor)
@@ -278,12 +319,26 @@ public class OrchestratorJobRecoveryService
         catch (Exception ex) when (ex is not (OperationCanceledException or IOException or UnauthorizedAccessException))
         {
             var message = $"Execution could not continue: {ex.Message}";
+            if (!await _completion.WritersStoppedAsync(job, ct))
+                return new RecoveredJob(runId, RecoveryOutcome.Running, $"{message} Waiting for endpoint settlement.");
             await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", ct);
             return await FinishAsync(job, JobStatus.Failed, message, ct);
         }
 
         return await FinishAsync(job, null,
             $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s). {FormatDispatchProof(job)}", ct);
+    }
+
+    private async Task<bool> RecordResumptionAsync(JobMetadata metadata, ReconciliationOutcome result, CancellationToken ct)
+    {
+        // Only a new, durably recorded success can separate outages. Replaying a failed attempt,
+        // rediscovering old evidence or reconciling after expiry cannot renew execution authority.
+        if (!result.Resumed || metadata.Status != JobStatus.Running || metadata.InterruptedAt is not { } interruption ||
+            _jobStore is not IRunActivityCheckpoint activity ||
+            RecoveryWindow.Closed(metadata, _jobControl?.CurrentIntent(metadata.RunId), _clock.UtcNow))
+            return false;
+        await activity.RecordResumptionAsync(metadata.RunId, interruption, ct);
+        return true;
     }
 
     private async Task<RecoveredJob> FinishAsync(JobHandle job, JobStatus? requestedStatus, string message, CancellationToken ct)

@@ -3,6 +3,25 @@ namespace AegisSync.Application.Tests;
 // Provides a controllable endpoint work artifact store so the test can exercise its caller in isolation.
 public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
+    private readonly Dictionary<string, EndpointRecoveredClaim> _recovered = new(StringComparer.OrdinalIgnoreCase);
+    public Task WriteRecoveredClaimAsync(EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken)
+    {
+        _recovered[path] = claim;
+        return Task.CompletedTask;
+    }
+
+    public Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken) =>
+        Task.FromResult(_recovered.GetValueOrDefault(path));
+
+    private readonly Dictionary<string, EndpointRunCheckpoint> _checkpoints = new(StringComparer.OrdinalIgnoreCase);
+    public Task<EndpointRunCheckpoint?> ReadRunAsync(string path, CancellationToken ct) =>
+        Task.FromResult(_checkpoints.GetValueOrDefault(path));
+    public Task WriteRunAsync(string path, EndpointRunCheckpoint checkpoint, CancellationToken ct)
+    {
+        _checkpoints[path] = checkpoint;
+        return Task.CompletedTask;
+    }
+
     private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
     public Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct) =>
         Task.FromResult(_locks.GetValueOrDefault(path) ?? []);

@@ -22,12 +22,14 @@ public sealed class JobAdmissionService(
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     ISetupWorkGate gate,
+    IJobStore jobs,
     EndpointPathNamespaces? endpointPaths = null,
     IFileSystem? fileSystem = null,
     EndpointCoordinatedStagedExecutorOptions? endpointOptions = null,
     TwoWayReviewService? twoWayReview = null,
     IProfileRepository? profiles = null,
-    WizardWorkspaceOptions? workspace = null)
+    WizardWorkspaceOptions? workspace = null,
+    IRecoveryHoursProvider? recovery = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
@@ -89,6 +91,18 @@ public sealed class JobAdmissionService(
         // Under the profile writer's gate and after checking any committed receipt.
         for (var index = 0; index < plans.Count; index++)
             await RequireCurrentMirrorAsync(plans[index], items[index], ct);
+        // Check the queue before the store. A claim can move from the queue to durable execution during inspection.
+        var incumbent = (await queue.ListAcceptedRunIdsAsync(ct)).FirstOrDefault() ??
+            (await jobs.ReservationProbe.InspectActiveJobsAsync(ct)).FirstOrDefault(j => j.Owner == JobOwner.Orchestrator)?.RunId;
+        if (incumbent is not null)
+            throw new JobAdmissionException("job-active",
+                $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
+        // All pairs share the setting captured at approval. Retrying an existing receipt
+        // must not change its policy when Settings has since been edited.
+        var hours = AutomaticRecovery.ValidateHours(previous?.Group.Children[0].RecoveryHours ??
+            recovery?.RecoveryHours ?? AutomaticRecovery.DefaultHours);
+        for (var index = 0; index < children.Count; index++)
+            children[index] = children[index] with { RecoveryHours = hours };
         // A staged receipt can outlive an upgrade to performance history attribution.
         if (previous is not null &&
             !previous.Group.Children.Select(IgnoreHistoryKey).SequenceEqual(children.Select(IgnoreHistoryKey)))
@@ -104,6 +118,7 @@ public sealed class JobAdmissionService(
                 PlanPath = child.PlanPath,
                 PlanRevision = child.PlanRevision,
                 SubmittedAt = group.CreatedAt,
+                RecoveryHours = child.RecoveryHours,
                 SafetyOverrideApproved = child.SafetyAssessmentRevision is not null,
                 SafetyAssessmentRevision = child.SafetyAssessmentRevision,
                 JobDefinitionName = child.JobDefinitionName,

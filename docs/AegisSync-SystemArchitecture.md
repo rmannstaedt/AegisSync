@@ -292,7 +292,10 @@ activity and a bounded issue preview. Manifests and full reports remain the veri
 
 ### Submit admission
 
-The Orchestrator admits grouped work as a unit. The client supplies a request ID and the reviewed
+The Orchestrator admits one active launch at a time, including queued work. A competing launch
+receives a `job-active` conflict, even on disjoint storage. A matching receipt retry returns the
+existing launch. Each endpoint also serializes distinct launches locally. Grouped work is
+admitted as a unit. The client supplies a request ID and the reviewed
 revisions for the ordered children. Before staging, the Orchestrator checks normalized approved
 copy targets against other pairs' source roots and rejects conflicting targets, including a file
 that would occupy another target's parent directory. Shared read-only sources and disjoint
@@ -314,9 +317,10 @@ endpoint roots.
 All Orchestrator submissions share the execution admission check, including separately submitted
 runs. For a run with approved destination writes, the Orchestrator publishes a durable job and dispatch proof
 under the setup work gate. The proof reserves the physical source and destination roots for the
-approved writes. A conflicting run becomes a failed job before it can dispatch endpoint work.
-Shared reads can proceed when the approved writes are disjoint and stay outside the other runs'
-source roots. The reservation survives pause, deferment, and restart and ends at a terminal state.
+approved writes. Dispatch rechecks ownership, capacity and path conflicts for every child.
+Within a launch, shared reads can proceed when the approved writes are disjoint and stay
+outside the other pairs' source roots. The reservation survives pause, deferment and restart.
+Release requires terminal evidence or acknowledged cessation for every possible writer.
 
 The Orchestrator records skipped actions as skipped. A saved one-way pair has an exclusive receiving
 tree for its approved writes. The Orchestrator runs the approved copies

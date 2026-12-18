@@ -54,16 +54,10 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
             var jobs = await _jobStore.InspectActiveJobsAsync(ct);
             foreach (var job in jobs.Where(job => job.Status == JobStatus.Running))
             {
-                try
-                {
-                    await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, ct);
-                    if (writer is not null)
-                        await _jobStore.RecordOrchestratorInterruptionAsync(job.RunId, ct);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    Console.Error.WriteLine($"[orchestrator] Could not record interruption for run '{job.RunId}': {ex.Message}");
-                }
+                await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, ct);
+                if (writer is null)
+                    throw new IOException($"Waiting for the previous writer of run '{job.RunId}' to stop.");
+                await _jobStore.RecordOrchestratorInterruptionAsync(job.RunId, ct);
             }
             _status.MarkCompleted("Local startup recovery complete.");
             return jobs.Select(job => job.RunId).ToArray();
@@ -143,10 +137,8 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
         }
         catch (DirectoryNotFoundException)
         {
-            if (_submitQueue.TryRequeue(claim, out var requeued))
-                Console.WriteLine($"[orchestrator] Requeued submit claim after crash: {Path.GetFileName(requeued)}");
-            else
-                Console.Error.WriteLine($"[orchestrator] Could not requeue submit claim; left for inspection: {path}");
+            var requeued = await _submitQueue.RequeueInterruptedAsync(claim, ct);
+            Console.WriteLine($"[orchestrator] Requeued submit claim after crash: {Path.GetFileName(requeued)}");
         }
     }
 

@@ -1,5 +1,15 @@
 namespace AegisSync.Application;
 
+// Persist the approved recovery policy and any earlier interruption atomically with the new job.
+public sealed record JobRecoveryContext(int Hours, DateTimeOffset? InterruptedAt = null);
+
+// Called only under the run writer lease for a continuously active Orchestrator.
+public interface IRunActivityCheckpoint
+{
+    Task CheckpointAsync(string runId, CancellationToken ct);
+    Task RecordResumptionAsync(string runId, DateTimeOffset interruption, CancellationToken ct);
+}
+
 // Owns run storage, the exclusive writer lease and publication of durable terminal outcomes.
 public interface IJobStore
 {
@@ -26,7 +36,8 @@ public interface IJobStore
         string? displayName = null,
         CancellationToken cancellationToken = default,
         string? folderPairId = null,
-        JobExecutionDispatchProof? dispatchProof = null);
+        JobExecutionDispatchProof? dispatchProof = null,
+        JobRecoveryContext? recovery = null);
 
     Task<JobHandle> LoadJobAsync(
         string runId,

@@ -19,9 +19,9 @@ public sealed partial class EndpointCoordinatedStagedExecutor
         if (PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.StagingRoots, true) is { } rejection)
             throw new InvalidDataException(rejection.Message);
 
-        RequireRunnable(job.RunId);
-        var snapshot = await verification.ConfirmRootsAsync(job, ct);
-        RequireRunnable(job.RunId);
+        admission.Publication!.RequireOpen();
+        var snapshot = await verification.ConfirmRootsAsync(job, ct, admission.Publication);
+        admission.Publication.RequireOpen();
         var state = await ReadStatesAsync(job, ct);
         foreach (var action in Pending(job.Plan.Actions.Where(action => !PlanExecutionAdmission.IsApprovedWrite(action)), state))
             await ExecuteNonBatchActionAsync(job, action, _ => { }, ct);

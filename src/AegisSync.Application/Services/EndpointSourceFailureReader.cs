@@ -66,15 +66,18 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
     private async Task<BatchFailure?> ReadBatchFailureAsync(
         string root, EndpointOperationId operation, EndpointIdentity endpoint, CancellationToken cancellationToken)
     {
-        var failed = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value);
-        var completed = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value);
-        var path = artifacts.ResultExists(failed) ? failed : artifacts.ResultExists(completed) ? completed : null;
-        if (path is null)
+        EndpointWorkResult? result;
+        try
+        {
+            result = await EndpointCessationEvidence.ReadAsync(artifacts, root, operation, endpoint, cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            // Disputed batch evidence cannot decide a row. A later pass may see a valid proof.
             return null;
+        }
 
-        var result = await artifacts.ReadResultAsync(path, cancellationToken);
-        if (result.OperationId != operation || result.EndpointId != endpoint ||
-            result.Status is not (EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected or EndpointOperationStatus.Cancelled))
+        if (result is null || result.Status == EndpointOperationStatus.Succeeded)
             return null;
 
         var rows = (result.Items ?? []).GroupBy(row => row.ActionId, StringComparer.Ordinal)

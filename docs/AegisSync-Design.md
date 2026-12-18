@@ -90,7 +90,7 @@ The orchestrator aggregates progress and produces the reviewable plan. The UI di
 results but does not perform preparation I/O.
 
 The desktop chooses Fast for Run and Checksum for Run with deep verify. The choice applies to
-all enabled pairs through Review and Refresh. The reviewed plan binds the chosen comparison.
+all pairs in the job through Review and Refresh. The reviewed plan binds the chosen comparison.
 Fast compares relative path, file size and modified timestamp only. Both mirror directions
 and two-way Review use the same metadata rule, even when a baseline holds transfer hashes.
 Direction changes reuse the stored inventories without asking either endpoint to read files.

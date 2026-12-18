@@ -103,6 +103,10 @@ public static class EndpointWorkTrustCanonicalizer
             Text(endpointId),
             Text(keyId),
             Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "") +
+            // Preserve old signatures only for the historical 24-hour default.
+            (request.RecoveryHours != AutomaticRecovery.DefaultHours ? Frame(["recovery-hours", Number(request.RecoveryHours)]) : "") +
+            (request.Pauses is { Count: > 0 } pauses
+                ? Frame(["pauses", Frame(pauses.Select(p => Frame([Instant(p.Start), Instant(p.End)])))]) : "") +
             (request.TrackSyncRoot ? Frame(["track-sync-root"]) : "") +
             (request.ObserveRootOnly ? Frame(["observe-root-only"]) : "") +
             (request.HashSelectedPathsOnly ? Frame(["hash-selected-paths-only"]) : "") +

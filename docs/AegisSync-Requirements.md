@@ -55,9 +55,10 @@ A profile shall support multiple folder pairs.
 
 Each folder pair shall map exactly one left root to exactly one right root.
 
-### FR-004 - Folder pair enablement
+### FR-004 - Active folder pairs and per-run Skip
 
-Folder pairs shall be individually enabled or disabled.
+Every folder pair listed in a saved job shall be active. The user shall be able to choose **Skip**
+for a folder pair in Review to exclude it from the current run without changing the saved job.
 
 ### FR-005 - Folder pair display
 

@@ -145,9 +145,8 @@ public sealed class SubmitProtocolTests : IDisposable
         var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
         Assert.NotNull(claim);
 
-        var requeued = queue.TryRequeue(claim, out var submitPath);
-
-        Assert.True(requeued);
+        var submitPath = await queue.RequeueInterruptedAsync(claim, TestContext.Current.CancellationToken);
+        Assert.Equal(request with { RecoveredClaim = true }, await SubmitProtocol.TryReadAsync(submitPath));
         Assert.True(File.Exists(submitPath));
         Assert.False(File.Exists(claim.ProcessingPath));
         Assert.Single(queue.ListPendingSubmitFiles());

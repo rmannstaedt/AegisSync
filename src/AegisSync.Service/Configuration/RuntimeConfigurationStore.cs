@@ -4,6 +4,7 @@ namespace AegisSync.Service.Configuration;
 
 // Validates and persists runtime options before publishing them to active policy readers.
 public sealed class RuntimeConfigurationStore :
+    IRecoveryHoursProvider,
     IPlanSafetyGuardOptionsProvider,
     IDestinationSpaceSchedulerOptionsProvider
 {
@@ -24,6 +25,7 @@ public sealed class RuntimeConfigurationStore :
     }
 
     public PlanSafetyGuardOptions PlanSafetyOptions => GetSnapshot().PlanSafety;
+    public int RecoveryHours => GetSnapshot().RecoveryHours;
     public DestinationSpaceSchedulerOptions DestinationSpaceOptions => GetSnapshot().DestinationSpace;
 
     public RuntimeConfigurationDto GetSnapshot()
@@ -58,6 +60,7 @@ public sealed class RuntimeConfigurationStore :
             Directory.CreateDirectory(directory);
 
         var root = LoadExistingRoot();
+        root["recoveryHours"] = configuration.RecoveryHours;
         root["planSafety"] = JsonSerializer.SerializeToNode(configuration.PlanSafety, JsonOptions);
         root["destinationSpace"] = JsonSerializer.SerializeToNode(configuration.DestinationSpace, JsonOptions);
         root["userInterface"] = JsonSerializer.SerializeToNode(configuration.UserInterface, JsonOptions);

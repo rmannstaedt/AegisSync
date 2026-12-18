@@ -1,10 +1,537 @@
 using System.Text.Json;
+using AegisSync.Service.Roles;
 
 namespace AegisSync.Service.Tests;
 
 // Verifies orchestrator deferred completion behavior against its callers' expectations.
 public sealed class OrchestratorDeferredCompletionTests
 {
+    private sealed class RecoveryClock(DateTimeOffset now) : IClock
+    {
+        private long _ticks = now.UtcTicks;
+        public DateTimeOffset UtcNow
+        {
+            get => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+            set => Interlocked.Exchange(ref _ticks, value.UtcTicks);
+        }
+    }
+
+    private sealed class DelayedVerification : IHashCalculator
+    {
+        private readonly StreamingSha256HashCalculator _hash = new();
+        public string AlgorithmName => _hash.AlgorithmName;
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<HashOutcome> ComputeAsync(string path, CancellationToken ct, IProgress<HashProgress>? progress)
+        {
+            Started.TrySetResult();
+            await Finish.Task.WaitAsync(ct);
+            return await _hash.ComputeAsync(path, ct, progress);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(24)]
+    [InlineData(36)]
+    public async Task DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun(int recoveryHours)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = limit.Token;
+        var started = DateTimeOffset.UtcNow;
+        var clock = new RecoveryClock(started);
+        var verification = new DelayedVerification();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: clock, serviceClock: clock, endpointHash: verification);
+        var (plan, destination) = await WritePlanAsync(host.JobsRoot, "unattended", ct);
+        string run;
+        using (var desktop = new HttpOrchestratorControlClient(host.BaseAddress))
+        {
+            var settings = await desktop.GetConfigurationAsync(ct);
+            await desktop.UpdateConfigurationAsync(settings with { RecoveryHours = recoveryHours }, ct);
+            run = (await desktop.SubmitReviewedAsync(new SubmitDto(plan), ct)).RunId;
+        }
+
+        // The services stay alive. No client polls the run or sends a control ticket.
+        await verification.Started.Task.WaitAsync(ct);
+        clock.UtcNow = started.AddHours(122);
+        verification.Finish.SetResult();
+        await WaitForAsync(async () => JobStatuses.IsTerminal((await host.JobStore.ReadMetadataAsync(run, ct)).Status), ct);
+        var finished = await host.JobStore.ReadMetadataAsync(run, ct);
+        Assert.Equal(JobStatus.Completed, finished.Status);
+        Assert.Null(finished.InterruptedAt);
+        Assert.Equal(recoveryHours, finished.RecoveryHours);
+        foreach (var id in finished.ExecutionDispatchProof!.EndpointOperationIds)
+        {
+            var signed = await new JsonEndpointWorkArtifactStore().ReadRequestAsync(
+                Path.Combine(host.JobsRoot, run, "endpoint-dispatch", EndpointJobLayout.EndpointWorkRequestFileName(id)), ct);
+            Assert.Equal(recoveryHours, signed.RecoveryHours);
+        }
+        Assert.Equal(clock.UtcNow, finished.LastUpdatedAt);
+        Assert.Equal("Payload for unattended", await File.ReadAllTextAsync(destination, ct));
+
+        clock.UtcNow = started.AddHours(160);
+        using var returning = new HttpOrchestratorControlClient(host.BaseAddress);
+        Assert.Equal(JobStatus.Completed, (await returning.GetJobAsync(run, ct))?.Status);
+        Assert.Equal(JobStatus.Completed, Assert.Single(await returning.ListJobsAsync(ct)).Status);
+        var report = Assert.IsType<RunReport>(await returning.GetReportAsync(run, ct));
+        Assert.Equal(finished.CompletionRevision, report.CompletionRevision);
+        Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+        await AssertReportAsync(host, run, finalized: 1, failed: 0, ct);
+    }
+
+    private sealed class DeferredProbe : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public int Attempts { get; private set; }
+        public Task ExecuteAsync(JobHandle job, string root, CancellationToken ct) =>
+            throw new InvalidOperationException("The saved proof is required.");
+
+        public Task ExecuteAsync(JobHandle job, string root, EndpointExecutionDispatchPreconditions proof, CancellationToken ct)
+        {
+            Attempts++;
+            throw new EndpointWorkStillRunningException("Endpoint unavailable.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciledProgressSeparatesThreeOrchestratorInterruptions(bool replay)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var origin = DateTimeOffset.UtcNow;
+        var clock = new RecoveryClock(origin);
+        var store = new FileSystemJobStore(Path.Combine(temp.Root, "Jobs"), clock);
+        var spool = Directory.CreateDirectory(Path.Combine(temp.Root, "spool")).FullName;
+        var artifacts = new JsonEndpointWorkArtifactStore();
+        const string run = "three-restores";
+        var source = EndpointCopyBatchOperations.SourceFor(run);
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = run, SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast,
+            LeftRoot = Path.Combine(temp.Root, "left"), RightRoot = Path.Combine(temp.Root, "right"),
+            GeneratedAt = origin,
+            Actions = Enumerable.Range(1, 3).Select(i => new SyncAction
+            {
+                ActionId = $"act-{i:0000}", RelativePath = RelativeFilePath.Parse($"{i}.bin"),
+                Type = SyncActionType.CopyNew, Reason = ActionReason.MissingRight,
+                ExpectedLastModifiedUtc = origin, ExpectedSizeBytes = 1
+            }).ToArray()
+        };
+        var job = await store.CreateJobAsync(plan, cancellationToken: ct, dispatchProof: new JobExecutionDispatchProof
+        {
+            ProofId = run, CreatedAt = origin, PlanRevision = PlanRevision.Compute(plan),
+            DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            EndpointOperationIds = [source.Value, EndpointCopyBatchOperations.DestinationFor(run).Value],
+            PathReservation = new(plan.LeftRoot, plan.RightRoot), VolumeReservations = [new("drive", 3)]
+        });
+        await store.UpdateStatusAsync(job, JobStatus.Running, ct);
+        var probe = new DeferredProbe();
+        foreach (var action in plan.Actions)
+        {
+            await store.RecordOrchestratorInterruptionAsync(run, ct);
+            Assert.Equal(clock.UtcNow, (await store.ReadMetadataAsync(run, ct)).InterruptedAt);
+            clock.UtcNow = clock.UtcNow.AddHours(18);
+            await artifacts.WriteItemStateAsync(new EndpointWorkItemState
+            {
+                OperationId = source, EndpointId = ManagedEndpointRoles.ForSide(EndpointSide.Left), RunId = run,
+                ActionId = action.ActionId, RelativePath = action.RelativePath.Value,
+                SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+                Status = EndpointWorkItemStatus.Succeeded, FinalSizeBytes = action.ExpectedSizeBytes,
+                FinalDestinationPath = Path.Combine(plan.RightRoot, action.RelativePath.Value), UpdatedAt = clock.UtcNow,
+                PerformedAt = replay ? origin : clock.UtcNow,
+                ActualChecksum = new string('a', 64), ChecksumAlgorithm = "SHA-256"
+            }, EndpointJobLayout.EndpointWorkItemStatePath(spool, source.Value, action.ActionId), ct);
+            var recovery = new OrchestratorJobRecoveryService(store, probe,
+                new OrchestratorJobReconciliationService(artifacts, clock), clock,
+                new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter());
+            var result = Assert.Single((await recovery.RecoverAsync(spool, ct)).Jobs);
+            Assert.Equal(RecoveryOutcome.Running, result.Outcome);
+            if (replay)
+            {
+                Assert.Equal(origin, (await store.ReadMetadataAsync(run, ct)).InterruptedAt);
+                return;
+            }
+            Assert.Null((await store.ReadMetadataAsync(run, ct)).InterruptedAt);
+        }
+        Assert.Equal(3, probe.Attempts);
+    }
+
+    [Theory]
+    [InlineData("mirror-disputed")]
+    [InlineData("mirror-rowless")]
+    [InlineData("mirror-two-way-rowless")]
+    [InlineData("mirror-two-way-disputed")]
+    [InlineData("disputed")]
+    [InlineData("duplicate")]
+    [InlineData("duplicate-settled")]
+    [InlineData("failed-settled")]
+    [InlineData("rejected-settled")]
+    [InlineData("cancelled-settled")]
+    [InlineData("succeeded-after-failure")]
+    [InlineData("source-failed-settled")]
+    [InlineData("source-failed-before-replay")]
+    [InlineData("source-failed-destination-succeeded")]
+    [InlineData("source-state-absent-batch")]
+    [InlineData("source-state-offline-before")]
+    [InlineData("source-state-offline-during")]
+    [InlineData("source-state-settled")]
+    [InlineData("source-state-receiver-result")]
+    [InlineData("destination-state-settled")]
+    [InlineData("failed-without-path")]
+    [InlineData("different-path")]
+    [InlineData("invalid-size")]
+    public async Task RestartCannotDispatchAfterDisputedDestinationProof(string scenario) =>
+        await CheckRestartAsync(scenario);
+
+    [Fact]
+    public async Task RestartCannotDispatchNewerLaunchAfterFreshProgress() =>
+        await CheckRestartAsync("competing");
+
+    [Theory]
+    [InlineData("source-state-retryable")]
+    [InlineData("source-state-superseded")]
+    public async Task RestartKeepsRetryableAndSupersededStatesSeparateFromFailures(string scenario) =>
+        await CheckRestartAsync(scenario);
+
+    [Theory]
+    [InlineData("future-copy")]
+    [InlineData("future-mirror")]
+    public async Task RestartDoesNotRenewDeadlineFromFutureWork(string evidence) =>
+        await CheckRestartAsync(evidence);
+
+    private static async Task CheckRestartAsync(string scenario)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var temp = new TempDirectory();
+        var origin = DateTimeOffset.UtcNow;
+        var clock = new RecoveryClock(origin);
+        var jobs = new FileSystemJobStore(Path.Combine(temp.Root, "Jobs"), clock);
+        var spool = Directory.CreateDirectory(Path.Combine(temp.Root, "spool")).FullName;
+        var artifacts = new JsonEndpointWorkArtifactStore();
+        const string run = "restart";
+        var disconnect = scenario.StartsWith("source-state-offline-", StringComparison.Ordinal);
+        var sourceSpool = disconnect ? Directory.CreateDirectory(Path.Combine(temp.Root, "source")).FullName : spool;
+        var copy = EndpointCopyBatchOperations.DestinationFor(run);
+        var mirror = EndpointMirrorOperations.DestinationFor(run);
+        var endpoint = EndpointIdentity.Parse("aegis");
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = run, SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast,
+            LeftRoot = Path.Combine(temp.Root, "left"), RightRoot = Path.Combine(temp.Root, "right"),
+            JobDefinitionId = "reviewed", GeneratedAt = origin,
+            Actions = [
+                new SyncAction
+                {
+                    ActionId = "act-0001", RelativePath = RelativeFilePath.Parse("one.bin"),
+                    Type = SyncActionType.CopyNew, Reason = ActionReason.MissingRight,
+                    ExpectedLastModifiedUtc = origin, ExpectedSizeBytes = 1
+                },
+                new SyncAction
+                {
+                    ActionId = "act-0002", RelativePath = RelativeFilePath.Parse("empty"),
+                    Type = SyncActionType.RemoveEmptyDirectory, Reason = ActionReason.MissingLeft
+                }
+            ]
+        };
+        var twoWay = scenario.StartsWith("mirror-two-way-", StringComparison.Ordinal);
+        if (twoWay)
+        {
+            mirror = TwoWayOperations.DirectoryOrRemoval(run, EndpointSide.Left, create: true, onSource: false);
+            plan = plan with
+            {
+                SyncMode = SyncMode.TwoWay, SchemaVersion = SyncPlan.TwoWaySchemaVersion,
+                TwoWayReview = new(Guid.NewGuid().ToString("N"), null, true, "roots", []),
+                Actions =
+                [
+                    plan.Actions[1] with
+                    {
+                        Type = SyncActionType.CreateDirectory, Reason = ActionReason.MissingRight,
+                        TwoWayReview = new(EndpointSide.Left, false, true, null, "directory")
+                    },
+                    plan.Actions[0] with
+                    {
+                        RelativePath = RelativeFilePath.Parse("empty/one.bin"),
+                        TwoWayReview = new(EndpointSide.Left, false, false, null, "file")
+                    }
+                ]
+            };
+        }
+        var routes = twoWay ? TwoWayOperations.Routes(plan) : [];
+        if (scenario == "competing")
+        {
+            var older = await jobs.CreateJobAsync(plan with { RunIdCandidate = "older" }, cancellationToken: ct);
+            await jobs.UpdateStatusAsync(older, JobStatus.Running, ct);
+            clock.UtcNow = origin.AddMinutes(1);
+        }
+        var job = await jobs.CreateJobAsync(plan, cancellationToken: ct, dispatchProof: new JobExecutionDispatchProof
+        {
+            ProofId = run, CreatedAt = origin, PlanRevision = PlanRevision.Compute(plan),
+            DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            EndpointRoutes = routes,
+            EndpointOperationIds = twoWay ? routes.Select(r => r.OperationId).ToArray() :
+                [EndpointCopyBatchOperations.SourceFor(run).Value, copy.Value,
+                EndpointMirrorOperations.SourceFor(run).Value, mirror.Value],
+            PathReservation = new(plan.LeftRoot, plan.RightRoot), VolumeReservations = [new("drive", 1)]
+        });
+        await jobs.UpdateStatusAsync(job, JobStatus.Running, ct);
+        await jobs.RecordOrchestratorInterruptionAsync(run, ct);
+        clock.UtcNow = origin.AddHours(18);
+        var performed = scenario.StartsWith("future", StringComparison.Ordinal) ? origin.AddHours(30) : clock.UtcNow;
+        var success = new EndpointWorkResult
+        {
+            OperationId = mirror, EndpointId = endpoint, Status = EndpointOperationStatus.Succeeded, CompletedAt = performed,
+            Items = [new EndpointWorkResultItem
+            {
+                ActionId = "act-0002", RelativePath = "empty", Status = EndpointOperationStatus.Succeeded,
+                DestinationPath = Path.Combine(plan.RightRoot, "empty"), PerformedAt = performed
+            }]
+        };
+        if (scenario == "future-mirror" || scenario.StartsWith("mirror-", StringComparison.Ordinal))
+        {
+            await artifacts.WriteResultAsync(success, EndpointJobLayout.CompletedEndpointWorkResultPath(spool, mirror.Value), ct);
+            var check = twoWay ? TwoWayOperations.DirectoryOrRemoval(run, EndpointSide.Left, create: true, onSource: true)
+                : EndpointMirrorOperations.SourceFor(run);
+            if (scenario == "future-mirror")
+                await artifacts.WriteResultAsync(success with { OperationId = check, EndpointId = ManagedEndpointRoles.Left },
+                    EndpointJobLayout.CompletedEndpointWorkResultPath(spool, check.Value), ct);
+            else
+            {
+                await artifacts.WriteResultAsync(success with
+                {
+                    OperationId = check, EndpointId = ManagedEndpointRoles.Left, Status = EndpointOperationStatus.Failed,
+                    Items = scenario.EndsWith("rowless", StringComparison.Ordinal) ? null :
+                        [success.Items![0] with { Status = EndpointOperationStatus.Failed }]
+                }, EndpointJobLayout.FailedEndpointWorkFailurePath(spool, check.Value), ct);
+            }
+        }
+        else
+        {
+            await artifacts.WriteItemStateAsync(new EndpointWorkItemState
+            {
+                OperationId = copy, EndpointId = endpoint, RunId = run, ActionId = "act-0001", RelativePath = "one.bin",
+                SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+                Status = EndpointWorkItemStatus.Succeeded, FinalSizeBytes = 1,
+                FinalDestinationPath = Path.Combine(plan.RightRoot, "one.bin"), UpdatedAt = performed,
+                PerformedAt = performed, ExpectedChecksum = new string('a', 64),
+                ActualChecksum = new string('a', 64), ChecksumAlgorithm = "SHA-256"
+            }, EndpointJobLayout.EndpointWorkItemStatePath(spool, copy.Value, "act-0001"), ct);
+            if (scenario == "disputed")
+            {
+                var result = success with { OperationId = copy, Items = null };
+                await artifacts.WriteResultAsync(result, EndpointJobLayout.CompletedEndpointWorkResultPath(spool, copy.Value), ct);
+                await artifacts.WriteResultAsync(result with { Status = EndpointOperationStatus.Failed },
+                    EndpointJobLayout.FailedEndpointWorkFailurePath(spool, copy.Value), ct);
+            }
+            var finalized = scenario.EndsWith("-settled", StringComparison.Ordinal);
+            var sourceFailure = scenario.StartsWith("source-failed-", StringComparison.Ordinal);
+            var sourceState = scenario.StartsWith("source-state-", StringComparison.Ordinal);
+            if (finalized || sourceFailure || sourceState || scenario is "duplicate" or "failed-without-path" or "different-path" or "invalid-size" or "succeeded-after-failure")
+            {
+                if (finalized || scenario == "succeeded-after-failure")
+                {
+                    await job.EventLog.AppendAsync(new ActionEvent
+                    {
+                        ActionId = "act-0001", FromState = ActionState.DestinationVerifying,
+                        ToState = finalized ? ActionState.Finalized : ActionState.Failed, Timestamp = origin
+                    }, ct);
+                    await job.EventLog.FlushAsync(ct);
+                }
+                var row = new EndpointWorkResultItem
+                {
+                    ActionId = "act-0001", RelativePath = "one.bin", Status = EndpointOperationStatus.Succeeded,
+                    DestinationPath = Path.Combine(plan.RightRoot, "one.bin"), PerformedAt = performed,
+                    ExpectedChecksum = new string('a', 64), ActualChecksum = new string('a', 64),
+                    ChecksumAlgorithm = "SHA-256", FinalSizeBytes = 1, AttemptCount = 1
+                };
+                var failed = row with { Status = EndpointOperationStatus.Failed };
+                var operation = sourceFailure || sourceState ? EndpointCopyBatchOperations.SourceFor(run) : copy;
+                if (scenario is "source-failed-destination-succeeded" or "source-state-receiver-result")
+                    await artifacts.WriteResultAsync(success with { OperationId = copy, Items = [row] },
+                        EndpointJobLayout.CompletedEndpointWorkResultPath(spool, copy.Value), ct);
+                if (sourceState || scenario == "destination-state-settled")
+                {
+                    var statePath = EndpointJobLayout.EndpointWorkItemStatePath(sourceState ? sourceSpool : spool, operation.Value, row.ActionId);
+                    await artifacts.WriteItemStateAsync(new EndpointWorkItemState
+                    {
+                        OperationId = operation, EndpointId = sourceState ? EndpointIdentity.Parse("firebird") : endpoint,
+                        RunId = run, ActionId = row.ActionId, RelativePath = row.RelativePath,
+                        SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+                        Status = EndpointWorkItemStatus.Failed, UpdatedAt = performed,
+                        AttemptCount = scenario == "source-state-retryable" ? 1 : 3, FinalDestinationPath = row.DestinationPath
+                    }, statePath, ct);
+                    if (scenario == "source-state-superseded")
+                        await artifacts.WriteResultAsync(success with
+                        {
+                            OperationId = operation, EndpointId = EndpointIdentity.Parse("firebird"), Items = [row]
+                        }, EndpointJobLayout.CompletedEndpointWorkResultPath(spool, operation.Value), ct);
+                }
+                else
+                {
+                    var status = scenario switch
+                    {
+                        "different-path" or "invalid-size" or "succeeded-after-failure" => EndpointOperationStatus.Succeeded,
+                        "rejected-settled" => EndpointOperationStatus.Rejected,
+                        "cancelled-settled" => EndpointOperationStatus.Cancelled,
+                        _ => EndpointOperationStatus.Failed
+                    };
+                    await artifacts.WriteResultAsync(success with
+                    {
+                        OperationId = operation, Status = status,
+                        EndpointId = operation == copy ? endpoint : EndpointIdentity.Parse("firebird"),
+                        Items = scenario switch
+                        {
+                            "duplicate" or "duplicate-settled" => [row, failed],
+                            "failed-without-path" => [failed with { DestinationPath = null }],
+                            "different-path" => [row with { RelativePath = "unexpected.bin" }],
+                            "invalid-size" => [row with { FinalSizeBytes = 2 }],
+                            _ => [row with { Status = status }]
+                        }
+                    }, status is EndpointOperationStatus.Succeeded or EndpointOperationStatus.Cancelled
+                        ? EndpointJobLayout.CompletedEndpointWorkResultPath(spool, operation.Value)
+                        : EndpointJobLayout.FailedEndpointWorkFailurePath(spool, operation.Value), ct);
+                }
+            }
+        }
+        var probe = new DeferredProbe();
+        var availability = new EndpointSpoolAvailability();
+        availability.Set(spool, true);
+        availability.Set(sourceSpool, true);
+        var roots = EndpointJobRootMap.FromDictionary(new Dictionary<string, string>
+        {
+            ["firebird"] = sourceSpool, ["aegis"] = spool
+        });
+        var observed = EndpointArtifactProbe.CreateStore(out var monitor);
+        monitor.BeforeResultProbe = path =>
+        {
+            if (scenario == "source-state-offline-before" && path == EndpointJobLayout.FailedEndpointWorkFailurePath(spool, mirror.Value))
+                availability.Set(sourceSpool, false);
+        };
+        monitor.UnavailableItem = path =>
+        {
+            if (scenario != "source-state-offline-during" || !path.StartsWith(sourceSpool, StringComparison.OrdinalIgnoreCase))
+                return false;
+            availability.Set(sourceSpool, false);
+            return true;
+        };
+        var recovery = new OrchestratorJobRecoveryService(jobs, probe,
+            new OrchestratorJobReconciliationService(observed, clock, roots, availability), clock,
+            new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter());
+        var resultForRun = Assert.Single((await recovery.RecoverAsync(spool, ct)).Jobs, j => j.RunId == run);
+        Assert.Equal(RecoveryOutcome.Running, resultForRun.Outcome);
+        if (scenario is "source-state-retryable" or "source-state-superseded")
+        {
+            Assert.Equal(1, probe.Attempts);
+            Assert.Null((await jobs.ReadMetadataAsync(run, ct)).InterruptedAt);
+            return;
+        }
+        if (scenario == "competing")
+        {
+            Assert.Equal(0, probe.Attempts);
+            Assert.Contains("older", resultForRun.Message);
+            return;
+        }
+        if (scenario is not ("future-copy" or "future-mirror"))
+        {
+            Assert.Equal(0, probe.Attempts);
+            if (disconnect)
+                Assert.False(availability.CanAccess(sourceSpool));
+            else
+                Assert.Contains("Conflicting", resultForRun.Message);
+            var held = await jobs.LoadJobAsync(run, ct);
+            Assert.Equal(origin, held.Metadata.InterruptedAt);
+            Assert.Equal(scenario.EndsWith("-settled", StringComparison.Ordinal) ? 1 : 0,
+                (await held.EventLog.ReadAllAsync(ct).ToListAsync(ct)).Count(e => e.ToState == ActionState.Finalized));
+            return;
+        }
+        Assert.Equal(1, probe.Attempts);
+        Assert.Equal(origin, (await jobs.ReadMetadataAsync(run, ct)).InterruptedAt);
+        clock.UtcNow = origin.AddHours(25);
+        await recovery.RecoverAsync(spool, ct);
+        Assert.Equal(1, probe.Attempts);
+    }
+
+    [Fact]
+    public async Task RecoveredCreatedJobRetainsItsDeadlineAfterDeferredDispatch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var tmp = new TempDirectory();
+        var origin = DateTimeOffset.UtcNow;
+        var clock = new RecoveryClock(origin);
+        var jobs = Path.Combine(tmp.Root, "Jobs");
+        var store = new FileSystemJobStore(jobs, clock);
+        var probe = new DeferredProbe();
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "queued", SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast,
+            LeftRoot = Path.Combine(tmp.Root, "left"), RightRoot = Path.Combine(tmp.Root, "right"),
+            GeneratedAt = origin, Actions = []
+        };
+        var job = await store.CreateJobAsync(plan, cancellationToken: ct, dispatchProof: new JobExecutionDispatchProof
+        {
+            ProofId = "queued", CreatedAt = origin, DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true, PlanRevision = PlanRevision.Compute(plan)
+        });
+        var recovery = new OrchestratorJobRecoveryService(new FileSystemJobStore(jobs, clock), probe,
+            new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock), clock,
+            new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter());
+        clock.UtcNow = origin.AddHours(24).AddTicks(-1);
+        var first = Assert.Single((await recovery.RecoverAsync(tmp.Root, ct)).Jobs);
+        Assert.Equal(RecoveryOutcome.Running, first.Outcome);
+        Assert.Equal(1, probe.Attempts);
+        clock.UtcNow = origin.AddHours(24);
+        await store.CheckpointAsync(job.RunId, ct);
+        await recovery.CompleteDeferredJobsAsync([job.RunId], [tmp.Root], ct);
+        clock.UtcNow = origin.AddDays(2);
+        await recovery.RecoverAsync(tmp.Root, ct);
+        Assert.Equal(1, probe.Attempts);
+        Assert.Equal(origin, (await store.ReadMetadataAsync(job.RunId, ct)).InterruptedAt);
+    }
+
+    [Theory]
+    [InlineData(23)]
+    [InlineData(24)]
+    [InlineData(48)]
+    public async Task OrphanedSubmissionKeepsOriginalDeadlineAcrossRestarts(int hours)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        using var retained = new TempDirectory();
+        const string run = "orphan";
+        var submitted = DateTimeOffset.UtcNow.AddHours(-22);
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(retainedState: retained))
+        {
+            var (path, _) = await WritePlanAsync(first.JobsRoot, "orphan-files", ct);
+            var plan = await new JsonSyncPlanReader().ReadAsync(path, ct);
+            var queue = new FileSubmitQueue(first.SubmitFolder);
+            await queue.StageAsync(plan, new OrchestratorPlanSubmissionRequest
+            {
+                RunId = run, PlanPath = path, SubmittedAt = submitted, PlanRevision = PlanRevision.Compute(plan)
+            }, ct);
+            var recovery = new OrchestratorStartupRecovery(queue, first.JobStore, new OrchestratorRecoveryStatus(),
+                new FileSetupWorkGate(first.SubmitFolder));
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.NotNull(await queue.TryClaimAsync(queue.SubmitPath(run, false), ct));
+                await recovery.RunAsync(ct);
+            }
+        }
+        await using var restarted = await OrchestratorHttpHostFixture.StartAsync(
+            orchestrationClock: new RecoveryClock(submitted.AddHours(hours)), retainedState: retained);
+        var observed = new FileSubmitQueue(restarted.SubmitFolder);
+        var incoming = Path.Combine(EndpointJobLayout.Incoming(restarted.EndpointJobRoots[ManagedEndpointRoles.LeftId]),
+            EndpointJobLayout.EndpointWorkRequestFileName(EndpointCopyBatchOperations.SourceFor(run).Value));
+        await WaitForAsync(() => Task.FromResult(observed.HasFailedSubmission(run) || File.Exists(incoming)), ct);
+        Assert.Equal(hours >= 24, observed.HasFailedSubmission(run));
+        Assert.Equal(hours < 24, File.Exists(incoming));
+        if (hours < 24)
+            Assert.Equal(submitted, (await restarted.JobStore.ReadMetadataAsync(run, ct)).InterruptedAt);
+        else
+            Assert.False(Directory.Exists(Path.Combine(restarted.JobsRoot, run)));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -142,6 +669,126 @@ public sealed class OrchestratorDeferredCompletionTests
     }
 
     [Fact]
+    public async Task CompetingLaunchesCannotBothCommitEvenForDisjointPaths()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var a = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var b = new HttpOrchestratorControlClient(host.BaseAddress);
+        async Task<SubmitDto> Request(string name)
+        {
+            var (path, _) = await WritePlanAsync(host.JobsRoot, name, ct);
+            var plan = await new JsonSyncPlanReader().ReadAsync(path, ct);
+            return new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+        }
+        var first = await Request("first");
+        var second = await Request("second");
+        var attempts = new[] { a.SubmitAsync(first, ct), b.SubmitAsync(second, ct) };
+        await Assert.ThrowsAsync<HttpRequestException>(() => Task.WhenAll(attempts));
+        var accepted = Assert.Single(attempts, task => task.IsCompletedSuccessfully);
+        var rejection = Assert.Single(attempts, task => task.IsFaulted);
+        Assert.Contains("job-active", rejection.Exception!.GetBaseException().Message);
+        var retry = await a.SubmitAsync(accepted == attempts[0] ? first : second, ct);
+        Assert.Equal((await accepted).RunId, retry.RunId);
+        Assert.Single(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+    }
+
+    [Theory]
+    [InlineData(EndpointOperationKind.SourceTransferBatch)]
+    [InlineData(EndpointOperationKind.DestinationVerifyFinalizeBatch)]
+    public async Task LostPublicationReplyKeepsReservationAcrossHostRestart(EndpointOperationKind interrupt)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        using var retained = new TempDirectory();
+        var artifacts = EndpointArtifactProbe.CreateStore(out var probe);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        probe.AfterPublication = request =>
+        {
+            if (request.OperationKind != interrupt) return;
+            delivered.TrySetResult();
+            throw new IOException("The endpoint accepted the file but the acknowledgement was lost.");
+        };
+        SubmitDto submission;
+        string destination, run;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(
+            orchestrationClock: new SystemClock(), artifacts: artifacts, retainedState: retained))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            var pair = await WritePlanAsync(first.JobsRoot, "lost-reply", ct);
+            destination = pair.Item2;
+            var plan = await new JsonSyncPlanReader().ReadAsync(pair.Item1, ct);
+            submission = new SubmitDto(pair.Item1, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+            run = (await client.SubmitAsync(submission, ct)).RunId;
+            await delivered.Task.WaitAsync(ct);
+            await WaitForAsync(() => Task.FromResult(File.Exists(ReportPath(first, run, "report.json"))), ct);
+            Assert.Equal(JobStatus.Running, (await first.JobStore.ReadMetadataAsync(run, ct)).Status);
+        }
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var restarted = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), endpointStartGate: gate.Task, retainedState: retained);
+        using var second = new HttpOrchestratorControlClient(restarted.BaseAddress);
+        var rejection = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            second.SubmitAsync(submission with { RequestId = Guid.NewGuid() }, ct));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, rejection.StatusCode);
+        Assert.Equal(JobStatus.Running, (await restarted.JobStore.ReadMetadataAsync(run, ct)).Status);
+        Assert.False(File.Exists(destination));
+        gate.SetResult();
+        await WaitForAsync(async () => (await second.GetJobAsync(run, ct))?.Status == JobStatus.Completed, ct);
+        Assert.Equal("Payload for lost-reply", await File.ReadAllTextAsync(destination, ct));
+        await AssertReportAsync(restarted, run, finalized: 1, failed: 0, ct);
+    }
+
+    [Fact]
+    public async Task RestartSettlesFailedSourceWithoutDispatchingItsPreparedDestination()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        using var retained = new TempDirectory();
+        string run, destination, blocked;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(
+            orchestrationClock: new SystemClock(), retainedState: retained))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            var pair = await WritePlanAsync(first.JobsRoot, "failed-source", ct);
+            destination = pair.Item2;
+            var plan = await new JsonSyncPlanReader().ReadAsync(pair.Item1, ct);
+            blocked = EndpointJobLayout.Incoming(first.EndpointJobRoots[ManagedEndpointRoles.RightId]);
+            await File.WriteAllTextAsync(blocked, "Destination spool unavailable", ct);
+            run = (await client.SubmitAsync(new SubmitDto(pair.Item1, PlanRevision: PlanRevision.Compute(plan),
+                RequestId: Guid.NewGuid()), ct)).RunId;
+            var source = Path.Combine(EndpointJobLayout.Incoming(first.EndpointJobRoots[ManagedEndpointRoles.LeftId]),
+                EndpointJobLayout.EndpointWorkRequestFileName(EndpointCopyBatchOperations.SourceFor(run).Value));
+            await WaitForAsync(() => Task.FromResult(File.Exists(source) && File.Exists(ReportPath(first, run, "report.json"))), ct);
+            await File.AppendAllTextAsync(Path.Combine(plan.LeftRoot, "payload.bin"), "changed after dispatch", ct);
+        }
+
+        File.Delete(blocked);
+        // The source endpoint finishes while its Orchestrator is offline.
+        await using (var endpoints = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, retainedState: retained))
+        {
+            var result = EndpointJobLayout.FailedEndpointWorkFailurePath(
+                endpoints.EndpointJobRoots[ManagedEndpointRoles.LeftId], EndpointCopyBatchOperations.SourceFor(run).Value);
+            await WaitForAsync(() => Task.FromResult(File.Exists(result)), ct);
+        }
+        await using var restarted = await OrchestratorHttpHostFixture.StartAsync(
+            orchestrationClock: new SystemClock(), retainedState: retained);
+        using var second = new HttpOrchestratorControlClient(restarted.BaseAddress);
+        await WaitForAsync(async () => (await second.GetJobAsync(run, ct))?.Status == JobStatus.Failed, ct);
+        await AssertReportAsync(restarted, run, finalized: 0, failed: 1, ct);
+        Assert.False(File.Exists(destination));
+        Assert.False(File.Exists(Path.Combine(blocked,
+            EndpointJobLayout.EndpointWorkRequestFileName(EndpointCopyBatchOperations.DestinationFor(run).Value))));
+        Assert.Empty(await restarted.JobStore.InspectActiveJobsAsync(ct));
+        var (next, _) = await WritePlanAsync(restarted.JobsRoot, "next", ct);
+        var accepted = await second.SubmitReviewedAsync(new SubmitDto(next), ct);
+        Assert.NotEqual(run, accepted.RunId);
+    }
+
+    [Fact]
     public async Task MissingProofAfterDeliveryKeepsConflictingWorkOutUntilSettlement()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -169,8 +816,8 @@ public sealed class OrchestratorDeferredCompletionTests
         await WaitForAsync(async () => (await host.JobRecovery.CompleteDeferredJobsAsync([first.RunId],
             host.EndpointJobRoots.Values.ToArray(), ct)).Jobs.Any(job => job.Outcome == RecoveryOutcome.Running &&
                 job.Message?.Contains("Reservations remain held", StringComparison.Ordinal) == true), ct);
-        var second = await SubmitAsync();
-        await WaitForAsync(async () => (await client.GetJobAsync(second.RunId, ct))?.Status == JobStatus.Failed, ct);
+        var rejection = await Assert.ThrowsAsync<HttpRequestException>(SubmitAsync);
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, rejection.StatusCode);
         Assert.Equal(JobStatus.Running, (await host.JobStore.ReadMetadataAsync(first.RunId, ct)).Status);
         Assert.False(File.Exists(destination));
         foreach (var root in host.EndpointJobRoots.Values)

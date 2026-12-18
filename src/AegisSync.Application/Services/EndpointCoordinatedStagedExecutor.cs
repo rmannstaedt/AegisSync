@@ -53,6 +53,10 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             throw new InvalidOperationException(invalidBinding.Message);
         if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
+        dispatchPreconditions = dispatchPreconditions with
+        {
+            Publication = new EndpointPublicationGuard(job.Metadata, _clock, _jobControl)
+        };
         if (job.Plan.SyncMode == SyncMode.TwoWay)
         {
             await ExecuteTwoWayAsync(job, dispatchPreconditions, cancellationToken);
@@ -71,7 +75,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
                 StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("A reserved root changed before endpoint dispatch.");
 
-        RequireRunnable(job.RunId);
+        dispatchPreconditions.Publication.RequireOpen();
         if (copyActions.Length > 0)
             await ExecuteCopyBatchWithFailureBoundaryAsync(job, copyActions, dispatchPreconditions, cancellationToken);
 
@@ -263,11 +267,34 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             destinationItems)
         {
             DestinationRoot = snapshot is not null || savedPair ? paths.Resolve(destinationEndpoint, destinationRoot) : null,
+            Publication = dispatchPreconditions.Publication,
             ExpectedSyncRoot = snapshot is null ? null : RootObservation(snapshot, destinationSide)
         };
 
-        RequireRunnable(job.RunId);
-        await _endpointClient.DeliverCopyBatchAsync(job.JobFolder, sourceRequest, destinationRequest, cancellationToken);
+        dispatchPreconditions.Publication!.RequireOpen();
+        try
+        {
+            await _endpointClient.DeliverCopyBatchAsync(job.JobFolder, sourceRequest, destinationRequest, cancellationToken);
+            await ObserveCopyBatchAsync(job, actionsById, sourceOperationId, destinationRequest, cancellationToken);
+        }
+        catch (EndpointDispatchRejectedException) { throw; }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (EndpointWorkStillRunningException) { throw; }
+        catch (Exception ex)
+        {
+            // Either endpoint can still write, even if publishing the second request threw.
+            throw new EndpointWorkStillRunningException(
+                $"Awaiting endpoint evidence for {sourceOperationId.Value} and {destinationOperationId.Value}: {ex.Message}", ex);
+        }
+    }
+
+    private async Task ObserveCopyBatchAsync(JobHandle job, IReadOnlyDictionary<string, SyncAction> actionsById,
+        EndpointOperationId sourceOperationId, EndpointDestinationVerifyFinalizeBatchRequest destination,
+        CancellationToken cancellationToken)
+    {
+        var destinationOperationId = destination.OperationId;
+        var destinationEndpoint = destination.DestinationEndpointId;
+        var destinationItems = destination.Items;
 
         EndpointExecutionStatusSnapshot? sourceStatus;
         var sourceObservedActions = new HashSet<string>(StringComparer.Ordinal);
@@ -497,6 +524,10 @@ public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPrecond
             cancellationToken.ThrowIfCancellationRequested();
             RequireRunnable(runId);
             var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
+            if (status is not null && (status.OperationId != operationId || status.RunId != runId ||
+                status.Status == EndpointExecutionStatus.ObservationUnavailable))
+                throw new EndpointWorkStillRunningException(
+                    $"Awaiting evidence for {operationId.Value}: {status.Failure?.Message ?? "unexpected endpoint identity"}");
             if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
             {
                 await observeProgressAsync(status);

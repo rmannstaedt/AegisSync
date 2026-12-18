@@ -5,8 +5,8 @@
 This document describes durable recovery for the current Orchestrator + Endpoint firebird +
 Endpoint aegis topology.
 
-Recovery is state-based, not time-based. A long-running operation must not be treated as stale only
-because it is old.
+An uninterrupted operation can run for as long as it needs. Automatic recovery after
+interruption has a [configurable limit](#7-automatic-recovery-after-interruption).
 
 ## 2. Durable state
 
@@ -203,8 +203,12 @@ action, direction and relative path before using a saved row. Success also requi
 for that operation. Once the source publishes a matching proof, a restart can rebuild its success
 state even if the receiver has consumed the stage. A conflicting proof blocks the transfer.
 A definitive size or digest mismatch ends that destination row with `DestinationVerificationFailed`.
-Preserve the measured evidence and the failed payload location, including the original stage if the
-archive move fails. Other rows can continue. Long staging names use a digest of run, action and path
+The endpoint records the mismatch before preservation. A second write sets `failedPayloadSettled`.
+Until then, the Orchestrator waits for this write or a matching terminal batch result before
+recording a path. Older rows without the field also need confirmation. After a crash the endpoint
+checks the authorized stage and archive locally without repeating the move. Restricted storage
+can retain the stage. An ambiguous location is reported without guessing a path. Other rows
+can continue. Long staging names use a digest of run, action and path
 when the normal component and overwrite backup suffix would exceed 255 characters. Recovery uses
 the approved paths.
 
@@ -323,11 +327,94 @@ A single run and a group child can both show the reason in Jobs even without a p
 folder. A missing child with neither a job nor an active submission is reported as failed.
 A repeated submission with the original request identity returns its original receipt.
 
-## 7. No time-based stale classification
+## 7. Automatic recovery after interruption
 
-AegisSync does not classify operation staleness by age alone. Operators may clear owned setup data
-through explicit previewed cleanup, but recovery logic should rely on explicit state and ownership
-evidence.
+At approval, capture **Settings → Configuration → Automatic recovery** in the group receipt,
+submission, job and signed endpoint work. The setting is a whole number of hours per interruption.
+Use 24 hours for absent legacy values. Zero disables automatic recovery. Editing the configuration
+only affects newly approved work. A non-default limit changes the signed request. Use matching
+service versions to keep both endpoints bound to the approved setting.
+
+Measure each interruption independently, excluding deliberate operator pauses. Durable progress
+such as a new successful item ends an interruption. A later interruption uses its own checkpoint.
+Each successful mutation carries its original `performedAt` through item state and batch results.
+Reading an existing proof, rediscovering a completed rename or writing a later report cannot reset
+the clock. When the work time is missing, predates the interruption or is ahead of the
+Orchestrator clock, the evidence can still settle the action without renewing the deadline.
+Three separate 18-hour interruptions with progress between them are each within the default limit.
+Closing the desktop after approval does not interrupt the job. A successful 122-hour run still
+appears as successful when the user returns at hour 160.
+Use the last reliable checkpoint after an abrupt shutdown. Restart, polling and unsuccessful
+attempts cannot renew that deadline. Without reliable evidence, block automatic execution.
+This window is independent of each file's lock deadline. Expired actions can be reported from
+their journals without touching the affected files.
+
+The Orchestrator records `interruptedAt` in the job record. Each endpoint independently owns a
+version 1 `working/active-run.json` checkpoint for its spool. It binds the endpoint, launch,
+operations and signatures, and records activity and pauses. The endpoint checkpoints long
+operations every minute. A valid older signed request time supplies a conservative lower
+bound when no local checkpoint exists. Reject unknown checkpoint versions and keep the
+original claims for inspection. Use matching service builds. Older services cannot enforce
+the new deadline or distinguish incomplete preservation. Drain pending work before rollback.
+
+Before returning a signed working request to the queue, persist its operation, endpoint,
+run, request signature and signed request time in the recovered claim. If the active
+checkpoint is missing, use that conservative timestamp for the interruption. A parked
+request retains that deadline. Zero hours prevents recovery of an interrupted request.
+On expiry a matching, already published source proof can settle the source from records
+alone. Preserve the proof time. Never recreate the payload or count replay as progress.
+Dispute a successful Mirror destination action if its source check failed.
+
+An abandoned processing claim with no durable job retains its original submission time.
+Before requeueing, the Orchestrator atomically marks the envelope with `recoveredClaim`.
+Use the submission time as a conservative interruption checkpoint for that claim, including
+across further restarts and job creation. An ordinary pending submission has no such marker.
+For a job first recovered in `Created`, persist the original checkpoint before entering
+`Running`. A deferred attempt cannot turn an interrupted run into a new one.
+
+Signed control tickets carry the completed pause intervals. An endpoint credits only the overlap
+with its acknowledged pause. Time between Resume and another Pause counts as elapsed even if
+the endpoint missed both controls. For an older ticket without intervals, require consecutive
+revisions before crediting a pause. A transient journal or request move failure leaves
+the operation protected while other requests can proceed. After a published result, retry
+only the outstanding request move or journal update.
+
+An observation failure cannot establish that an approved writer stopped. Preserve its
+reservation across disconnection, restart and partial delivery. Recovery may reconcile
+previously published evidence after expiry. Only verified cessation of all possible writers
+allows the Orchestrator to release a run. A new approved launch has independent deadlines.
+The same terminal evidence rules apply to execution-time root probes. Conflicting results
+or a result in the wrong terminal folder block further dispatch. A reviewed Mirror root
+outside the allowlist or overlapping the endpoint spool receives a terminal policy rejection.
+Before resuming dispatch, the Orchestrator checks all routed terminal results for conflicts,
+including results of actions previously marked complete. It retains the oldest active launch
+as dispatch owner even when fresh progress has cleared another run's interruption marker.
+An expired scan lock ends preparation with a failed result. Retry an uncertain publication
+or request move separately so the scan cannot hold the next launch indefinitely.
+
+The Orchestrator signs both copy requests before delivering either. A local file under
+`endpoint-dispatch` ending in `.prepared` preserves the signed request for retries. Before
+the first possible publication, the Orchestrator atomically moves that file to the original
+request name. Treat that name as a possible delivery, including on older installations.
+If the source fails before destination delivery begins, an accessible empty destination
+spool and an unattempted request allow the run to settle without sending new work.
+
+After expiry the Orchestrator may finish a two-way run using an existing validated settlement.
+It must never start new endpoint observations to construct that evidence. Without the required
+evidence, record the failure and leave the prior baseline unchanged.
+
+For each dispatched operation, accept just one terminal result matching both operation and
+endpoint. Success and cancellation belong in the completed folder. Failure and rejection
+belong in the failed folder. Contradictory or misfiled results leave the claim protected
+for diagnosis. A signed cancellation requires acknowledgement. Evidence that an operation
+has stopped says nothing by itself about whether a particular transfer was verified.
+
+For a checksum mismatch, the endpoint records the cause before attempting preservation.
+Only the settled item state (`failedPayloadSettled`) or matching terminal result supplies
+the final disposition to reports. On restart, an older or interrupted item without this
+flag requires endpoint-local reconciliation. Never repeat the move. Recheck the current path
+policy before probing the stage. If access has been revoked, the action has expired or the
+location cannot be established, record the uncertainty and omit any unconfirmed path.
 
 ## 8. Cross-references
 

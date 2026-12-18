@@ -402,7 +402,8 @@ public sealed class ExecuteCommandTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             CreatedJobs++;
             throw new InvalidOperationException("The suspicious plan should be blocked before job creation.");
@@ -455,7 +456,8 @@ public sealed class ExecuteCommandTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             CreatedPlan = plan;
             CreatedRunId = plan.RunIdCandidate;

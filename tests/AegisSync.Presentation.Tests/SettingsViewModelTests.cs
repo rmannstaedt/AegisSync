@@ -413,6 +413,27 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
+    public async Task RecoverySettingDefaultsTo24AllowsZeroAndRejectsFractionalOrNegativeHours()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new SettingsViewModel(client);
+        await vm.LoadConfigurationAsync();
+        Assert.Equal("24", vm.RecoveryHours);
+        foreach (var invalid in new[] { "-1", "1.5", "1,5", "abc", "" })
+        {
+            vm.RecoveryHours = invalid;
+            await vm.SaveConfigurationAsync();
+            Assert.NotNull(vm.ConfigurationErrorMessage);
+            Assert.Empty(client.UpdateConfigurationCalls);
+        }
+        vm.RecoveryHours = "0";
+        await vm.SaveConfigurationAsync();
+        Assert.Equal(0, Assert.Single(client.UpdateConfigurationCalls).RecoveryHours);
+        vm.ResetConfigurationDefaults();
+        Assert.Equal("24", vm.RecoveryHours);
+    }
+
+    [Fact]
     public async Task SaveConfiguration_SendsValidatedConfiguration()
     {
         var client = new FakeOrchestratorControlClient();

@@ -187,6 +187,22 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         Assert.All(states, state => Assert.Equal(ActionState.Finalized, state.State));
     }
 
+    [Theory]
+    [InlineData("source published")]
+    [InlineData("destination published")]
+    [InlineData("observation")]
+    public async Task UncertainDispatchOrObservationKeepsApprovedRowsRecoverable(string fault)
+    {
+        var client = new RecordingEndpointExecutionWorkClient { Fault = fault };
+        var job = JobWith(CopyAction("act-0001", "file.bin", "payload"u8.ToArray()));
+        var pending = await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
+            BuildExecutor(client).ExecuteAsync(job, EndpointJobs, DispatchProof()));
+        Assert.Contains(fault, pending.Message);
+        Assert.Single(client.SourceBatchRequests);
+        Assert.Equal(fault == "source published" ? 0 : 1, client.DestinationBatchRequests.Count);
+        Assert.DoesNotContain(Events(job), e => ActionStates.IsTerminal(e.ToState));
+    }
+
     [Fact]
     public async Task ExecuteAsync_BatchDestinationStillRunning_DoesNotMarkRowsFailed()
     {
@@ -925,6 +941,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         public List<EndpointSourcePushRequest> SourceRequests { get; } = [];
         public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
         public List<EndpointSourceTransferBatchRequest> SourceBatchRequests { get; } = [];
+        public string? Fault { get; init; }
         public List<EndpointDestinationVerifyFinalizeBatchRequest> DestinationBatchRequests { get; } = [];
         public List<string> CallLog { get; } = [];
 
@@ -962,6 +979,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         {
             CallLog.Add("submit-source-batch");
             SourceBatchRequests.Add(request);
+            if (Fault == "source published")
+                throw new InvalidDataException(Fault);
             if (SourceBatchStatusSequenceFactory?.Invoke(request) is { } sourceSequence)
             {
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
@@ -1036,6 +1055,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         {
             CallLog.Add("submit-destination-batch");
             DestinationBatchRequests.Add(request);
+            if (Fault == "destination published")
+                throw new InvalidDataException(Fault);
             if (DestinationBatchStatusSequenceFactory?.Invoke(request) is { } destinationSequence)
             {
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(destinationSequence);
@@ -1085,6 +1106,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CancellationToken cancellationToken = default)
         {
             CallLog.Add($"status:{operationId.Value}");
+            if (Fault == "observation")
+                throw new KeyNotFoundException(Fault);
             if (_statusSequences.TryGetValue(operationId, out var sequence) && sequence.Count > 0)
             {
                 var next = sequence.Dequeue();

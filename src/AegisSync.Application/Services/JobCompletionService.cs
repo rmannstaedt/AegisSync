@@ -11,11 +11,39 @@ internal sealed class JobCompletionService(
     PerformanceObservationBuilder _performanceObservationBuilder,
     TwoWayRunVerification? twoWay = null,
     IJobPauseController? control = null,
-    IJobOperationCache? operations = null)
+    IEndpointDispatchLifetime? operations = null)
 {
+    // A terminal action (or an empty pending list on restart) cannot release the sibling direction.
+    internal async Task<bool> WritersStoppedAsync(JobHandle job, CancellationToken ct)
+    {
+        if (job.Metadata.ExecutionDispatchProof is not { } proof ||
+            proof.EndpointOperationIds.Count == 0 && proof.EndpointRoutes.Count == 0)
+            return true;
+        if (operations is null || proof.EndpointOperationIds.Count == 0)
+            throw new EndpointWorkStillRunningException("Endpoint lifetime inspection is unavailable. Reservations remain held.");
+        if (control?.CurrentIntent(job.RunId) is { Mode: JobControlMode.Cancel, Acknowledged: true })
+            return true;
+
+        foreach (var route in EndpointDispatchRoutes.For(job.RunId, proof))
+        {
+            try
+            {
+                if (await operations.InspectAsync(job.JobFolder, route, ct) == EndpointDispatchState.Unknown)
+                    return false;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new EndpointWorkStillRunningException($"Cannot verify cessation of {route.OperationId}: {ex.Message}", ex);
+            }
+        }
+        return true;
+    }
+
     // Write completion intent before the reports so recovery can finish a partially published outcome.
     public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct)
     {
+        if (!await WritersStoppedAsync(job, ct))
+            return null;
         await job.EventLog.FlushAsync(ct);
         var timing = _performanceObservationBuilder.Begin(job);
         var (states, report) = await reportBuilder.BuildSnapshotAsync(job, ct, timing);
@@ -35,7 +63,8 @@ internal sealed class JobCompletionService(
                     return null;
                 try
                 {
-                    generation = await verification.StageVerifiedSettlementAsync(job, report, ct);
+                    generation = await verification.StageVerifiedSettlementAsync(job, report, ct,
+                        new EndpointPublicationGuard(job.Metadata, _clock, control));
                 }
                 catch (InvalidDataException ex)
                 {

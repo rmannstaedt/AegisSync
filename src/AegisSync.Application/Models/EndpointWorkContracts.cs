@@ -37,6 +37,7 @@ public sealed record EndpointRunPreparationRequest(
 {
     public string? WizardTaskId { get; init; }
     public string? ExecutionRunId { get; init; }
+    public EndpointPublicationGuard? Publication { get; internal init; }
     public EndpointOperationKind OperationKind => EndpointOperationKind.EnumerateAndHash;
 
     public EndpointRunPreparationRequest Validate()

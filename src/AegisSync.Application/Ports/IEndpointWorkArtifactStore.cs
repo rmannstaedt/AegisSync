@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Persists endpoint requests, progress, proofs, recovery state and results at their protocol locations.
-public interface IEndpointWorkArtifactStore : IEndpointLockJournal
+public interface IEndpointWorkArtifactStore : IEndpointLockJournal, IEndpointRunJournal
 {
     EndpointRequestStamp? GetRequestStamp(string path) => null;
 
@@ -86,15 +86,16 @@ public interface IEndpointWorkArtifactStore : IEndpointLockJournal
     Task WriteDestinationCursorAsync(
         EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    Task WriteRecoveredClaimAsync(
-        EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <summary>Persist prior ownership before returning a working request to the queue.</summary>
+    Task WriteRecoveredClaimAsync(EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken);
 
-    Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken) =>
-        Task.FromResult<EndpointRecoveredClaim?>(null);
+    /// <summary>Only absence means the operation may be new. A read failure must propagate.</summary>
+    Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken);
 }
 
-// Records a requeued claim for history. Execution still requires the signed work request.
-public sealed record EndpointRecoveredClaim(string OperationId, string EndpointId, string RunId);
+// A recovered request without an active checkpoint is still interrupted. Authorization is checked separately.
+public sealed record EndpointRecoveredClaim(string OperationId, string EndpointId, string RunId,
+    string? Signature = null, DateTimeOffset? InterruptedAt = null);
 
 // Records how far one signed destination batch progressed before yielding.
 public sealed record EndpointDestinationCursor(

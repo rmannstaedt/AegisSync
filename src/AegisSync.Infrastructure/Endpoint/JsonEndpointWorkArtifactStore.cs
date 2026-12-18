@@ -63,6 +63,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             RootPath = ReadNullableString(root, "rootPath"),
             ControlMode = ReadNullableEnum<JobControlMode>(root, "controlMode"),
             ControlRevision = ReadNullableLong(root, "controlRevision"),
+            Pauses = root.TryGetProperty("pauses", out var pauses) ? pauses.Deserialize<JobPausePeriod[]>(Options) : null,
             AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
             ComputeHash = ReadNullableBool(root, "computeHash") ?? true,
             HashRelativePaths = ReadNullableStringArray(root, "hashRelativePaths"),
@@ -85,6 +86,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedDestinationChecksum = ReadNullableString(root, "expectedDestinationChecksum"),
             Items = ReadItems(root),
             RequestedAt = root.GetProperty("requestedAt").GetDateTimeOffset(),
+            RecoveryHours = root.TryGetProperty("recoveryHours", out var hours)
+                ? hours.GetInt32() : AutomaticRecovery.DefaultHours,
             Authorization = ReadAuthorization(root)
         };
 
@@ -205,7 +208,17 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         CancellationToken cancellationToken = default) =>
         await WriteJsonAtomicAsync(path, ResultDto(result.Validate()), cancellationToken);
 
-    public bool ResultExists(string path) => File.Exists(path);
+    public bool ResultExists(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new InvalidDataException($"Expected an endpoint result file at '{path}'.");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
 
     public async Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -358,6 +371,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             AttemptCount = ReadNullableInt(root, "attemptCount") ?? 0,
             StorageRetryCount = ReadNullableInt(root, "storageRetryCount") ?? 0,
             RetryAfterUtc = ReadNullableDateTimeOffset(root, "retryAfterUtc"),
+            PerformedAt = ReadNullableDateTimeOffset(root, "performedAt"),
             LockedSinceUtc = ReadNullableDateTimeOffset(root, "lockedSinceUtc"),
             LastFailureKind = ReadNullableEnum<EndpointFailureKind>(root, "lastFailureKind"),
             LastFailureMessage = ReadNullableString(root, "lastFailureMessage"),
@@ -365,6 +379,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             SourceProofPath = ReadNullableString(root, "sourceProofPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
             FailedPayloadPath = ReadNullableString(root, "failedPayloadPath"),
+            FailedPayloadSettled = ReadNullableBool(root, "failedPayloadSettled") ?? false,
             FinalDestinationPath = ReadNullableString(root, "finalDestinationPath"),
             ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
             ActualChecksum = ReadNullableString(root, "actualChecksum"),
@@ -394,16 +409,35 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     public Task WriteRecoveredClaimAsync(
         EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken) =>
-        WriteJsonAtomicAsync(path, claim, cancellationToken);
+        WriteJsonAtomicAsync(path, claim, cancellationToken, flushToDisk: true);
 
     public async Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken)
     {
-        if (!File.Exists(path))
-            return null;
-
-        using var document = await ReadDocumentAsync(path, cancellationToken);
-        return document.Deserialize<EndpointRecoveredClaim>(Options);
+        try
+        {
+            using var document = await ReadDocumentAsync(path, cancellationToken);
+            return document.Deserialize<EndpointRecoveredClaim>(Options)
+                ?? throw new InvalidDataException("Empty recovered endpoint claim.");
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid recovered endpoint claim.", ex); }
     }
+
+    public async Task<EndpointRunCheckpoint?> ReadRunAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            using var document = await ReadDocumentAsync(path, ct);
+            return document.Deserialize<EndpointRunCheckpoint>(Options)
+                ?? throw new InvalidDataException("Empty endpoint run checkpoint.");
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    public Task WriteRunAsync(string path, EndpointRunCheckpoint checkpoint, CancellationToken ct) =>
+        WriteJsonAtomicAsync(path, checkpoint, ct, flushToDisk: true);
 
     public Task WriteFinalizationIntentAsync(
         EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken) =>
@@ -611,6 +645,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             RelativePath = item.GetProperty("relativePath").GetString()!,
             Status = Enum.Parse<EndpointOperationStatus>(item.GetProperty("status").GetString()!, ignoreCase: true),
             AttemptCount = ReadNullableInt(item, "attemptCount"),
+            PerformedAt = ReadNullableDateTimeOffset(item, "performedAt"),
             FailureKind = ReadNullableEnum<EndpointFailureKind>(item, "failureKind"),
             Message = ReadNullableString(item, "message"),
             StagedPayloadPath = ReadNullableString(item, "stagedPayloadPath"),
@@ -644,6 +679,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         rootPath = request.RootPath,
         controlMode = request.ControlMode?.ToString(),
         controlRevision = request.ControlRevision,
+        pauses = request.Pauses,
         allowMissingAsEmpty = request.AllowMissingAsEmpty,
         computeHash = request.ComputeHash,
         hashRelativePaths = request.HashRelativePaths,
@@ -664,6 +700,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         expectedDestinationLastModifiedUtc = request.ExpectedDestinationLastModifiedUtc,
         items = request.Items?.Select(ItemDto).ToArray(),
         requestedAt = request.RequestedAt,
+        recoveryHours = request.RecoveryHours,
         authorization = request.Authorization is null
             ? null
             : new
@@ -748,6 +785,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         destinationSide = state.DestinationSide.ToString(),
         status = state.Status.ToString(),
         attemptCount = state.AttemptCount,
+        performedAt = state.PerformedAt,
         storageRetryCount = state.StorageRetryCount,
         retryAfterUtc = state.RetryAfterUtc,
         lockedSinceUtc = state.LockedSinceUtc,
@@ -757,6 +795,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         sourceProofPath = state.SourceProofPath,
         stagedPayloadPath = state.StagedPayloadPath,
         failedPayloadPath = state.FailedPayloadPath,
+        failedPayloadSettled = state.FailedPayloadSettled,
         finalDestinationPath = state.FinalDestinationPath,
         expectedChecksum = state.ExpectedChecksum,
         actualChecksum = state.ActualChecksum,
@@ -823,6 +862,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         actualChecksum = item.ActualChecksum,
         checksumAlgorithm = item.ChecksumAlgorithm,
         attemptCount = item.AttemptCount,
+        performedAt = item.PerformedAt,
         finalSizeBytes = item.FinalSizeBytes,
         verifiedCopyRoots = item.VerifiedCopyRoots
     };

@@ -232,6 +232,8 @@ public sealed class OrchestratorHostedService : BackgroundService
             RunId = claim.Request.RunId,
             PlanPath = claim.Request.PlanPath,
             SubmittedAt = claim.Request.SubmittedAt,
+            RecoveredClaim = claim.Request.RecoveredClaim,
+            RecoveryHours = claim.Request.RecoveryHours,
             SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
             PlanRevision = claim.Request.PlanRevision,
             SafetyAssessmentRevision = claim.Request.SafetyAssessmentRevision,

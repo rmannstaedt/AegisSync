@@ -141,6 +141,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/active/">
+    <File Path=".agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md" />
     <File Path=".agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md" />
     <File Path=".agents/implementation-plans/active/2026-12-14-acceptance-installer.md" />
     <File Path=".agents/implementation-plans/active/2026-12-13-one-way-right-to-left.md" />

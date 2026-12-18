@@ -524,11 +524,11 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(Now, (await artifacts.TryReadItemStateAsync(path))?.LockedSinceUtc);
         hash.OnCompute = null;
         var restarted = BuildService(fs, artifacts, hash, clock: new FakeClock(Now.AddMinutes(minutes)));
-        await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        var firstPass = await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
         var failed = await artifacts.TryReadItemStateAsync(path);
         Assert.Equal(EndpointWorkItemStatus.Failed, failed?.Status);
         Assert.Equal(EndpointFailureKind.FileLocked, failed?.LastFailureKind);
-        var done = await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        var done = minutes >= 24 * 60 ? firstPass : await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
         Assert.Equal(EndpointOperationStatus.Failed, done?.Status);
         Assert.Equal(2, source ? fs.CopyWithHashCallCount : hash.RequestedPaths.Count);
         Assert.False(fs.HasFile(source ? first.StagedPayloadPath! : first.DestinationPath!));
@@ -730,6 +730,66 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(EndpointWorkItemStatus.DestinationVerificationFailed, state.Status);
         Assert.Equal(rows[0].FailedPayloadPath, state.FailedPayloadPath);
         Assert.Equal(rows[0].ActualChecksum, state.ActualChecksum);
+    }
+
+    [Fact]
+    public async Task RecoveryDoesNotProbeMismatchPayloadAfterPathAccessWasRevoked()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore { InterruptPreservation = false };
+        var draft = DestinationBatchRequest("op-revoked");
+        var item = draft.Items![0] with { ExpectedChecksum = "different" };
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var hash = new FakeHashCalculator("abc");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BuildService(fs, artifacts, hash)
+            .ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance));
+        var probes = new List<string>();
+        fs.BeforeFileExists = probes.Add;
+        await new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now)).RecoverAsync(JobsRoot, _endpointId);
+        var result = await BuildService(fs, artifacts, hash)
+            .ProcessOneAsync(JobsRoot, _endpointId, new PathAllowlist([@"C:\unrelated"]));
+        Assert.DoesNotContain(item.StagedPayloadPath!, probes);
+        Assert.DoesNotContain(item.DestinationPath!, probes);
+        Assert.Equal(EndpointOperationStatus.Failed, result?.Status);
+        var state = Assert.Single(artifacts.ItemStates.Values);
+        Assert.True(state.FailedPayloadSettled);
+        Assert.Null(state.FailedPayloadPath);
+        Assert.Single(hash.RequestedPaths);
+        Assert.Equal(0, fs.ArchiveAttempts);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RecoveryResolvesMismatchFromLocalEvidenceWithoutRepeatingPreservation(bool afterMove, bool restricted)
+    {
+        var fs = new FakeFileSystem { RetainStage = restricted };
+        var artifacts = new FakeEndpointWorkArtifactStore { InterruptPreservation = afterMove };
+        var draft = DestinationBatchRequest("op-preserve");
+        var item = draft.Items![0] with { ExpectedChecksum = "different" };
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var hash = new FakeHashCalculator("abc");
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            BuildService(fs, artifacts, hash).ProcessOneAsync(JobsRoot, _endpointId, policy));
+        Assert.False(Assert.Single(artifacts.ItemStates.Values).FailedPayloadSettled);
+        Assert.Empty(artifacts.Results);
+        await new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now)).RecoverAsync(JobsRoot, _endpointId);
+        var outcome = await BuildService(fs, artifacts, hash).ProcessOneAsync(JobsRoot, _endpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Failed, outcome?.Status);
+        var state = Assert.Single(artifacts.ItemStates.Values);
+        Assert.True(state.FailedPayloadSettled);
+        Assert.Equal(afterMove ? 1 : 0, fs.ArchiveAttempts);
+        Assert.Single(hash.RequestedPaths);
+        Assert.Equal(!afterMove || restricted, item.StagedPayloadPath == state.FailedPayloadPath);
+        Assert.Equal("alpha"u8.ToArray(), fs.GetContent(state.FailedPayloadPath!));
+        Assert.Equal(state.FailedPayloadPath, Assert.Single(Assert.Single(artifacts.Results.Values).Items!).FailedPayloadPath);
+        Assert.False(fs.HasFile(item.DestinationPath!));
     }
 
     [Fact]
@@ -1079,6 +1139,579 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(2, result.FileCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndpointKeepsOneLaunchAcrossRestartWhileProofIsPending(bool sibling)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var launch = Guid.NewGuid();
+        var draft = DestinationBatchRequest("op-owner");
+        var owner = Sign(draft with
+        {
+            RunId = GroupedRunId.Create(launch, 0),
+            Items = [draft.Items![0] with { SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-input", "act-0001") }]
+        });
+        Queue(artifacts, fs, owner);
+        var service = BuildService(fs, artifacts);
+        var waiting = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(EndpointOperationStatus.Running, waiting?.Status);
+
+        // Force the competing claim to be seen first on restart, independent of directory iteration order.
+        fs.Move(IncomingPath("op-owner"), WorkingPath("op-owner"), false);
+        var other = Sign(PreparationRequest("op-other") with
+        {
+            AllowMissingAsEmpty = true,
+            RootPath = @"H:\Missing",
+            RunId = GroupedRunId.Create(sibling ? launch : Guid.NewGuid(), 1)
+        });
+        Queue(artifacts, fs, other);
+        var restarted = BuildService(fs, artifacts);
+        await restarted.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(sibling, artifacts.Results.ContainsKey(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-other")));
+        Assert.Equal(!sibling, fs.HasFile(IncomingPath("op-other")));
+    }
+
+    [Fact]
+    public async Task ZeroRecoveryHoursAllowsFirstExecutionButNeverResumesAfterInterruption()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = SourceBatchRequest("op-disabled-recovery");
+        var item = draft.Items![0];
+        var request = Sign(draft with { Items = [item], RecoveryHours = 0 });
+        fs.AddFile(item.SourcePath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        fs.BeforeCopyAsync = _ => throw new OperationCanceledException();
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId, policy));
+        fs.BeforeCopyAsync = null;
+        await new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now)).RecoverAsync(JobsRoot, request.EndpointId);
+        var outcome = await BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Equal(1, fs.CopyWithHashCallCount);
+        Assert.False(fs.HasFile(item.StagedPayloadPath!));
+    }
+
+    [Fact]
+    public async Task IncomingCancellationPreservesSignedOrderAndSettlesParkedAndUntouchedRows()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = SourceBatchRequest("op-mixed");
+        var first = draft.Items![0];
+        var second = draft.Items[1];
+        var third = first with
+        {
+            ActionId = "act-0003", RelativePath = "c.bin", SourcePath = @"C:\Left\c.bin",
+            DestinationPath = @"H:\Right\c.bin", StagedPayloadPath = @"H:\.AegisSyncStaging\c.bin"
+        };
+        var request = Sign(draft with { Items = [first, second, third] });
+        fs.AddFile(first.SourcePath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(second.SourcePath!, "beta"u8.ToArray(), Now);
+        fs.AddFile(third.SourcePath!, "gamma"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        fs.BeforeCopyAsync = _ =>
+        {
+            if (fs.CopyWithHashCallCount == 1)
+                throw new FileBusyException("a.bin", new IOException("Sharing violation"));
+            Queue(artifacts, fs, Sign(new EndpointWorkRequest
+            {
+                OperationId = EndpointOperationId.Parse(request.OperationId.Value + "-cancel"),
+                EndpointId = request.EndpointId, OrchestratorId = request.OrchestratorId,
+                OperationKind = EndpointOperationKind.CancelOperation, RequestedAt = Now
+            }));
+            return Task.CompletedTask;
+        };
+        var outcome = await BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId,
+            UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(EndpointOperationStatus.Cancelled, outcome?.Status);
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, request.OperationId.Value));
+        Assert.Equal(request.Items!.Select(item => item.ActionId), result.Items!.Select(item => item.ActionId));
+        Assert.Equal([EndpointOperationStatus.Cancelled, EndpointOperationStatus.Succeeded, EndpointOperationStatus.Cancelled],
+            result.Items!.Select(item => item.Status));
+        Assert.Equal(2, fs.CopyWithHashCallCount);
+        Assert.Equal(second.ActionId, Assert.Single(artifacts.SourceProofs).Value.ActionId);
+        Assert.False(fs.HasFile(third.StagedPayloadPath!));
+    }
+
+    [Theory]
+    [InlineData("lock")]
+    [InlineData("operator")]
+    [InlineData("incoming")]
+    [InlineData("expiry")]
+    public async Task StoppedSourceRecognizesProofAfterReceiverFinalized(string stop)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore { FailNextSuccessWrite = true };
+        var draft = SourceBatchRequest(EndpointCopyBatchOperations.SourceFor("run-1").Value);
+        var item = draft.Items![0];
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(item.SourcePath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        if (stop == "lock")
+        {
+            fs.BeforeCopyAsync = _ => throw new FileBusyException("a.bin", new IOException("Sharing violation"));
+            var waiting = await BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+            Assert.Equal(EndpointOperationStatus.Running, waiting?.Status);
+            fs.BeforeCopyAsync = null;
+        }
+        var started = stop == "lock" ? Now.AddMinutes(1) : Now;
+        Assert.Equal(EndpointOperationStatus.Running, (await BuildService(fs, artifacts, clock: new FakeClock(started))
+            .ProcessOneAsync(JobsRoot, request.EndpointId, policy))?.Status);
+        var proof = Assert.Single(artifacts.SourceProofs).Value;
+        // The receiver completed the rename while the source was offline.
+        fs.Move(item.StagedPayloadPath!, item.DestinationPath!, overwrite: false);
+        if (stop == "incoming")
+        {
+            // Publish after this batch has been selected, before its cancellation check.
+            fs.BeforeMove = (_, target) =>
+            {
+                if (target != WorkingPath(request.OperationId.Value))
+                    return;
+                Queue(artifacts, fs, Sign(new EndpointWorkRequest
+                {
+                    OperationId = EndpointOperationId.Parse(request.OperationId.Value + "-cancel"),
+                    EndpointId = request.EndpointId, OrchestratorId = request.OrchestratorId,
+                    OperationKind = EndpointOperationKind.CancelOperation, RequestedAt = Now.AddHours(1)
+                }));
+            };
+        }
+        if (stop == "operator")
+        {
+            var control = EndpointJobLayout.ControlRequestPath(JobsRoot, request.OperationId.Value);
+            artifacts.Requests[control] = Sign(new EndpointWorkRequest
+            {
+                OperationId = EndpointJobLayout.ControlTicket(request.OperationId, 1),
+                EndpointId = request.EndpointId, OrchestratorId = request.OrchestratorId,
+                RunId = request.RunId, RootPath = request.OperationId.Value,
+                OperationKind = EndpointOperationKind.CancelOperation,
+                ControlMode = JobControlMode.Cancel, ControlRevision = 1, RequestedAt = Now.AddHours(1)
+            });
+            fs.AddFile(control, [], Now.AddHours(1));
+        }
+        var stopped = BuildService(fs, artifacts, clock: new FakeClock(Now.AddHours(stop == "expiry" ? 25 : 1)));
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await stopped.ProcessOneAsync(
+            JobsRoot, request.EndpointId, policy))?.Status);
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, request.OperationId.Value));
+        var row = Assert.Single(result.Items!);
+        Assert.Equal(proof.CreatedAt, row.PerformedAt);
+        Assert.Equal(proof.Checksum, row.ActualChecksum);
+        Assert.Equal(stop == "lock" ? 2 : 1, fs.CopyWithHashCallCount);
+        Assert.False(fs.HasFile(item.StagedPayloadPath!));
+        Assert.True(fs.HasFile(item.DestinationPath!));
+
+        var receiver = EndpointCopyBatchOperations.DestinationFor(request.RunId!);
+        artifacts.Results[EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, receiver.Value)] =
+            result with { EndpointId = _endpointId, OperationId = receiver };
+        var job = new JobHandle
+        {
+            RunId = request.RunId!, JobFolder = JobsRoot, EventLog = new FakeActionEventLog(),
+            Plan = new SyncPlan
+            {
+                RunIdCandidate = request.RunId!, SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast,
+                LeftRoot = @"C:\Left", RightRoot = @"H:\Right", GeneratedAt = Now,
+                Actions = [new SyncAction
+                {
+                    ActionId = item.ActionId, RelativePath = RelativeFilePath.Parse(item.RelativePath),
+                    ExpectedSizeBytes = item.ExpectedSizeBytes, ExpectedLastModifiedUtc = Now,
+                    Type = SyncActionType.CopyNew, Reason = ActionReason.MissingRight
+                }]
+            },
+            Metadata = new JobMetadata
+            {
+                RunId = request.RunId!, CreatedAt = Now, Status = JobStatus.Running, InterruptedAt = proof.CreatedAt.AddMinutes(1),
+                ExecutionDispatchProof = new JobExecutionDispatchProof
+                {
+                    ProofId = "test", CreatedAt = Now, PlanRevision = "test", PlanSafetyProofSatisfied = true,
+                    DestinationSpaceProofSatisfied = true, EndpointOperationIds = [request.OperationId.Value, receiver.Value]
+                }
+            }
+        };
+        var roots = EndpointJobRootMap.FromDictionary(new Dictionary<string, string>
+        {
+            ["firebird"] = JobsRoot, ["aegis"] = JobsRoot
+        });
+        var reconciliation = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now.AddHours(25)), roots);
+        var outcome = await reconciliation.ReconcileAsync(job, JobsRoot, TestContext.Current.CancellationToken);
+        Assert.Null(outcome.DisputedEvidence);
+        Assert.False(outcome.Resumed);
+        var report = await new ReportBuilder(new FakeClock(Now)).BuildAsync(job, TestContext.Current.CancellationToken);
+        Assert.Equal(1, report.Summary.Finalized);
+        Assert.Equal(proof.Checksum, Assert.Single(report.Actions).ActualChecksum);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(24)]
+    public async Task RecoveredWorkingRequestWithoutCheckpointRetainsOriginalDeadline(int hours)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-legacy");
+        var item = draft.Items![0] with
+        {
+            SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-input", "act-0001")
+        };
+        var request = Sign(draft with { Items = [item], RecoveryHours = hours });
+        var working = WorkingPath(request.OperationId.Value);
+        fs.AddFile(working, "{}"u8.ToArray(), Now);
+        artifacts.Requests[working] = request;
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        var clock = new BatchClock { UtcNow = Now.AddHours(23) };
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var hash = new FakeHashCalculator(item.ExpectedChecksum!);
+        var service = BuildService(fs, artifacts, hash, clock: clock);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        if (hours > 0)
+        {
+            var parked = await service.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+            Assert.Equal(EndpointOperationStatus.Running, parked?.Status);
+            clock.UtcNow = Now.AddHours(24);
+        }
+        await artifacts.WriteSourceProofAsync(SourceProofFor(request, item, item.ExpectedChecksum!), item.SourceProofPath!);
+        var outcome = await service.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Empty(hash.RequestedPaths);
+        Assert.False(fs.HasFile(item.DestinationPath!));
+    }
+
+    [Fact]
+    public async Task ReplayedSourceProofCannotExtendAnInterruption()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore { FailNextSuccessWrite = true };
+        var request = Sign(SourceBatchRequest("op-proof-crash"));
+        fs.AddFile(@"C:\Left\a.bin", "alpha"u8.ToArray(), Now);
+        fs.AddFile(@"C:\Left\b.bin", "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        async Task<ProcessOutcome?> Restart(int hours)
+        {
+            var clock = new FakeClock(Now.AddHours(hours));
+            await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+            return await BuildService(fs, artifacts, clock: clock)
+                .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        }
+
+        Assert.Equal(EndpointOperationStatus.Running, (await Restart(0))?.Status);
+        var proof = Assert.Single(artifacts.SourceProofs).Value;
+        fs.BeforeCopyAsync = _ => throw new OperationCanceledException();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Restart(23));
+        fs.BeforeCopyAsync = null;
+        Assert.Equal(EndpointOperationStatus.Rejected, (await Restart(24))?.Status);
+        Assert.False(fs.HasFile(request.Items![1].StagedPayloadPath!));
+        Assert.Equal(proof.CreatedAt, artifacts.ItemStates.Values.Single(s => s.ActionId == proof.ActionId).PerformedAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MirrorPolicyDenialReleasesLaunch(bool source)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var service = BuildService(fs, artifacts);
+        var draft = SourceBatchRequest("op-mirror");
+        var request = Sign(draft with
+        {
+            OperationId = source ? EndpointMirrorOperations.SourceFor("run-1") : EndpointMirrorOperations.DestinationFor("run-1"),
+            OperationKind = source ? EndpointOperationKind.MirrorSourceCheck : EndpointOperationKind.MirrorDestinationApply,
+            EndpointId = source ? draft.EndpointId : _endpointId,
+            RootPath = source ? @"C:\Denied" : JobsRoot,
+            Items = [new EndpointWorkItem
+            {
+                ActionId = "act-0001", RelativePath = "dir", SourceSide = EndpointSide.Left,
+                DestinationSide = EndpointSide.Right, MirrorAction = SyncActionType.CreateDirectory
+            }]
+        });
+        Queue(artifacts, fs, request);
+        var outcome = await service.ProcessOneAsync(JobsRoot, request.EndpointId, new PathAllowlist([@"H:\EndpointJobs"]));
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Equal(EndpointFailureKind.PathPolicyRejected, artifacts.ResultAt(
+            EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, request.OperationId.Value)).FailureKind);
+        var next = Sign((source ? SourceBatchRequest("op-next") : DestinationBatchRequest("op-next")) with { RunId = "run-2" });
+        Queue(artifacts, fs, next);
+        Assert.NotNull(await service.ProcessOneAsync(JobsRoot, next.EndpointId, UnrestrictedEndpointPathPolicy.Instance));
+    }
+
+    [Fact]
+    public async Task ThreeSeparateEighteenHourInterruptionsAllowGenuineProgress()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = SourceBatchRequest("op-multiple");
+        var items = Enumerable.Range(1, 3).Select(i => draft.Items![0] with
+        {
+            ActionId = $"act-{i:0000}", RelativePath = $"{i}.bin", SourcePath = $@"C:\Left\{i}.bin",
+            StagedPayloadPath = $@"H:\.AegisSyncStaging\{i}.bin", DestinationPath = $@"H:\Right\{i}.bin"
+        }).ToArray();
+        var request = Sign(draft with { Items = items });
+        foreach (var item in items)
+            fs.AddFile(item.SourcePath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        for (var restart = 0; restart <= 3; restart++)
+        {
+            var clock = new FakeClock(Now.AddHours(restart * 18));
+            await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+            var endpoint = BuildService(fs, artifacts, new FakeHashCalculator("abc"), clock: clock);
+            var remaining = restart == 0 ? 0 : 1;
+            fs.BeforeCopyAsync = _ => remaining-- > 0 ? Task.CompletedTask : throw new OperationCanceledException();
+            Task<ProcessOutcome?> Run() => endpoint.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+            if (restart < 3)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(Run);
+            else
+                Assert.Equal(EndpointOperationStatus.Succeeded, (await Run())?.Status);
+            Assert.Equal(restart, items.Count(item => fs.HasFile(item.StagedPayloadPath!)));
+        }
+    }
+
+    [Fact]
+    public async Task ContinuousEndpointWorkOutlivesRecoveryLimit()
+    {
+        var clock = new BatchClock();
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(SourceBatchRequest("op-long"));
+        foreach (var item in request.Items!)
+            fs.AddFile(item.SourcePath!, item.RelativePath == "a.bin" ? "alpha"u8.ToArray() : "beta"u8.ToArray(), Now);
+        fs.BeforeCopyAsync = _ =>
+        {
+            clock.UtcNow = clock.UtcNow.AddDays(2);
+            return Task.CompletedTask;
+        };
+        Queue(artifacts, fs, request);
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"), clock: clock);
+        var outcome = await service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        Assert.Equal(2, fs.CopyWithHashCallCount);
+    }
+
+    [Fact]
+    public async Task RemoteClockAheadDoesNotRejectOrExtendLocalRecovery()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = SourceBatchRequest("op-clock");
+        var request = Sign(draft with { Items = [draft.Items![0]], RequestedAt = Now.AddHours(1) });
+        Queue(artifacts, fs, request);
+        fs.AddFile(request.Items![0].SourcePath!, "alpha"u8.ToArray(), Now);
+        fs.BeforeCopyAsync = _ => throw new OperationCanceledException();
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            BuildService(fs, artifacts).ProcessOneAsync(JobsRoot, request.EndpointId, policy));
+        var clock = new FakeClock(Now.AddHours(24));
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var outcome = await BuildService(fs, artifacts, clock: clock).ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task OfflineRestartHonorsOriginalCheckpointAcrossFailedAttempts(int ticks)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = SourceBatchRequest("op-crash");
+        var item = draft.Items![0];
+        var request = Sign(draft with { Items = [item] });
+        Queue(artifacts, fs, request);
+        fs.AddFile(item.SourcePath!, "alpha"u8.ToArray(), Now);
+        var copies = 0;
+        fs.BeforeCopyAsync = _ =>
+        {
+            copies++;
+            throw new OperationCanceledException();
+        };
+        async Task<ProcessOutcome?> Restart(DateTimeOffset now)
+        {
+            var clock = new FakeClock(now);
+            await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+            return await BuildService(fs, artifacts, new FakeHashCalculator("abc"), clock: clock)
+                .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Restart(Now));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Restart(Now.AddHours(23)));
+        fs.BeforeCopyAsync = _ => { copies++; return Task.CompletedTask; };
+        var outcome = await Restart(Now.AddHours(24).AddTicks(ticks));
+        Assert.Equal(ticks < 0 ? EndpointOperationStatus.Succeeded : EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Equal(ticks < 0 ? 3 : 2, copies);
+        Assert.Equal(ticks < 0, fs.HasFile(item.StagedPayloadPath!));
+    }
+
+    [Fact]
+    public async Task ParkedRecoveryCannotAcceptLateSourceProofInTheSameProcess()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-parked");
+        var item = draft.Items![0] with
+        {
+            SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-input", "act-0001")
+        };
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        Assert.Equal(EndpointOperationStatus.Running, (await BuildService(fs, artifacts).ProcessOneAsync(
+            JobsRoot, request.EndpointId, policy))?.Status);
+        var clock = new BatchClock { UtcNow = Now.AddHours(23) };
+        var hash = new FakeHashCalculator("abc");
+        var resumed = BuildService(fs, artifacts, hash, clock: clock);
+        Assert.Equal(EndpointOperationStatus.Running, (await resumed.ProcessOneAsync(JobsRoot, request.EndpointId, policy))?.Status);
+        clock.UtcNow = Now.AddHours(24);
+        await artifacts.WriteSourceProofAsync(SourceProofFor(request, item, "abc"), item.SourceProofPath!);
+        var outcome = await resumed.ProcessOneAsync(JobsRoot, request.EndpointId, policy);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Empty(hash.RequestedPaths);
+        Assert.False(fs.HasFile(item.DestinationPath!));
+    }
+
+    [Theory]
+    [InlineData("malformed")]
+    [InlineData("identity")]
+    [InlineData("trust")]
+    public async Task RejectionOfParkedWorkReleasesItsLaunch(string fault)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-parked");
+        var request = Sign(draft with { Items = [draft.Items![0] with
+        {
+            SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-input", "act-0001")
+        }] });
+        Queue(artifacts, fs, request);
+        var service = BuildService(fs, artifacts);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        Assert.Equal(EndpointOperationStatus.Running, (await service.ProcessOneAsync(JobsRoot, _endpointId, policy))?.Status);
+        var path = Path.Combine(EndpointJobLayout.Working(JobsRoot), EndpointJobLayout.EndpointWorkRequestFileName("op-parked"));
+        if (fault == "malformed")
+            artifacts.ThrowOnRead.Add(path);
+        else
+            artifacts.Requests[path] = fault == "trust" ? request with { Authorization = null } :
+                request with { OperationId = EndpointOperationId.Parse("op-another") };
+        var rejected = await service.ProcessOneAsync(JobsRoot, _endpointId, policy);
+        Assert.True(rejected?.Status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected);
+        Queue(artifacts, fs, Sign(PreparationRequest("op-next") with
+        {
+            RunId = "run-2", AllowMissingAsEmpty = true, RootPath = @"H:\Missing"
+        }));
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await service.ProcessOneAsync(JobsRoot, _endpointId, policy))?.Status);
+    }
+
+    [Theory]
+    [InlineData("move")]
+    [InlineData("move", true)]
+    [InlineData("denied", true)]
+    [InlineData("denied", false)]
+    [InlineData("admit")]
+    [InlineData("release")]
+    public async Task TerminalMoveRetryReleasesLaunchWithoutAnotherRestart(string fault, bool source = false)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = source ? SourceBatchRequest("op-retry-move") : DestinationBatchRequest("op-retry-move");
+        var item = draft.Items![0];
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(source ? item.SourcePath! : item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        var hash = new FakeHashCalculator("abc");
+        var clock = new BatchClock { UtcNow = Now };
+        var service = BuildService(fs, artifacts, hash, clock: clock);
+        var failures = 0;
+        fs.BeforeMove = (_, target) =>
+        {
+            if (fault is "move" or "denied" && target.Contains(@"\completed\op-retry-move\", StringComparison.OrdinalIgnoreCase) && failures < 2)
+            {
+                failures++;
+                if (fault == "denied")
+                    throw new UnauthorizedAccessException("Terminal request move was blocked.");
+                throw new IOException("Terminal request move was interrupted.");
+            }
+        };
+        artifacts.BeforeRunWrite = checkpoint =>
+        {
+            if (failures < 2 && (fault == "admit" && checkpoint.Claims.Any(c => c.OperationId == request.OperationId.Value) ||
+                fault == "release" && checkpoint.Claims.Length == 0))
+            {
+                failures++;
+                throw new IOException("Launch journal locked.");
+            }
+        };
+        var sibling = Sign(PreparationRequest("op-sibling") with
+        {
+            RunId = request.RunId, EndpointId = request.EndpointId, AllowMissingAsEmpty = true, RootPath = @"H:\Other"
+        });
+        Queue(artifacts, fs, sibling);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var runner = new EndpointWorkRunner(service, TimeSpan.FromMilliseconds(5), maxConcurrentWork: 2);
+        var finished = new List<ProcessOutcome>();
+        runner.OnProcessed += result =>
+        {
+            finished.Add(result);
+            if (finished.Count == 2)
+                limit.Cancel();
+        };
+        var running = runner.RunAsync(JobsRoot, request.EndpointId, policy, limit.Token);
+        while (!running.IsCompleted)
+        {
+            clock.UtcNow = clock.UtcNow.AddSeconds(2);
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+        await running;
+        Assert.Equal(2, failures);
+        Assert.Equal(2, finished.Count);
+        Assert.All(finished, result => Assert.Equal(EndpointOperationStatus.Succeeded, result.Status));
+        Assert.False(artifacts.ResultExists(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, request.OperationId.Value)));
+        if (source)
+            Assert.Equal(1, fs.CopyWithHashCallCount);
+        else
+            Assert.Single(hash.RequestedPaths);
+        var next = Sign(PreparationRequest("op-next") with
+        {
+            RunId = "run-2", EndpointId = request.EndpointId, AllowMissingAsEmpty = true, RootPath = @"H:\Missing"
+        });
+        Queue(artifacts, fs, next);
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await service.ProcessOneAsync(JobsRoot, request.EndpointId, policy))?.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DestinationWaitsForConsistentSourceFailure(bool both)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest("op-disputed");
+        var item = draft.Items![0] with
+        {
+            SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-input", "act-0001")
+        };
+        var request = Sign(draft with { Items = [item] });
+        var result = new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("op-input"), EndpointId = request.SourceEndpointId!,
+            Status = EndpointOperationStatus.Failed, CompletedAt = Now
+        };
+        var completed = EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-input");
+        var failed = EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-input");
+        artifacts.Results[completed] = both ? result with { Status = EndpointOperationStatus.Succeeded } : result;
+        if (both) artifacts.Results[failed] = result;
+        Queue(artifacts, fs, request);
+        var service = BuildService(fs, artifacts);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        Assert.Equal(EndpointOperationStatus.Running, (await service.ProcessOneAsync(JobsRoot, _endpointId, policy))?.Status);
+        Assert.Equal(EndpointWorkItemStatus.WaitingForSourceProof, Assert.Single(artifacts.ItemStates.Values).Status);
+        artifacts.Results.Remove(completed);
+        artifacts.Results[failed] = result;
+        Assert.Equal(EndpointOperationStatus.Failed, (await service.ProcessOneAsync(JobsRoot, _endpointId, policy))?.Status);
+    }
+
     [Fact]
     public async Task ProcessOneAsync_DestinationBatchWaitsForMissingSourceProofWithoutFailureAttempt()
     {
@@ -1297,7 +1930,16 @@ public sealed class EndpointWorkServiceTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
-    public async Task OperatorControl_StopsActiveEndpointIoAndIsRetainedAcrossRestart(bool source, bool cancel)
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false, "earlyResume")]
+    [InlineData(true, false, false, "earlyCancel")]
+    [InlineData(true, false, false, "busyAck")]
+    [InlineData(true, false, false, "missedResume")]
+    [InlineData(true, false, false, "shortGap")]
+    [InlineData(true, false, false, "legacyGap")]
+    public async Task OperatorControl_StopsActiveEndpointIoAndIsRetainedAcrossRestart(
+        bool source, bool cancel, bool offlineAfterResume = false, string? race = null)
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
@@ -1316,7 +1958,7 @@ public sealed class EndpointWorkServiceTests
             fs.BeforeCopyAsync = WaitInsideIo;
         fs.AddFile(source ? item.SourcePath! : item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
 
-        void PublishControl(JobControlMode mode, long revision)
+        void PublishControl(JobControlMode mode, long revision, int? hours = null)
         {
             var path = EndpointJobLayout.ControlRequestPath(JobsRoot, request.OperationId.Value);
             artifacts.Requests[path] = Sign(new EndpointWorkRequest
@@ -1329,26 +1971,66 @@ public sealed class EndpointWorkServiceTests
                 OperationKind = EndpointOperationKind.CancelOperation,
                 ControlMode = mode,
                 ControlRevision = revision,
-                RequestedAt = Now
+                Pauses = revision == 4 && race != "legacyGap"
+                    ? [new(Now, Now.AddHours(race == "shortGap" ? 20 : 1)), new(Now.AddHours(26), Now.AddHours(27))]
+                    : null,
+                RequestedAt = hours.HasValue ? Now.AddHours(hours.Value) : revision == 2 && race is not null ? Now.AddSeconds(1)
+                    : mode == JobControlMode.Resume ? Now.AddDays(offlineAfterResume ? 1 : 3) : Now
             });
             fs.AddFile(path, [], Now);
         }
 
         Queue(artifacts, fs, request);
         var controlledHash = source ? new FakeHashCalculator("abc") : (IHashCalculator)new BlockingHash(WaitInsideIo);
-        var service = BuildService(fs, artifacts, controlledHash);
+        var clock = new BatchClock { UtcNow = Now };
+        var service = BuildService(fs, artifacts, controlledHash, clock: clock);
         var active = service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token);
         await enteredIo.Task.WaitAsync(limit.Token);
+        if (race is not null)
+            clock.UtcNow = Now.AddSeconds(5);
+        if (race == "busyAck")
+            artifacts.BeforeWriteResult = result =>
+            {
+                if (result.OperationId != EndpointJobLayout.ControlTicket(request.OperationId, 1))
+                    return;
+                artifacts.BeforeWriteResult = null;
+                throw new IOException("Pause acknowledgement is temporarily locked.");
+            };
         PublishControl(cancel ? JobControlMode.Cancel : JobControlMode.Pause, 1);
         var outcome = await active.WaitAsync(limit.Token);
         var ticket = EndpointJobLayout.ControlTicket(request.OperationId, 1);
+        if (race is "missedResume" or "shortGap" or "legacyGap")
+        {
+            fs.BeforeCopyAsync = null;
+            var eligible = race == "shortGap";
+            PublishControl(JobControlMode.Resume, 2, eligible ? 20 : 1);
+            PublishControl(JobControlMode.Pause, 3, 26);
+            PublishControl(JobControlMode.Resume, 4, 27);
+            var endpoint = BuildService(fs, artifacts, clock: new FakeClock(Now.AddHours(27)));
+            Assert.Equal(eligible ? EndpointOperationStatus.Succeeded : EndpointOperationStatus.Rejected, (await endpoint.ProcessOneAsync(
+                JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token))?.Status);
+            Assert.Equal(eligible, fs.FileExists(item.StagedPayloadPath!));
+            return;
+        }
+        if (race is not null)
+        {
+            fs.BeforeCopyAsync = null;
+            var mode = race == "earlyCancel" ? JobControlMode.Cancel : JobControlMode.Resume;
+            PublishControl(mode, 2);
+            clock.UtcNow = Now.AddSeconds(10);
+            var next = await service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token);
+            Assert.Equal(mode == JobControlMode.Cancel ? EndpointOperationStatus.Cancelled : EndpointOperationStatus.Succeeded,
+                next?.Status);
+            Assert.Equal(mode == JobControlMode.Resume, fs.FileExists(item.StagedPayloadPath!));
+            return;
+        }
         Assert.Equal(EndpointOperationStatus.Succeeded,
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, ticket.Value)).Status);
         Assert.False(fs.FileExists(item.DestinationPath!));
         Assert.False(fs.FileExists(item.StagedPayloadPath!) && source);
 
         fs.BeforeCopyAsync = null;
-        var restarted = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+        var restarted = BuildService(fs, artifacts, new FakeHashCalculator("abc"), clock: new FakeClock(Now.AddDays(3)));
         Assert.Null(await restarted.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token));
         if (cancel)
         {
@@ -1358,6 +2040,13 @@ public sealed class EndpointWorkServiceTests
 
         Assert.Equal(EndpointOperationStatus.Running, outcome?.Status);
         PublishControl(JobControlMode.Resume, 2);
+        if (offlineAfterResume)
+        {
+            Assert.Equal(EndpointOperationStatus.Rejected, (await restarted.ProcessOneAsync(
+                JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token))?.Status);
+            Assert.False(fs.FileExists(source ? item.StagedPayloadPath! : item.DestinationPath!));
+            return;
+        }
         Assert.Equal(EndpointOperationStatus.Succeeded, (await restarted.ProcessOneAsync(
             JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token))?.Status);
         Assert.Equal("alpha"u8.ToArray(), fs.GetContent(source ? item.StagedPayloadPath! : item.DestinationPath!));
@@ -1472,6 +2161,28 @@ public sealed class EndpointWorkServiceTests
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(
                 JobsRoot,
                 "op-dest-artifact-cancel")).Status);
+    }
+
+    [Fact]
+    public async Task ExpiredScanPublishesOneFailureAndReleasesNextLaunch()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(PreparationRequest("op-expired-scan"));
+        var journal = Path.Combine(EndpointJobLayout.Working(JobsRoot), "op-expired-scan.scan-locks.json");
+        await artifacts.SaveLocksAsync(journal, [new("locked.bin", Now.AddMinutes(-11), "locked.bin")], CancellationToken.None);
+        Queue(artifacts, fs, request);
+        var runner = BuildService(fs, artifacts);
+        Task<ProcessOutcome?> Run() => runner.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(EndpointOperationStatus.Failed, (await Run())?.Status);
+        var failure = Assert.Single(artifacts.Results).Value;
+        Assert.Equal(EndpointOperationStatus.Failed, failure.Status);
+        Assert.Contains("locked.bin", failure.Message);
+        Queue(artifacts, fs, Sign(PreparationRequest("op-next-scan")));
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await Run())?.Status);
+        Assert.Null(await Run());
+        Assert.Single(artifacts.Results.Values, result => result.Status == EndpointOperationStatus.Failed);
     }
 
     [Fact]
@@ -1637,11 +2348,13 @@ public sealed class EndpointWorkServiceTests
         };
         Queue(artifacts, fs, Sign(PreparationRequest("op-prep-1") with
         {
+            RunId = "shared-preparation",
             AllowMissingAsEmpty = true,
             RootPath = @"H:\Missing1"
         }));
         Queue(artifacts, fs, Sign(PreparationRequest("op-prep-2") with
         {
+            RunId = "shared-preparation",
             AllowMissingAsEmpty = true,
             RootPath = @"H:\Missing2"
         }));
@@ -1847,6 +2560,36 @@ public sealed class EndpointWorkServiceTests
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-duplicate-recovery"));
         Assert.Equal(EndpointOperationStatus.Failed, result.Status);
         Assert.Contains("duplicate", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("foreign")]
+    [InlineData("wrong-folder")]
+    [InlineData("both")]
+    public async Task RecoveryKeepsClaimWhenCessationEvidenceIsAmbiguous(string issue)
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(DestinationRequest("op-uncertain"));
+        var id = request.OperationId.Value;
+        artifacts.Requests[WorkingPath(id)] = request;
+        fs.AddFile(WorkingPath(id), "{}"u8.ToArray(), Now);
+        var result = new EndpointWorkResult
+        {
+            OperationId = issue == "foreign" ? EndpointOperationId.Parse("op-foreign") : request.OperationId,
+            EndpointId = request.EndpointId,
+            Status = issue == "wrong-folder" ? EndpointOperationStatus.Failed : EndpointOperationStatus.Succeeded,
+            CompletedAt = Now
+        };
+        artifacts.Results[EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, id)] = result;
+        if (issue == "both")
+            artifacts.Results[EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, id)] =
+                result with { Status = EndpointOperationStatus.Failed };
+
+        var recovery = new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now));
+        await Assert.ThrowsAsync<InvalidDataException>(() => recovery.RecoverAsync(JobsRoot, request.EndpointId));
+        Assert.True(fs.HasFile(WorkingPath(id)));
+        Assert.False(fs.HasFile(IncomingPath(id)));
     }
 
     [Fact]
@@ -2192,6 +2935,17 @@ public sealed class EndpointWorkServiceTests
     // Provides a controllable endpoint work artifact store so the test can exercise its caller in isolation.
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
+        private readonly Dictionary<string, EndpointRunCheckpoint> _checkpoints = new(StringComparer.OrdinalIgnoreCase);
+        public Action<EndpointRunCheckpoint>? BeforeRunWrite { get; set; }
+        public Task<EndpointRunCheckpoint?> ReadRunAsync(string path, CancellationToken ct) =>
+            Task.FromResult(_checkpoints.GetValueOrDefault(path));
+        public Task WriteRunAsync(string path, EndpointRunCheckpoint checkpoint, CancellationToken ct)
+        {
+            BeforeRunWrite?.Invoke(checkpoint);
+            _checkpoints[path] = checkpoint;
+            return Task.CompletedTask;
+        }
+
         private readonly Dictionary<string, EndpointFileLock[]> _locks = [];
         public Task<EndpointFileLock[]> ReadLocksAsync(string path, CancellationToken ct) =>
             Task.FromResult(_locks.GetValueOrDefault(path) ?? []);
@@ -2204,6 +2958,7 @@ public sealed class EndpointWorkServiceTests
         public Dictionary<string, EndpointFinalizationIntent> FinalizationIntents { get; } = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, EndpointRecoveredClaim> _recoveredClaims = new(StringComparer.OrdinalIgnoreCase);
         public Action<EndpointWorkResult>? AfterWriteResult { get; set; }
+        public Action<EndpointWorkResult>? BeforeWriteResult { get; set; }
 
         public Task WriteRecoveredClaimAsync(EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken)
         {
@@ -2320,6 +3075,7 @@ public sealed class EndpointWorkServiceTests
 
         public Task WriteResultAsync(EndpointWorkResult result, string path, CancellationToken cancellationToken = default)
         {
+            BeforeWriteResult?.Invoke(result);
             lock (_gate)
             {
                 Results[path] = result;
@@ -2344,6 +3100,8 @@ public sealed class EndpointWorkServiceTests
             }
         }
 
+        public bool? InterruptPreservation { get; set; }
+
         public Task WriteItemStateAsync(
             EndpointWorkItemState state,
             string path,
@@ -2351,6 +3109,14 @@ public sealed class EndpointWorkServiceTests
         {
             lock (_gate)
             {
+                if (state.Status == EndpointWorkItemStatus.DestinationVerificationFailed &&
+                    InterruptPreservation == state.FailedPayloadSettled)
+                {
+                    InterruptPreservation = null;
+                    if (!state.FailedPayloadSettled)
+                        ItemStates[path] = state;
+                    throw new OperationCanceledException("Interrupt before or after preservation.");
+                }
                 if (state.Status == EndpointWorkItemStatus.Succeeded && FailNextSuccessWrite)
                 {
                     FailNextSuccessWrite = false;

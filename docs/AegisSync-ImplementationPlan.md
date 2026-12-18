@@ -233,7 +233,22 @@ Work:
   artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;
 - add acceptance tests for command parsing, output shape, and non-destructive benchmark behavior.
 
+## Job scheduling decision · pending implementation
+
+The current release target allows only one active job per Orchestrator and one active job
+per endpoint. Separate endpoints do not allow a second job on the same Orchestrator.
+An active preparation or Review session also blocks a competing start until it finishes
+or the Orchestrator establishes abandonment. Log confirmed abandonment and clean up only
+the session's unreferenced temporary files. Protect outstanding endpoint work separately.
+Independent files within the same job may continue while a file is locked.
+See the [whole-solution remediation plan](../.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md).
+
 ## Backlog
+
+- Allow several jobs to use the same endpoint concurrently. Define safe ownership,
+  resource limits and restart behavior before relaxing endpoint exclusivity.
+- Allow one Orchestrator to run several jobs concurrently, including jobs using distinct
+  endpoints. Define scheduling, admission and recovery before relaxing Orchestrator exclusivity.
 
 - Add two right-click actions for files in the Review pane, using the side clicked (left or right).
   - **Open file** opens the file in its default application.

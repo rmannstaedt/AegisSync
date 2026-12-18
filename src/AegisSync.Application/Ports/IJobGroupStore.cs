@@ -55,7 +55,10 @@ public sealed record JobGroupChildRecord(
     string PlanRevision,
     string? SafetyAssessmentRevision,
     QueuedJobProgress? QueuedProgress = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null)
+{
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+}
 
 // Carries approved work totals before a child job has published its own progress.
 public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryKey? HistoryKey)

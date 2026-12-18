@@ -32,16 +32,13 @@ public class OrchestratorJobReconciliationService
     {
         if (job.ExecutionDispatchProof is not { } proof)
             return;
-        foreach (var id in proof.EndpointOperationIds)
+        foreach (var route in EndpointDispatchRoutes.For(job.RunId, proof))
         {
-            var operation = EndpointOperationId.Parse(id);
+            var operation = EndpointOperationId.Parse(route.OperationId);
             if (operation == EndpointCopyBatchOperations.SourceFor(job.RunId) ||
                 operation == EndpointCopyBatchOperations.DestinationFor(job.RunId))
                 continue;
-            var route = proof.EndpointRoutes.FirstOrDefault(row => row.OperationId == id);
-            var endpoint = route is not null ? EndpointIdentity.Parse(route.EndpointId) :
-                ManagedEndpointRoles.ForSide(operation == EndpointMirrorOperations.SourceFor(job.RunId)
-                    ? proof.SourceSide : proof.SourceSide.Opposite());
+            var endpoint = EndpointIdentity.Parse(route.EndpointId);
             var locations = RootsFor(endpoint, roots);
             if (HasTerminalArtifact(operation, locations))
             {
@@ -50,7 +47,7 @@ public class OrchestratorJobReconciliationService
             }
             foreach (var root in locations.Where(CanReadRoot))
             {
-                var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(id));
+                var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(route.OperationId));
                 try
                 {
                     var progress = await _artifacts.ReadProgressAsync(path, ct);
@@ -60,7 +57,7 @@ public class OrchestratorJobReconciliationService
                         break;
                     }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // A missing progress sample says nothing about the durable outcome.
                 }
@@ -103,8 +100,9 @@ public class OrchestratorJobReconciliationService
                 {
                     progress = await _artifacts.ReadProgressAsync(path, ct);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    // Telemetry never proves that an endpoint has stopped.
                     continue;
                 }
 
@@ -187,93 +185,61 @@ public class OrchestratorJobReconciliationService
 
         var currentStates = cachedStates ?? await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
-        var batchResults = new Dictionary<(string Root, EndpointOperationId OperationId, bool Failed),
-            IReadOnlyDictionary<string, EndpointActionEvidence>>();
-        var recoveredDirections = new Dictionary<EndpointSide, bool>();
-
-        var synthesized = 0;
-
+        var terminal = new Dictionary<EndpointOperationId, EndpointWorkResultArtifact>();
+        if (await ReadTerminalEvidenceAsync(job, roots, terminal, stateByActionId, cachedStates is not null, cancellationToken) is { } dispute)
+            return new(0, DisputedEvidence: dispute);
+        // Resolve both sides before projecting any transitions. A file outcome may be durable
+        // before its batch is published, even for an action the journal already finalized.
+        var transitions = new List<CopyTransition>();
         foreach (var action in job.Plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy))
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            if (!stateByActionId.TryGetValue(action.ActionId, out var current))
-                current = new ActionCurrentState { ActionId = action.ActionId, State = ActionState.Approved };
-
-            if (ActionStates.IsTerminal(current.State))
+            var current = stateByActionId.GetValueOrDefault(action.ActionId)?.State ?? ActionState.Approved;
+            var side = TwoWayOperations.SourceFor(job.Plan, action);
+            var source = await ReadSideAsync(EndpointActionEvidenceStage.Source);
+            var receiver = await ReadSideAsync(EndpointActionEvidenceStage.Destination);
+            var sent = source is null ? null : TargetStateForSourceEvidence(source);
+            var received = receiver is null ? null : TargetStateForDestinationEvidence(receiver);
+            if (ConflictingOutcomes(current, sent, received))
+                return new(0, DisputedEvidence: $"Conflicting endpoint or journal results for action {action.ActionId}.");
+            if (ActionStates.IsTerminal(current))
                 continue;
+            if (receiver is not null && received is { } destinationState)
+                transitions.Add(new(action.ActionId, current, destinationState, receiver, side));
+            else if (source is not null && sent is { } sourceState)
+                transitions.Add(new(action.ActionId, current, sourceState, source, side));
 
-            var sourceSide = TwoWayOperations.SourceFor(job.Plan, action);
-            var sourceBatchOperationId = CopyOperation(job, sourceSide, onSource: true);
-            var destinationBatchOperationId = CopyOperation(job, sourceSide, onSource: false);
-            var destinationEvidence = destinationBatchOperationId is null
-                ? null
-                : await FindBatchEvidenceAsync(
-                    roots,
-                    destinationBatchOperationId,
-                    job,
-                    action,
-                    EndpointActionEvidenceStage.Destination,
-                    batchResults,
-                    cancellationToken);
-            var destinationTarget = destinationEvidence is null
-                ? null
-                : TargetStateForDestinationEvidence(destinationEvidence);
+            Task<EndpointActionEvidence?> ReadSideAsync(EndpointActionEvidenceStage stage) =>
+                CopyOperation(job, side, stage == EndpointActionEvidenceStage.Source) is { } operation
+                    ? FindBatchEvidenceAsync(roots, operation, job, action, stage, terminal, cancellationToken)
+                    : Task.FromResult<EndpointActionEvidence?>(null);
+        }
 
-            if (destinationEvidence is not null && destinationTarget is not null)
-            {
-                if (destinationTarget == ActionState.Finalized && !recoveredDirections.ContainsKey(sourceSide))
-                {
-                    // Reconciliation runs during normal execution too. Read restart evidence once per batch.
-                    recoveredDirections[sourceSide] = job.Metadata.OrchestratorExecutionInterrupted ||
-                        await WasCopyBatchRecoveredAsync(job, sourceSide, roots, cancellationToken);
-                }
-
-                synthesized += await AppendTransitionPathAsync(
-                    job,
-                    action.ActionId,
-                    current.State,
-                    destinationTarget.Value,
-                    destinationEvidence,
-                    cancellationToken,
-                    recoveredDirections.GetValueOrDefault(sourceSide), sourceSide);
-                continue;
-            }
-
-            var sourceEvidence = sourceBatchOperationId is null
-                ? null
-                : await FindBatchEvidenceAsync(
-                    roots,
-                    sourceBatchOperationId,
-                    job,
-                    action,
-                    EndpointActionEvidenceStage.Source,
-                    batchResults,
-                    cancellationToken);
-            var sourceTarget = sourceEvidence is null
-                ? null
-                : TargetStateForSourceEvidence(sourceEvidence);
-
-            if (sourceEvidence is not null && sourceTarget is not null)
-            {
-                synthesized += await AppendTransitionPathAsync(
-                    job,
-                    action.ActionId,
-                    current.State,
-                    sourceTarget.Value,
-                    sourceEvidence,
-                    cancellationToken, sourceSide: sourceSide);
-                continue;
-            }
-
+        var recoveredDirections = new Dictionary<EndpointSide, bool>();
+        var synthesized = 0;
+        var resumed = false;
+        foreach (var step in transitions)
+        {
+            if (step.Target == ActionState.Finalized && !recoveredDirections.ContainsKey(step.Side))
+                recoveredDirections[step.Side] = job.Metadata.OrchestratorExecutionInterrupted ||
+                    await WasCopyBatchRecoveredAsync(job, step.Side, roots, cancellationToken);
+            var added = await AppendTransitionPathAsync(job, step.ActionId, step.Current, step.Target, step.Evidence,
+                cancellationToken, recoveredDirections.GetValueOrDefault(step.Side), step.Side);
+            synthesized += added;
+            resumed |= added > 0 && step.Target is ActionState.Finalized or ActionState.CopiedToStaging &&
+                IsFreshProgress(job.Metadata, step.Evidence.PerformedAt);
         }
 
         foreach (var group in job.Plan.Actions.Where(MirrorActions.IsApproved)
                      .GroupBy(action => (Side: TwoWayOperations.SourceFor(job.Plan, action),
                          Creates: job.Plan.SyncMode == SyncMode.TwoWay && action.Type == SyncActionType.CreateDirectory)))
-            synthesized += await ReconcileMirrorAsync(job, roots, stateByActionId, group.Key.Side, group.Key.Creates,
-                group.ToArray(), cancellationToken);
-        return new ReconciliationOutcome(synthesized);
+        {
+            var mirror = await ReconcileMirrorAsync(job, stateByActionId, group.Key.Side, group.Key.Creates,
+                group.ToArray(), terminal, cancellationToken);
+            synthesized += mirror.SynthesizedEventCount;
+            resumed |= mirror.Resumed;
+        }
+        return new ReconciliationOutcome(synthesized, resumed);
     }
 
     private async Task<bool> WasCopyBatchRecoveredAsync(JobHandle job, EndpointSide side, IReadOnlyList<string> endpointJobRoots,
@@ -299,59 +265,62 @@ public class OrchestratorJobReconciliationService
         return false;
     }
 
-    private async Task<int> ReconcileMirrorAsync(JobHandle job, IReadOnlyList<string> endpointJobRoots,
+    private async Task<ReconciliationOutcome> ReconcileMirrorAsync(JobHandle job,
         IReadOnlyDictionary<string, ActionCurrentState> states, EndpointSide sourceSide, bool creates,
-        IReadOnlyList<SyncAction> actions, CancellationToken cancellationToken)
+        IReadOnlyList<SyncAction> actions,
+        IReadOnlyDictionary<EndpointOperationId, EndpointWorkResultArtifact> terminal, CancellationToken cancellationToken)
     {
         var operation = job.Plan.SyncMode == SyncMode.TwoWay
             ? TwoWayOperations.DirectoryOrRemoval(job.RunId, sourceSide, creates, onSource: false)
             : EndpointMirrorOperations.DestinationFor(job.RunId);
         if (job.Metadata.ExecutionDispatchProof?.EndpointOperationIds.Contains(operation.Value) != true)
-            return 0;
+            return new(0);
         var approved = actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
         if (approved.Count == 0)
-            return 0;
+            return new(0);
 
         var destination = ManagedEndpointRoles.ForSide(sourceSide.Opposite());
-        foreach (var root in RootsFor(destination, endpointJobRoots).Where(CanReadRoot))
+        var artifact = terminal.GetValueOrDefault(operation);
+        if (artifact?.Result.EndpointId != destination || artifact.Result.Items is not { } items)
+            return new(0);
+
+        var count = 0;
+        var resumed = false;
+        foreach (var item in items)
         {
-            var artifact = await TryReadResultAsync(root, operation, failed: false, cancellationToken)
-                ?? await TryReadResultAsync(root, operation, failed: true, cancellationToken);
-            if (artifact?.Result.EndpointId != destination || artifact.Result.Items is not { } items)
+            if (!approved.TryGetValue(item.ActionId, out var action))
                 continue;
-
-            var count = 0;
-            foreach (var group in items.GroupBy(item => item.ActionId, StringComparer.Ordinal))
+            var state = states.GetValueOrDefault(action.ActionId)?.State ?? ActionState.Approved;
+            if (ActionStates.IsTerminal(state))
+                continue;
+            if (!string.Equals(item.RelativePath, action.RelativePath.Value, StringComparison.Ordinal))
+                continue;
+            if (item.Status == EndpointOperationStatus.Succeeded)
             {
-                if (!approved.TryGetValue(group.Key, out var action) || group.Count() != 1)
+                var target = _endpointPaths.Resolve(destination,
+                    TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, sourceSide.Opposite()), action.RelativePath));
+                if (!string.Equals(item.DestinationPath, target, StringComparison.OrdinalIgnoreCase) ||
+                    (action.Type == SyncActionType.Delete &&
+                     !MirrorActions.MatchesRemovalResult(job.Plan, action, item.ActualChecksum, item.StagedPayloadPath)))
                     continue;
-                var state = states.GetValueOrDefault(action.ActionId)?.State ?? ActionState.Approved;
-                if (ActionStates.IsTerminal(state))
-                    continue;
-                var item = group.Single();
-                if (!string.Equals(item.RelativePath, action.RelativePath.Value, StringComparison.Ordinal))
-                    continue;
-                if (item.Status == EndpointOperationStatus.Succeeded)
-                {
-                    var target = _endpointPaths.Resolve(destination,
-                        TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, sourceSide.Opposite()), action.RelativePath));
-                    if (!string.Equals(item.DestinationPath, target, StringComparison.OrdinalIgnoreCase) ||
-                        (action.Type == SyncActionType.Delete &&
-                         !MirrorActions.MatchesRemovalResult(job.Plan, action, item.ActualChecksum, item.StagedPayloadPath)))
-                        continue;
-                }
-
-                var succeeded = item.Status == EndpointOperationStatus.Succeeded;
-                await AppendAsync(job, action.ActionId, state, succeeded ? ActionState.Finalized : ActionState.Failed,
-                    item.Message ?? artifact.Result.Message ?? $"{destination.Value} recorded the mirror result.",
-                    MirrorActions.EventDetails(job.Plan, succeeded ? item.ActualChecksum : null, item.StagedPayloadPath,
-                        sourceSide: sourceSide), cancellationToken);
-                count++;
             }
-            return count;
+
+            var succeeded = item.Status == EndpointOperationStatus.Succeeded;
+            resumed |= succeeded && IsFreshProgress(job.Metadata, item.PerformedAt);
+            await AppendAsync(job, action.ActionId, state, succeeded ? ActionState.Finalized : ActionState.Failed,
+                item.Message ?? artifact.Result.Message ?? $"{destination.Value} recorded the mirror result.",
+                MirrorActions.EventDetails(job.Plan, succeeded ? item.ActualChecksum : null, item.StagedPayloadPath,
+                    sourceSide: sourceSide), cancellationToken);
+            count++;
         }
-        return 0;
+        return new(count, resumed);
+
     }
+
+    // A valid outcome can still carry an unreliable clock. It settles the action without
+    // granting a new interruption window on this Orchestrator.
+    private bool IsFreshProgress(JobMetadata job, DateTimeOffset? performedAt) =>
+        performedAt > job.InterruptedAt && performedAt <= _clock.UtcNow;
 
     private async Task<EndpointActionEvidence?> FindBatchEvidenceAsync(
         IReadOnlyList<string> endpointJobRoots,
@@ -359,8 +328,7 @@ public class OrchestratorJobReconciliationService
         JobHandle job,
         SyncAction action,
         EndpointActionEvidenceStage stage,
-        Dictionary<(string Root, EndpointOperationId OperationId, bool Failed),
-            IReadOnlyDictionary<string, EndpointActionEvidence>> batchResults,
+        IReadOnlyDictionary<EndpointOperationId, EndpointWorkResultArtifact> terminal,
         CancellationToken cancellationToken)
     {
         var isDestination = stage == EndpointActionEvidenceStage.Destination;
@@ -370,41 +338,23 @@ public class OrchestratorJobReconciliationService
         if (operationId != expectedOperation || action.ExpectedSizeBytes is not { } expectedSize)
             return null;
 
+        // The entire terminal batch was checked before projecting any actions. Only an
+        // absent row permits item-state fallback, including on an unsuccessful batch.
+        if (terminal.TryGetValue(operationId, out var artifact) && artifact.Rows.TryGetValue(action.ActionId, out var row))
+            return EndpointActionEvidence.FromResultItem(stage, artifact, row);
+
         var destination = _endpointPaths.Resolve(endpointId,
             TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, side.Opposite()), action.RelativePath));
         var algorithm = action.ExpectedChecksumAlgorithm ?? "SHA-256";
-        foreach (var root in RootsFor(endpointId, endpointJobRoots).Where(CanReadRoot))
+        foreach (var root in RootsFor(endpointId, endpointJobRoots))
         {
-            foreach (var failed in new[] { true, false })
-            {
-                var key = (root, operationId, failed);
-                if (!batchResults.TryGetValue(key, out var itemsByActionId))
-                {
-                    var artifact = await TryReadResultAsync(root, operationId, failed, cancellationToken);
-                    itemsByActionId = artifact?.Result.EndpointId == endpointId && artifact.Result.Items is { } items
-                        ? items.GroupBy(item => item.ActionId, StringComparer.Ordinal)
-                            .Where(group => group.Count() == 1)
-                            .ToDictionary(group => group.Key, group => EndpointActionEvidence.FromResultItem(stage, artifact, group.Single()),
-                                StringComparer.Ordinal)
-                        : new Dictionary<string, EndpointActionEvidence>(StringComparer.Ordinal);
-                    batchResults.Add(key, itemsByActionId);
-                }
-
-                if (itemsByActionId.TryGetValue(action.ActionId, out var itemEvidence) &&
-                    itemEvidence.ResultItem is { } item && item.RelativePath == action.RelativePath.Value &&
-                    string.Equals(destination, item.DestinationPath, StringComparison.OrdinalIgnoreCase) &&
-                    (item.Status != EndpointOperationStatus.Succeeded ||
-                     item.AttemptCount is >= 0 and < ExhaustedItemAttempts &&
-                     (isDestination
-                         ? EndpointCompletionEvidence.MatchesDestination(destination, expectedSize, action.ExpectedChecksum, algorithm,
-                             item.DestinationPath, item.FinalSizeBytes, item.ExpectedChecksum, item.ActualChecksum, item.ChecksumAlgorithm)
-                         : item.FinalSizeBytes == expectedSize)))
-                    return itemEvidence;
-            }
-
+            // A disconnected share can make existing state appear absent. Check the
+            // monitor on both sides of the read, including when it returned no row.
+            _availability?.RequireAccess(root);
             var itemStatePath = EndpointJobLayout.EndpointWorkItemStatePath(root, operationId.Value, action.ActionId);
             var state = await TryReadItemStateAsync(itemStatePath, cancellationToken);
-            if (state is null ||
+            _availability?.RequireAccess(root);
+            if (state is null || !EndpointItemEvidence.HasSettledDisposition(state) ||
                 !EndpointCompletionEvidence.MatchesIdentity(
                     state, operationId, endpointId, job.RunId, action.ActionId, action.RelativePath.Value, side) ||
                 !string.Equals(destination, state.FinalDestinationPath, StringComparison.OrdinalIgnoreCase))
@@ -526,8 +476,7 @@ public class OrchestratorJobReconciliationService
         {
             EndpointWorkItemStatus.SourceProving or EndpointWorkItemStatus.StagingPayload => ActionState.CopyingToStaging,
             EndpointWorkItemStatus.PayloadStaged or EndpointWorkItemStatus.Succeeded => ActionState.CopiedToStaging,
-            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts ||
-                itemState.LastFailureKind == EndpointFailureKind.FileLocked => ActionState.Failed,
+            EndpointWorkItemStatus.Failed when EndpointItemEvidence.IsSettledFailure(itemState) => ActionState.Failed,
             EndpointWorkItemStatus.Cancelled or EndpointWorkItemStatus.Rejected => ActionState.Failed,
             _ => null
         };
@@ -557,8 +506,7 @@ public class OrchestratorJobReconciliationService
             EndpointWorkItemStatus.DestinationFinalizing => ActionState.Finalizing,
             EndpointWorkItemStatus.Succeeded => ActionState.Finalized,
             EndpointWorkItemStatus.DestinationVerificationFailed => ActionState.DestinationVerificationFailed,
-            EndpointWorkItemStatus.Failed when itemState.AttemptCount >= ExhaustedItemAttempts ||
-                itemState.LastFailureKind == EndpointFailureKind.FileLocked => ActionState.Failed,
+            EndpointWorkItemStatus.Failed when EndpointItemEvidence.IsSettledFailure(itemState) => ActionState.Failed,
             EndpointWorkItemStatus.Cancelled or EndpointWorkItemStatus.Rejected => ActionState.Failed,
             _ => null
         };
@@ -582,37 +530,121 @@ public class OrchestratorJobReconciliationService
             Details = details
         }, ct);
 
-    private async Task<EndpointWorkResultArtifact?> TryReadResultAsync(
-        string endpointJobRoot,
-        EndpointOperationId operationId,
-        bool failed,
-        CancellationToken cancellationToken)
+    // Validate each routed result once, before projecting *any* saved row. A dispute on
+    // an already-finalized action must still stop dependent operations after a restart.
+    private async Task<string?> ReadTerminalEvidenceAsync(JobHandle job, IReadOnlyList<string> roots,
+        Dictionary<EndpointOperationId, EndpointWorkResultArtifact> results,
+        IReadOnlyDictionary<string, ActionCurrentState> states, bool partial, CancellationToken ct)
     {
-        var path = failed
-            ? EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobRoot, operationId.Value)
-            : EndpointJobLayout.CompletedEndpointWorkResultPath(endpointJobRoot, operationId.Value);
-
-        if (!_artifacts.ResultExists(path))
+        if (job.Metadata.ExecutionDispatchProof is not { } proof)
             return null;
+        var actions = job.Plan.Actions.ToDictionary(a => a.ActionId, StringComparer.Ordinal);
+        // Inspect both sides before projecting any progress. Arrival order is irrelevant.
+        var confirmedChecks = new HashSet<string>(StringComparer.Ordinal);
+        var applied = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var route in EndpointDispatchRoutes.For(job.RunId, proof))
+        {
+            var operation = EndpointOperationId.Parse(route.OperationId);
+            var endpoint = EndpointIdentity.Parse(route.EndpointId);
+            foreach (var root in RootsFor(endpoint, roots))
+            {
+                if (!CanReadRoot(root))
+                    return $"Waiting for access to endpoint {endpoint} before reconciling {operation}.";
+                try
+                {
+                    var result = await EndpointCessationEvidence.ReadAsync(_artifacts, root, operation, endpoint, ct);
+                    _availability?.RequireAccess(root);
+                    if (result is null)
+                        continue;
+                    if (!results.TryAdd(operation, new(root, operation, result)))
+                        return $"Conflicting endpoint locations for {endpoint}/{operation}.";
+                    foreach (var row in result.Items ?? [])
+                    {
+                        if (!actions.TryGetValue(row.ActionId, out var action))
+                        {
+                            if (partial)
+                                continue;
+                            return $"Conflicting endpoint action {row.ActionId} for {endpoint}/{operation}.";
+                        }
+                        if (PlanExecutionAdmission.IsApprovedCopy(action) && !MatchesCopyRow(job, operation, endpoint, action, row))
+                            return $"Conflicting endpoint evidence for {endpoint}/{operation}, action {row.ActionId}.";
+                        if (MirrorActions.IsApproved(action))
+                        {
+                            var side = TwoWayOperations.SourceFor(job.Plan, action);
+                            var source = endpoint == ManagedEndpointRoles.ForSide(side);
+                            var expected = job.Plan.SyncMode == SyncMode.TwoWay
+                                ? TwoWayOperations.DirectoryOrRemoval(job.RunId, side, action.Type == SyncActionType.CreateDirectory, source)
+                                : source ? EndpointMirrorOperations.SourceFor(job.RunId) : EndpointMirrorOperations.DestinationFor(job.RunId);
+                            if (operation != expected || row.RelativePath != action.RelativePath.Value)
+                                return $"Conflicting Mirror route for {row.ActionId}.";
+                            if (source && result.Status == EndpointOperationStatus.Succeeded &&
+                                row.Status == EndpointOperationStatus.Succeeded)
+                                confirmedChecks.Add(row.ActionId);
+                            if (!source && row.Status == EndpointOperationStatus.Succeeded)
+                                applied.Add(row.ActionId);
+                        }
+                        if (MirrorActions.IsApproved(action) && states.TryGetValue(row.ActionId, out var saved) && ActionStates.IsTerminal(saved.State) &&
+                            ContradictsJournal(job.Plan, action, saved.State, endpoint, row.Status))
+                            return $"Conflicting journal and endpoint results for {endpoint}/{operation}, action {row.ActionId}.";
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    return $"Cannot reconcile endpoint result {endpoint}/{operation}. {ex.Message}";
+                }
+            }
+        }
+        // A failed source operation can have no rows at all. The receiver can only
+        // succeed after this action passed a successful source batch.
+        applied.ExceptWith(confirmedChecks);
+        return applied.Count == 0 ? null
+            : $"Conflicting Mirror source check and receiver outcome for {applied.First()}.";
+    }
 
-        try
-        {
-            var result = await _artifacts.ReadResultAsync(path, cancellationToken);
-            if (!string.Equals(result.OperationId.Value, operationId.Value, StringComparison.Ordinal))
-                return null;
+    // Holds an observed copy transition until every selected action has passed consistency checks.
+    private sealed record CopyTransition(string ActionId, ActionState Current, ActionState Target,
+        EndpointActionEvidence Evidence, EndpointSide Side);
 
-            return new EndpointWorkResultArtifact(endpointJobRoot, operationId, result);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            // Missing or malformed artifacts are ignored here; endpoint recovery writes
-            // explicit failed results for claimed work that must affect orchestration.
-            return null;
-        }
+    private static bool ConflictingOutcomes(ActionState current, ActionState? source, ActionState? receiver)
+    {
+        if (current == ActionState.Skipped)
+            return source is not null || receiver is not null;
+        if (current == ActionState.Finalized || receiver == ActionState.Finalized)
+            return source == ActionState.Failed ||
+                receiver is ActionState.Failed or ActionState.DestinationVerificationFailed ||
+                current is ActionState.Failed or ActionState.DestinationVerificationFailed;
+        return false;
+    }
+
+    private static bool ContradictsJournal(SyncPlan plan, SyncAction action, ActionState saved,
+        EndpointIdentity endpoint, EndpointOperationStatus status)
+    {
+        if (saved == ActionState.Skipped)
+            return true;
+        if (status != EndpointOperationStatus.Succeeded)
+            return saved == ActionState.Finalized;
+        // A successful source can legitimately be followed by a failed destination.
+        // Only a successful receiver contradicts a recorded transfer failure.
+        var receiver = ManagedEndpointRoles.ForSide(TwoWayOperations.SourceFor(plan, action).Opposite());
+        return endpoint == receiver && saved != ActionState.Finalized;
+    }
+
+    private bool MatchesCopyRow(JobHandle job, EndpointOperationId operation, EndpointIdentity endpoint,
+        SyncAction action, EndpointWorkResultItem row)
+    {
+        var side = TwoWayOperations.SourceFor(job.Plan, action);
+        var source = endpoint == ManagedEndpointRoles.ForSide(side);
+        var target = _endpointPaths.Resolve(endpoint,
+            TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, side.Opposite()), action.RelativePath));
+        if (operation != CopyOperation(job, side, source) || row.RelativePath != action.RelativePath.Value ||
+            !string.Equals(target, row.DestinationPath, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (row.Status != EndpointOperationStatus.Succeeded)
+            return true;
+        return row.AttemptCount is >= 0 and < ExhaustedItemAttempts && action.ExpectedSizeBytes is { } size &&
+            (source ? row.FinalSizeBytes == size : EndpointCompletionEvidence.MatchesDestination(
+                target, size, action.ExpectedChecksum, action.ExpectedChecksumAlgorithm ?? "SHA-256",
+                row.DestinationPath, row.FinalSizeBytes, row.ExpectedChecksum, row.ActualChecksum, row.ChecksumAlgorithm));
     }
 
     private async Task<EndpointWorkItemState?> TryReadItemStateAsync(
@@ -627,9 +659,9 @@ public class OrchestratorJobReconciliationService
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
-            return null;
+            throw new EndpointWorkStillRunningException($"Endpoint item evidence is unavailable at {path}. {ex.Message}", ex);
         }
     }
 
@@ -742,7 +774,11 @@ public class OrchestratorJobReconciliationService
     private sealed record EndpointWorkResultArtifact(
         string EndpointJobRoot,
         EndpointOperationId OperationId,
-        EndpointWorkResult Result);
+        EndpointWorkResult Result)
+    {
+        public IReadOnlyDictionary<string, EndpointWorkResultItem> Rows { get; } =
+            (Result.Items ?? []).ToDictionary(row => row.ActionId, StringComparer.Ordinal);
+    }
 
     // Defines the endpoint action evidence stage choices understood by the workflow.
     private enum EndpointActionEvidenceStage
@@ -758,6 +794,7 @@ public class OrchestratorJobReconciliationService
         EndpointOperationId OperationId,
         EndpointIdentity EndpointId,
         EndpointActionEvidenceStage Stage,
+        DateTimeOffset? PerformedAt,
         EndpointWorkResultItem? ResultItem,
         EndpointWorkItemState? ItemState)
     {
@@ -777,6 +814,7 @@ public class OrchestratorJobReconciliationService
                 artifact.OperationId,
                 artifact.Result.EndpointId,
                 stage,
+                item.PerformedAt,
                 item,
                 null);
 
@@ -792,10 +830,11 @@ public class OrchestratorJobReconciliationService
                 state.OperationId,
                 state.EndpointId,
                 stage,
+                state.PerformedAt,
                 null,
                 state);
     }
 }
 
 // Reports whether durable endpoint evidence advanced or settled the observed job state.
-public sealed record ReconciliationOutcome(int SynthesizedEventCount);
+public sealed record ReconciliationOutcome(int SynthesizedEventCount, bool Resumed = false, string? DisputedEvidence = null);

@@ -179,6 +179,11 @@ or unsafe claimed work.
 
 Approved runs must create durable job records.
 
+One Orchestrator and each endpoint may each serve only one active job at a time. Multiple pairs
+and independent file operations within the same launch may proceed concurrently. Preserve
+reservations while a writer may remain active, including after partial delivery, a lost reply,
+unreadable progress or a restart. A terminal action alone cannot release another writer.
+
 ### SR-JOB-002 - Persist action state
 
 Action state transitions must be persisted.
@@ -190,6 +195,12 @@ Restart recovery should not repeat actions already finalized successfully.
 ### SR-JOB-004 - Interrupted transfers can be redone
 
 Interrupted individual transfers may be redone from the beginning.
+
+Each interruption has its own recovery limit fixed at job approval. The default is 24 hours and
+zero disables automatic recovery. Exclude operator pauses. Only actual work resuming separates
+interruptions. Desktop absence has no effect on a submitted run or a completed result. Each endpoint
+must enforce the original deadline even while offline. After expiry only stored evidence can
+settle the operation. See the [recovery design](AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption).
 
 ### SR-JOB-004A - Process-down recovery is not a row failure attempt
 

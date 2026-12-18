@@ -59,7 +59,9 @@ storage availability and safety constraints. Independent pairs can advance concu
 
 ### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
-If a folder pair is saved in a named job, it is active for that job. Removing a pair from the named job is the user-facing way to exclude it.
+Every pair listed in a named job is active. The job editor has no enable/disable control.
+In Review, choosing **Skip** for a pair excludes it from this run only. In Jobs, **Remove**
+excludes it from future runs once the job is saved.
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
@@ -142,9 +144,8 @@ The UI shows whether a run used fast compare or checksum compare.
 ### UI-PLAN-001 — Plan review is mandatory before execution
 
 The user must be able to review proposed actions before execution.
-For named jobs with multiple folder pairs, the primary review experience should be one combined
-run-level review across all enabled folder pairs, not a serial page-by-page review of internal pair
-IDs. Folder-pair identity may remain available internally and in details where needed for audit,
+For named jobs with multiple folder pairs, Review should show all prepared pairs together.
+Folder-pair identity may remain available internally and in details where needed for audit,
 execution, or troubleshooting.
 
 When the combined prepared run produces zero proposed actions, the UI should state that no changes
@@ -461,6 +462,10 @@ Its `View license` link opens the complete [Community and Professional terms](..
 inside the dialog for offline access.
 
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
+
+Show **Automatic recovery** in Configuration. Accept nonnegative whole hours per interruption.
+The default is 24 and zero disables automatic recovery. Explain that changes apply to newly
+approved runs. Display completed outcomes in Jobs regardless of how long the desktop was closed.
 
 The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
 save suspicious-plan thresholds and the destination free-space buffer through the orchestrator service,

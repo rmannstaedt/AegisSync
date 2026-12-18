@@ -329,6 +329,22 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task FreshJobsViewShowsSuccessfulUnattendedRunAfterDesktopAbsence()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "unattended", Now.AddHours(-160), Now.AddHours(-38), JobStatus.Completed,
+            @"C:\Jobs\unattended", "Photos backup", "photos", JobDefinitionId: "photos"));
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Succeeded, definition.Status);
+        Assert.Equal("Succeeded", definition.StatusText);
+        Assert.Equal("unattended", Assert.Single(definition.Runs).RunId);
+    }
+
+    [Fact]
     public async Task Refresh_MarksLatestCompletedRunWithFailedActionsAsFailed()
     {
         var client = new FakeOrchestratorControlClient();

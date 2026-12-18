@@ -319,6 +319,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new OrchestratorPlanSubmissionRequest
             {
                 RunId = "run-suspicious",
+                RecoveryHours = 36,
                 PlanPath = "plan.json",
                 PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
@@ -328,6 +329,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         Assert.Contains("suspicious-batch", result.Message);
         Assert.NotNull(result.JobFolder);
         Assert.NotNull(store.CreatedJob);
+        Assert.Equal(36, store.CreatedJob.Metadata.RecoveryHours);
         Assert.Equal([JobStatus.Failed], store.StatusTransitions);
         Assert.Contains("suspicious-batch", store.Reports["failure.md"]);
     }
@@ -648,7 +650,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()),
             new FakeClock(Now),
             new TestDispatchGate(),
-            performanceHistoryStore: performanceHistoryStore);
+            performanceHistoryStore: performanceHistoryStore, operations: new LocalOnlyDispatch());
 
     // Provides a controllable dispatch gate so the test can exercise its caller in isolation.
     private sealed class TestDispatchGate : ISetupWorkGate, IAsyncDisposable
@@ -1022,7 +1024,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             _operations?.Add("create");
             if (dispatchProof is not null)
@@ -1039,6 +1042,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 {
                     RunId = runId,
                     CreatedAt = Now,
+                    RecoveryHours = recovery?.Hours ?? AutomaticRecovery.DefaultHours,
+                    InterruptedAt = recovery?.InterruptedAt,
+                    OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
                     ProfileId = profileId,
                     DisplayName = displayName,
                     FolderPairId = folderPairId,

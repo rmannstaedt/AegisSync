@@ -5,11 +5,11 @@ public sealed class TwoWayRunVerification(
     ITwoWayBaselineStore store, IEndpointRunPreparationWorker worker, IEndpointManifestImporter importer,
     WizardWorkspaceOptions workspace, IFileSystem fileSystem, CreatedRootEvidence? creations = null)
 {
-    public async Task<TwoWaySnapshot> ConfirmRootsAsync(JobHandle job, CancellationToken ct)
+    public async Task<TwoWaySnapshot> ConfirmRootsAsync(JobHandle job, CancellationToken ct, EndpointPublicationGuard publication)
     {
         var snapshot = await store.ReadReviewAsync(job.Plan.TwoWayReview!.SnapshotId, ct);
         CheckArtifactRootOverlap(job.Plan);
-        var observations = await ObserveRootsAsync(job, snapshot, settling: false, ct);
+        var observations = await ObserveRootsAsync(job, snapshot, settling: false, publication, ct);
         if (observations[0] != snapshot.Left.Header.ObservedRoot ||
             observations[1] != snapshot.Right.Header.ObservedRoot)
             throw new InvalidDataException("One of the two-way roots changed after Review. Select Refresh in Review before running.");
@@ -32,7 +32,8 @@ public sealed class TwoWayRunVerification(
         return snapshot;
     }
 
-    public async Task<string> StageVerifiedSettlementAsync(JobHandle job, RunReport report, CancellationToken ct)
+    public async Task<string> StageVerifiedSettlementAsync(JobHandle job, RunReport report, CancellationToken ct,
+        EndpointPublicationGuard? publication = null)
     {
         TwoWayBaselineBuilder.RequireVerifiedResults(job, report, ct);
         var generation = PlanRevision.GroupChildRunId(job.RunId, index: 0);
@@ -46,8 +47,10 @@ public sealed class TwoWayRunVerification(
             return generation;
         }
 
+        if (publication?.Expired == true)
+            throw new InvalidDataException("Recovery expired before a verified settlement was saved. The previous baseline is retained.");
         captured = await BindCreatedRootsAsync(job, captured, ct);
-        var roots = await ObserveRootsAsync(job, captured, settling: true, ct);
+        var roots = await ObserveRootsAsync(job, captured, settling: true, publication, ct);
         var settled = TwoWayBaselineBuilder.Build(captured, job.Plan, report, generation, roots[0], roots[1], ct);
         await store.SaveSettlementAsync(settled, ct);
         return generation;
@@ -75,12 +78,14 @@ public sealed class TwoWayRunVerification(
             throw new InvalidDataException("Stored settlement evidence does not belong to the approved run.");
     }
 
-    private Task<ObservedSyncRoot[]> ObserveRootsAsync(JobHandle job, TwoWaySnapshot snapshot, bool settling, CancellationToken ct) =>
-        Task.WhenAll(ObserveRootAsync(job, snapshot, EndpointSide.Left, settling, ct),
-            ObserveRootAsync(job, snapshot, EndpointSide.Right, settling, ct));
+    private Task<ObservedSyncRoot[]> ObserveRootsAsync(JobHandle job, TwoWaySnapshot snapshot, bool settling,
+        EndpointPublicationGuard? publication, CancellationToken ct) =>
+        Task.WhenAll(ObserveRootAsync(job, snapshot, EndpointSide.Left, settling, publication, ct),
+            ObserveRootAsync(job, snapshot, EndpointSide.Right, settling, publication, ct));
 
     private async Task<ObservedSyncRoot> ObserveRootAsync(
-        JobHandle job, TwoWaySnapshot snapshot, EndpointSide side, bool settling, CancellationToken ct)
+        JobHandle job, TwoWaySnapshot snapshot, EndpointSide side, bool settling,
+        EndpointPublicationGuard? publication, CancellationToken ct)
     {
         var operation = TwoWayOperations.Scan(job.RunId, side, settling);
         var endpoint = ManagedEndpointRoles.ForSide(side);
@@ -92,8 +97,10 @@ public sealed class TwoWayRunVerification(
                 Path.Combine(workspace.ResolveScratchFolder(), $"{operation.Value}.manifest.jsonl"), true,
                 IncludeDirectories: true, TrackSyncRoot: true, ObserveRootOnly: true)], Hash: false)
         {
-            ExecutionRunId = job.RunId
+            ExecutionRunId = job.RunId,
+            Publication = publication
         };
+        publication?.RequireOpen();
         var result = await worker.PrepareAsync(request, cancellationToken: ct);
         if (result.Status != EndpointOperationStatus.Succeeded)
         {

@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace AegisSync.Infrastructure;
 
 // Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
-public sealed class FileSystemJobStore : IJobStore
+public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
 {
     internal const string UnpublishedJobsDirectory = ".aegissync-unpublished-jobs";
     private const string SupportedJobSchemaVersion = "2";
@@ -55,7 +55,8 @@ public sealed class FileSystemJobStore : IJobStore
         string? displayName = null,
         CancellationToken cancellationToken = default,
         string? folderPairId = null,
-        JobExecutionDispatchProof? dispatchProof = null)
+        JobExecutionDispatchProof? dispatchProof = null,
+        JobRecoveryContext? recovery = null)
     {
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
             ? Guid.NewGuid().ToString("N")
@@ -87,6 +88,9 @@ public sealed class FileSystemJobStore : IJobStore
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
             FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
+            RecoveryHours = AutomaticRecovery.ValidateHours(recovery?.Hours ?? AutomaticRecovery.DefaultHours),
+            InterruptedAt = recovery?.InterruptedAt,
+            OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
             Owner = _owner,
             PlannedActions = plan.Actions.Count,
             LastUpdatedAt = _clock.UtcNow,
@@ -210,12 +214,39 @@ public sealed class FileSystemJobStore : IJobStore
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(JobFolder(runId), cancellationToken);
 
+    public async Task CheckpointAsync(string runId, CancellationToken ct)
+    {
+        var folder = JobFolder(runId);
+        var metadata = await ReadJobJsonAsync(folder, ct);
+        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running,
+            PendingCompletion: null, OrchestratorExecutionInterrupted: false, InterruptedAt: null })
+            await WriteJobJsonAsync(folder, metadata with { LastUpdatedAt = _clock.UtcNow }, ct);
+    }
+
+    public async Task RecordResumptionAsync(string runId, DateTimeOffset interruption, CancellationToken ct)
+    {
+        var folder = JobFolder(runId);
+        var metadata = await ReadJobJsonAsync(folder, ct);
+        if (metadata is not { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, PendingCompletion: null } ||
+            metadata.InterruptedAt != interruption)
+            throw new InvalidDataException("A recovery checkpoint changed while resuming the job.");
+        await WriteJobJsonAsync(folder, metadata with
+        {
+            OrchestratorExecutionInterrupted = false, InterruptedAt = null, LastUpdatedAt = _clock.UtcNow
+        }, ct);
+    }
+
     public async Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken)
     {
         var folder = JobFolder(runId);
         var metadata = await ReadJobJsonAsync(folder, cancellationToken);
-        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, OrchestratorExecutionInterrupted: false })
-            await WriteJobJsonAsync(folder, metadata with { OrchestratorExecutionInterrupted = true }, cancellationToken);
+        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Created or JobStatus.Running, InterruptedAt: null })
+            await WriteJobJsonAsync(folder, metadata with
+            {
+                OrchestratorExecutionInterrupted = true,
+                InterruptedAt = metadata.Status == JobStatus.Created || metadata.OrchestratorExecutionInterrupted
+                    ? metadata.CreatedAt : metadata.LastUpdatedAt ?? metadata.CreatedAt
+            }, cancellationToken);
     }
 
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
@@ -590,6 +621,8 @@ public sealed class FileSystemJobStore : IJobStore
             verificationFailedActions = metadata.VerificationFailedActions,
             plannedActions = metadata.PlannedActions,
             orchestratorExecutionInterrupted = metadata.OrchestratorExecutionInterrupted,
+            interruptedAt = metadata.InterruptedAt,
+            recoveryHours = metadata.RecoveryHours,
             pendingCompletion = metadata.PendingCompletion,
             completionRevision = metadata.CompletionRevision,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
@@ -714,6 +747,10 @@ public sealed class FileSystemJobStore : IJobStore
             PlannedActions = ReadOptionalNonNegativeInt(root, "plannedActions"),
             OrchestratorExecutionInterrupted = root.TryGetProperty("orchestratorExecutionInterrupted", out var interrupted) &&
                                                interrupted.ValueKind == JsonValueKind.True,
+            InterruptedAt = root.TryGetProperty("interruptedAt", out var interruptedAt) && interruptedAt.ValueKind != JsonValueKind.Null
+                ? interruptedAt.GetDateTimeOffset() : null,
+            RecoveryHours = root.TryGetProperty("recoveryHours", out var recoveryHours)
+                ? AutomaticRecovery.ValidateHours(recoveryHours.GetInt32()) : AutomaticRecovery.DefaultHours,
             ExecutionDispatchProof = ReadExecutionDispatchProof(root),
             PendingCompletion = root.TryGetProperty("pendingCompletion", out var pending) && pending.ValueKind != JsonValueKind.Null
                 ? pending.Deserialize<JobCompletion>(Options) : null,

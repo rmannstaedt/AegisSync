@@ -135,7 +135,7 @@ public sealed class OrchestratorHttpContractTests
             await restartedQueue.ReadClaimAsync(claim.ProcessingPath, CancellationToken.None));
         Assert.Equal(accepted.RunId, recovered.Request.RunId);
         Assert.Null(await restartedQueue.TryFailUnreadableClaimAsync(accepted.SubmitFile, "Another worker saw an old listing."));
-        Assert.True(restartedQueue.TryRequeue(recovered, out var requeued));
+        var requeued = await restartedQueue.RequeueInterruptedAsync(recovered, TestContext.Current.CancellationToken);
         Assert.Equal(accepted.SubmitFile, requeued);
         Assert.Equal(2, restartedQueue.ListPendingSubmitFiles().Count);
     }
@@ -278,7 +278,7 @@ public sealed class OrchestratorHttpContractTests
         var clock = new SystemClock();
         var service = new JobAdmissionService(reader, new SuspiciousBatchPlanSafetyGuard(),
             new DestinationSpaceScheduler(new SystemFileSystem()), new FileSystemJobGroupStore(temp.Root, clock),
-            new FileSubmitQueue(submitFolder), gate);
+            new FileSubmitQueue(submitFolder), gate, new FileSystemJobStore(temp.Root, clock));
         var submission = service.SubmitAsync(
             new SubmitDto("approved.plan.json", PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), deadline.Token);
 
@@ -378,7 +378,9 @@ public sealed class OrchestratorHttpContractTests
         Assert.Contains(warning, afterRestart.Message);
 
         var independent = await CreateRequestAsync("independent", "d", "e");
-        Assert.True((await Processor(reopenedStore).ProcessAsync(independent)).IsDeferred);
+        var busy = await Processor(reopenedStore).ProcessAsync(independent);
+        Assert.False(busy.Succeeded);
+        Assert.Contains("active job", busy.Message);
 
         var settled = await reopenedStore.LoadJobAsync(admitted.RunId);
         var sampled = clock.UtcNow;
@@ -391,7 +393,7 @@ public sealed class OrchestratorHttpContractTests
                 ? await CreateRequestAsync("released", "b", "c")
                 : await CreateRequestAsync("released", "a", "b");
         Assert.True((await Processor(reopenedStore).ProcessAsync(released)).IsDeferred);
-        Assert.Equal(3, executor.DispatchCount);
+        Assert.Equal(2, executor.DispatchCount);
 
         OrchestratorPlanSubmissionService Processor(IJobStore store) => new(
             store, new JsonSyncPlanReader(), executor, new ReportBuilder(clock),
@@ -701,9 +703,11 @@ public sealed class OrchestratorHttpContractTests
 
         var configuration = await client.GetConfigurationAsync();
         Assert.Equal(50, configuration.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(24, configuration.RecoveryHours);
 
         var updated = await client.UpdateConfigurationAsync(configuration with
         {
+            RecoveryHours = 36,
             PlanSafety = configuration.PlanSafety with
             {
                 MinimumActionCountForNewExtensionWave = 100
@@ -719,6 +723,9 @@ public sealed class OrchestratorHttpContractTests
         var persisted = await client.GetConfigurationAsync();
         Assert.Equal(updated.Revision, persisted.Revision);
         Assert.Equal(100, persisted.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(36, persisted.RecoveryHours);
+        Assert.Contains("\"recoveryHours\": 36", File.ReadAllText(host.ServiceConfigPath));
+        Assert.Equal(36, global::ServiceHostConfig.LoadIfExists(host.ServiceConfigPath)!.RecoveryHours);
         Assert.True(persisted.UserInterface.PlayCompletionSounds);
 
         var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
@@ -728,6 +735,8 @@ public sealed class OrchestratorHttpContractTests
             PlanPath: planPath));
 
         Assert.True(File.Exists(result.SubmitFile));
+        await client.UpdateConfigurationAsync(persisted with { RecoveryHours = 0 });
+        Assert.Equal(36, (await SubmitProtocol.TryReadAsync(result.SubmitFile))!.RecoveryHours);
     }
 
     [Fact]

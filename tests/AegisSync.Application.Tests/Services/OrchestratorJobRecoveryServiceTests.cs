@@ -88,6 +88,21 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Equal(JobStatus.Running, (await store.LoadJobAsync(runId)).Metadata.Status);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task OriginalInterruptionBoundsOrchestratorRecovery(int ticks)
+    {
+        var store = new InMemoryJobStore();
+        await store.SeedJobAsync("window", JobStatus.Running, "act-0001");
+        var executor = new RecordingInnerExecutor();
+        var recovery = BuildRecovery(store, executor, now: Now.AddHours(24).AddTicks(ticks));
+        var result = Assert.Single((await recovery.RecoverAsync(Jobs)).Jobs);
+        Assert.Equal(ticks < 0, executor.WasInvoked);
+        Assert.Equal(ticks < 0 ? RecoveryOutcome.Completed : RecoveryOutcome.ExecuteFailed, result.Outcome);
+    }
+
     [Fact]
     public async Task RecoverAsync_RunningJob_GetsExecutedAndMarkedCompleted()
     {
@@ -345,6 +360,26 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Fact]
+    public async Task MissingLifetimeInspectorCannotSettleRoutedWork()
+    {
+        var store = new InMemoryJobStore();
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "proof-run-1", CreatedAt = Now, PathReservation = new(@"C:\left", @"H:\right"),
+            VolumeReservations = [new("H", 100)], DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            EndpointOperationIds = ["run-proofed-copy-batch-source", "run-proofed-copy-batch-destination"]
+        };
+        var job = await store.SeedJobAsync("run-proofed", JobStatus.Running, proof, "act-0001");
+        var clock = new FakeClock(Now);
+        var recovery = new OrchestratorJobRecoveryService(store, new PreconditionedRecoveryExecutor(),
+            new OrchestratorJobReconciliationService(new FakeEndpointWorkArtifactStore(), clock), clock,
+            new ReportBuilder(clock), new RecoveryFakeMarkdownReportWriter(), new RecoveryFakeJsonReportWriter());
+        var result = Assert.Single((await recovery.RecoverAsync(Jobs)).Jobs);
+        Assert.Equal(RecoveryOutcome.Running, result.Outcome);
+        Assert.Equal(JobStatus.Running, (await store.LoadJobAsync(job.RunId)).Metadata.Status);
+    }
+
+    [Fact]
     public async Task RecoverAsync_PreconditionedExecutorWithDurableDispatchProof_UsesProofOverload()
     {
         var store = new InMemoryJobStore();
@@ -475,17 +510,17 @@ public sealed class OrchestratorJobRecoveryServiceTests
     private static OrchestratorJobRecoveryService BuildRecovery(
         InMemoryJobStore store,
         IStagedPlanExecutor executor,
-        FakeEndpointWorkArtifactStore? artifacts = null) =>
+        FakeEndpointWorkArtifactStore? artifacts = null, DateTimeOffset? now = null) =>
         new(
             store,
             executor,
             new OrchestratorJobReconciliationService(
                 artifacts ?? new FakeEndpointWorkArtifactStore(),
                 new FakeClock(Now)),
-            new FakeClock(Now),
+            new FakeClock(now ?? Now),
             new ReportBuilder(new FakeClock(Now)),
             new RecoveryFakeMarkdownReportWriter(),
-            new RecoveryFakeJsonReportWriter());
+            new RecoveryFakeJsonReportWriter(), operations: new LocalOnlyDispatch());
 
     private static void AddEndpointWorkResult(
         FakeEndpointWorkArtifactStore artifacts,
@@ -681,7 +716,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null) =>
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>

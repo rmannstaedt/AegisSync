@@ -1,19 +1,25 @@
 namespace AegisSync.Application;
 
 // Validates durable rows against the authorized batch before any retry, cancellation or projection.
-internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files)
+internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files, EndpointPayloadPaths paths)
 {
     internal const int MaxItemAttempts = 3;
 
+    public static bool HasSettledDisposition(EndpointWorkItemState state) =>
+        state.Status != EndpointWorkItemStatus.DestinationVerificationFailed || state.FailedPayloadSettled;
+
+    internal static bool IsSettledFailure(EndpointWorkItemState state) =>
+        state.Status == EndpointWorkItemStatus.Failed &&
+        (state.AttemptCount >= MaxItemAttempts || state.LastFailureKind == EndpointFailureKind.FileLocked);
+
     public static EndpointWorkResultItem? Terminal(EndpointWorkItem item, EndpointWorkItemState? state) =>
-        state is not null && EndpointWorkItemStatusRules.IsTerminal(state.Status) &&
-        (state.Status != EndpointWorkItemStatus.Failed || state.AttemptCount >= MaxItemAttempts ||
-         state.LastFailureKind == EndpointFailureKind.FileLocked)
+        state is not null && HasSettledDisposition(state) && EndpointWorkItemStatusRules.IsTerminal(state.Status) &&
+        (state.Status != EndpointWorkItemStatus.Failed || IsSettledFailure(state))
             ? ItemFromState(item, state)
             : null;
 
     public async Task<EndpointWorkItemState?> ReadAsync(string root, EndpointWorkRequest request,
-        EndpointWorkItem item, CancellationToken ct)
+        EndpointWorkItem item, CancellationToken ct, IPathAllowlist? recoveryPolicy = null)
     {
         var path = EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId);
         var state = await artifacts.TryReadItemStateAsync(path, ct);
@@ -54,11 +60,25 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
         if (state.Status == EndpointWorkItemStatus.DestinationVerificationFailed)
         {
             var failed = FailedPath(root, request.OperationId, item.ActionId);
-            if (source)
+            if (source || state.FailedPayloadPath is not null &&
+                !SamePath(state.FailedPayloadPath, item.StagedPayloadPath) && !SamePath(state.FailedPayloadPath, failed))
                 throw InvalidRow(item);
-            // The archive may have committed between the two failure state writes.
-            if (SamePath(state.FailedPayloadPath, item.StagedPayloadPath) && files.FileExists(failed))
-                return state with { FailedPayloadPath = failed };
+            if (!state.FailedPayloadSettled)
+            {
+                // Recheck local policy after restart. Expired requests have no authority to probe payload paths.
+                var location = recoveryPolicy is not null && state.LockedSinceUtc is null &&
+                    paths.DestinationProblem(request, item, recoveryPolicy) is null
+                        ? RetainedLocation(files, item.StagedPayloadPath!, failed) : null;
+                state = state with
+                {
+                    FailedPayloadSettled = true,
+                    FailedPayloadPath = location,
+                    LastFailureMessage = location is null
+                        ? $"{state.LastFailureMessage} Could not confirm a unique retained payload location."
+                        : state.LastFailureMessage
+                };
+                await artifacts.WriteItemStateAsync(state, path, ct);
+            }
         }
 
         if (state.Status != EndpointWorkItemStatus.Succeeded)
@@ -94,6 +114,13 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
     internal static string FailedPath(string root, EndpointOperationId operation, string actionId) =>
         Path.Combine(root, EndpointJobLayout.FailedDir, operation.Value, actionId + ".payload.aegissync-failed");
 
+    internal static string? RetainedLocation(IFileSystem files, string stage, string archive)
+    {
+        var staged = files.FileExists(stage);
+        var archived = files.FileExists(archive);
+        return staged == archived ? null : staged ? stage : archive;
+    }
+
     private static bool SamePath(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
     private static InvalidDataException InvalidRow(EndpointWorkItem item) =>
@@ -112,6 +139,7 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
                 _ => EndpointOperationStatus.Failed
             },
             AttemptCount = state.AttemptCount,
+            PerformedAt = state.PerformedAt,
             FailureKind = state.LastFailureKind,
             Message = state.LastFailureMessage ?? state.CompletionMessage ?? state.Status switch
             {

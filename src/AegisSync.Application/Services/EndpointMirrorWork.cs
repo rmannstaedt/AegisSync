@@ -71,12 +71,13 @@ internal sealed class EndpointMirrorWork(
                 using var created = fs.PinMirrorDirectory(path);
                 await WriteIntentAsync(jobsRoot, request, item,
                     new(request.Authorization!.Signature, item.ActionId, path, fs.ReadMirrorDirectoryIdentity(path)), CancellationToken.None);
-                return new(path, null, "Created the reviewed destination directory.");
+                return new(path, null, "Created the reviewed destination directory.", Changed: true);
             }
             if (kind == MirrorPathKind.File)
                 throw new IOException($"Destination path '{path}' became a file after review.");
             fs.CreateMirrorDirectory(path);
-            return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.");
+            return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.",
+                Changed: kind == MirrorPathKind.Missing);
         }
 
         using var root = rootRemoval ? fileSystem.PinPayloadWritePath(path) : fs.PinMirrorDirectory(request.RootPath!);
@@ -127,7 +128,7 @@ internal sealed class EndpointMirrorWork(
         }
         cancellationToken.ThrowIfCancellationRequested();
         MirrorFileSystem.RemoveEmptyMirrorDirectory(path, intent.Identity);
-        return new(path, null, "Removed empty destination-only directory.");
+        return new(path, null, "Removed empty destination-only directory.", Changed: true);
     }
 
     private async Task<MirrorResult> RemoveFileAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
@@ -195,7 +196,7 @@ internal sealed class EndpointMirrorWork(
             if (fs.InspectMirrorPath(heldPath) != MirrorPathKind.Missing)
                 throw new IOException("The held file remains after the removal request.");
             await WriteIntentAsync(jobsRoot, request, item, intent with { Disposition = disposition }, CancellationToken.None);
-            return new(path, heldPath, DisposalMessage(disposition, heldPath));
+            return new(path, heldPath, DisposalMessage(disposition, heldPath), Changed: true);
         }
         catch (Exception ex) when (ex is not JournalUnavailableException &&
                                    ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -279,7 +280,7 @@ internal sealed class EndpointMirrorWork(
             : "Permanently deleted because the Recycle Bin could not accept this file.";
 
     // Describes a settled mutation and any retained holding location.
-    internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message);
+    internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message, bool Changed = false);
     // Preserves an interrupted journal update for recovery by the spool owner.
     internal sealed class JournalUnavailableException(Exception inner) : IOException(inner.Message, inner);
 }

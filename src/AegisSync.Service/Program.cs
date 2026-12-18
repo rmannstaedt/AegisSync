@@ -210,6 +210,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
             runtimeConfiguration: new RuntimeConfigurationDto
             {
+                RecoveryHours = config?.RecoveryHours ?? AutomaticRecovery.DefaultHours,
                 PlanSafety = config?.PlanSafety ?? new PlanSafetyGuardOptions(),
                 DestinationSpace = config?.DestinationSpace ?? new DestinationSpaceSchedulerOptions()
             },
@@ -488,6 +489,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(destinationSpaceScheduler);
     builder.Services.AddSingleton(runtimeConfigurationStore);
+    builder.Services.AddSingleton<IRecoveryHoursProvider>(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton<ISetupDataCleanupJournal>(new FileSetupDataCleanupJournal(submitFolder));
     builder.Services.AddSingleton(options);
@@ -812,6 +814,7 @@ public sealed class ServiceHostConfig
     public string? DestinationStagingRoot { get; init; }
     public Dictionary<string, string>? DestinationStagingRoots { get; init; }
     public PlanSafetyGuardOptions? PlanSafety { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public DestinationSpaceSchedulerOptions? DestinationSpace { get; init; }
 
     public static ServiceHostConfig? LoadIfExists(string path)

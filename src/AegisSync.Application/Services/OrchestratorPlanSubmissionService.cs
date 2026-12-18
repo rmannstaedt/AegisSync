@@ -34,7 +34,7 @@ public sealed class OrchestratorPlanSubmissionService
         TwoWayReviewService? twoWayReview = null,
         TwoWayRunVerification? twoWayVerification = null,
         IJobPauseController? control = null,
-        IJobOperationCache? operations = null)
+        IEndpointDispatchLifetime? operations = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -64,6 +64,10 @@ public sealed class OrchestratorPlanSubmissionService
                 request.RunId,
                 $"Submitted run id is unsafe: {ex.Message}");
         }
+
+        const string expired = "The automatic recovery window for this interrupted submission has closed. Prepare and review again.";
+        if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, expired);
 
         if (string.IsNullOrWhiteSpace(request.PlanRevision))
             return OrchestratorPlanSubmissionResult.Failure(
@@ -152,6 +156,8 @@ public sealed class OrchestratorPlanSubmissionService
                     // A previously active run could settle while capacity and reservations were being checked.
                     await _twoWayReview.ValidateForAdmissionAsync(plan, request.JobDefinitionName, request.FolderPairId, cancellationToken);
                 }
+                if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
+                    return OrchestratorPlanSubmissionResult.Failure(request.RunId, expired);
                 job = await _jobStore.CreateJobAsync(
                     plan,
                     profileId: request.JobDefinitionName,
@@ -159,7 +165,8 @@ public sealed class OrchestratorPlanSubmissionService
                     cancellationToken,
                     folderPairId: request.FolderPairId,
                     dispatchProof: BuildExecutionDispatchProof(
-                        reservationPlan, dispatchPreconditions, request, schedule.Volumes));
+                        reservationPlan, dispatchPreconditions, request, schedule.Volumes),
+                    recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null));
             }
         }
         catch (OperationCanceledException)
@@ -189,6 +196,12 @@ public sealed class OrchestratorPlanSubmissionService
         if (job.Metadata.PendingCompletion is not null || JobStatuses.IsTerminal(job.Metadata.Status))
             return OrchestratorPlanSubmissionResult.Running(job, null, "The run is already being completed.");
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
+        if (request.RecoveredClaim && (job.Metadata.InterruptedAt != request.SubmittedAt ||
+            RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours)))
+        {
+            await _completion.MarkUnfinishedActionsFailedAsync(job, expired, "RecoveryWindowClosed", cancellationToken);
+            return await CompleteAsync(job, JobStatus.Failed, expired, cancellationToken);
+        }
 
         try
         {
@@ -219,6 +232,8 @@ public sealed class OrchestratorPlanSubmissionService
         catch (Exception ex)
         {
             var message = $"Execution failed: {ex.Message}";
+            if (!await _completion.WritersStoppedAsync(job, cancellationToken))
+                return await WriteInterimAsync(job, $"{message} Waiting for endpoint settlement.", cancellationToken);
             if (_executor is not IEndpointPreconditionedStagedPlanExecutor || job.Plan.SyncMode == SyncMode.TwoWay)
                 await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", cancellationToken);
             return await CompleteAsync(job, JobStatus.Failed, message, cancellationToken);
@@ -266,7 +281,8 @@ public sealed class OrchestratorPlanSubmissionService
         try
         {
             job = await _jobStore.CreateJobAsync(
-                plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId);
+                plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId,
+                recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null));
         }
         catch (OperationCanceledException)
         {
@@ -310,9 +326,8 @@ public sealed class OrchestratorPlanSubmissionService
         SyncPlan plan, SyncPlan logicalPlan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
         CancellationToken cancellationToken)
     {
-        if (!PlanExecutionAdmission.ReservesPaths(plan))
-            return null;
-
+        string? activeJob = null;
+        var reservesPaths = PlanExecutionAdmission.ReservesPaths(plan);
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var reservations = _jobStore.ReservationProbe;
         foreach (var candidate in await reservations.InspectReservationsAsync(observedAt, cancellationToken))
@@ -329,6 +344,10 @@ public sealed class OrchestratorPlanSubmissionService
             var proof = metadata.ExecutionDispatchProof;
             if (!JobStatuses.IsTerminal(metadata.Status))
             {
+                if (GroupedRunId.Launch(candidate.RunId) != GroupedRunId.Launch(plan.RunIdCandidate))
+                    activeJob ??= candidate.RunId;
+                if (!reservesPaths)
+                    continue;
                 var incumbent = await reservations.LoadJobAsync(candidate.RunId, cancellationToken);
                 var reservedPlan = incumbent.Plan;
                 if (reservedPlan.RunIdCandidate != candidate.RunId || proof is null ||
@@ -380,7 +399,7 @@ public sealed class OrchestratorPlanSubmissionService
                 return $"Destination volume '{volume.VolumeKey}' has insufficient unreserved space while another run owns capacity.";
         }
 
-        return null;
+        return activeJob is null ? null : $"The Orchestrator already has an active job ({activeJob}).";
     }
 
     private JobExecutionDispatchProof BuildExecutionDispatchProof(

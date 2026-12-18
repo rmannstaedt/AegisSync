@@ -68,20 +68,7 @@ try {
     $work = Join-Path $scratch.FullName 'work'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
-    # Prevent a child Git process inside the exported tree from updating the original checkout.
-    $gitEnvironment = @{}
-    foreach ($key in Invoke-GateGit rev-parse --local-env-vars) {
-        $value = [Environment]::GetEnvironmentVariable($key)
-        if ($null -ne $value) {
-            $gitEnvironment[$key] = $value
-            Remove-Item -LiteralPath "Env:$key"
-        }
-    }
-    try {
-        Invoke-Verification $work $evidence
-    } finally {
-        foreach ($key in $gitEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $gitEnvironment[$key]) }
-    }
+    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence }
 
     # Never read sources or the response schema from a directory in which the build ran.
     $review = New-Item -ItemType Directory -Path "$($scratch.FullName)/review"
@@ -89,12 +76,16 @@ try {
     if ($change.Scope -cne $fresh.Scope) { throw 'Proposal changed before independent review.' }
     $source = Join-Path $review.FullName 'work'
     Assert-SameExport $fingerprint $source
-    $packet = New-Item -ItemType Directory -Path "$source/artifacts/architecture"
-    Copy-Item -LiteralPath "$($review.FullName)/change.diff","$evidence/signals.json" -Destination $packet.FullName
-    Copy-Item -LiteralPath "$($packet.FullName)/change.diff" -Destination "$evidence/proposal.diff"
+    $objects = Invoke-GateGit rev-parse --path-format=absolute --git-path objects
+    Copy-Item -LiteralPath "$evidence/signals.json" -Destination $review.FullName
+    Copy-Item -LiteralPath "$($review.FullName)/change.diff" -Destination "$evidence/proposal.diff"
     Invoke-ExclusiveReview $evidence $change.Scope $change.Files "$source/tools/architecture/review.schema.json" {
         param($focus)
-        Invoke-IndependentReview $source $change.Scope $evidence $change.Files $focus
+        Invoke-OutsideGateCheckout {
+            New-ReviewRepository $review.FullName $objects $fresh
+            Invoke-IndependentReview $source $change.Scope $evidence $focus
+        }
+        Assert-SameExport $fingerprint $source
         $check = New-Item -ItemType Directory -Path "$($scratch.FullName)/after"
         $after = Get-GateSnapshot $check.FullName -Staged:$staged -Export
         if ($change.Scope -cne $after.Scope) { throw 'Proposal changed during verification. Run the gate again.' }

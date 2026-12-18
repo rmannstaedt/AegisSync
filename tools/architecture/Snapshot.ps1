@@ -21,6 +21,44 @@ function Export-GateIndex {
     Invoke-GateGit -c core.quotepath=false diff --cached --no-color --no-ext-diff --no-textconv --no-renames --unified=20 "--output=$diff" $Parent --
 }
 
+function Invoke-OutsideGateCheckout {
+    param([scriptblock] $Action)
+    # Hooks inherit paths to the real checkout. Neither build children nor the reviewer may inherit them.
+    $savedGit = @{}
+    try {
+        foreach ($key in Invoke-GateGit rev-parse --local-env-vars) {
+            $value = [Environment]::GetEnvironmentVariable($key)
+            if ($null -ne $value) {
+                $savedGit[$key] = $value
+                Remove-Item -LiteralPath "Env:$key"
+            }
+        }
+        & $Action
+    } finally {
+        foreach ($key in $savedGit.Keys) { [Environment]::SetEnvironmentVariable($key, $savedGit[$key]) }
+    }
+}
+
+# Keep Git metadata outside the materialized sources. Only this disposable repository has
+# refs for the two reviewed objects. Reading objects by hash also covers new working files.
+function New-ReviewRepository {
+    param([string] $Directory, [string] $Objects, $Proposal)
+    $repo = Join-Path $Directory 'repository.git'
+    if (Test-Path -LiteralPath $repo) { throw 'Review repository already exists.' }
+    $format = if ($Proposal.Tree.Length -eq 64) { 'sha256' } else { 'sha1' }
+    Invoke-GateGit init --bare --quiet --template= "--object-format=$format" $repo
+    $stores = @((Join-Path $Directory 'objects'), $Objects)
+    # Git parses a carriage return as a literal part of the object path on Windows.
+    [IO.File]::WriteAllText("$repo/objects/info/alternates", ($stores.Replace('\','/') -join "`n") + "`n")
+    foreach ($ref in 'parent','proposal') {
+        $id = if ($ref -eq 'parent') { $Proposal.Parent } else { $Proposal.Tree }
+        Invoke-GateGit -C $repo -c core.hooksPath=hooks update-ref "refs/review/$ref" $id
+    }
+    $ids = @(Invoke-GateGit -C $repo rev-parse --verify 'refs/review/parent')
+    $ids += Invoke-GateGit -C $repo rev-parse --verify 'refs/review/proposal^{tree}'
+    if (($ids -join '-') -cne $Proposal.Scope) { throw 'Review repository has the wrong scope.' }
+}
+
 function Get-ExportFingerprint {
     param([string] $Tree)
     # Tree IDs identify Git blobs. Check the actual paths and bytes after any checkout transformation.

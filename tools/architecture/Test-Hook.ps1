@@ -122,7 +122,7 @@ try {
         Assert-Blocked { Assert-SameExport $fingerprint "$($different.FullName)/work" }
         Set-Content -LiteralPath '.git/info/attributes' -Value '*.cs text eol=lf'
         Set-Content -LiteralPath 'build/work/src/Ændring.cs' -Value 'class Ændring { int buildMutation; }'
-        Export-GateIndex $base "$repository/review"
+        $proposal = Get-GateSnapshot "$repository/review" -Staged -Parent $base -Export
         Assert-SameExport $fingerprint "$repository/review/work"
         Set-Content -LiteralPath '.git/info/attributes' -Value '*.cs text eol=crlf'
         $final = New-Item -ItemType Directory -Path '.git/final'
@@ -137,12 +137,29 @@ try {
             ![IO.File]::ReadAllText("$repository/review/change.diff").Contains('PROPOSAL_INSTRUCTION_FIXTURE')) {
             throw 'The proposed agent instructions must appear only in the evidence.'
         }
-        $material = Get-ChangeContext "$repository/review/work" $paths |
-            Out-String
-        if (!$material.Contains('FINAL FILE src/Ændring.cs') -or !$material.Contains('stagedValue') -or
-            !$material.Contains('Ændring dependency') -or $material -match 'buildMutation|unstagedValue') {
-            throw 'The reviewer did not receive the staged Unicode source and its consumer in isolation.'
-        }
+        # A Git hook exports the caller's repository variables. They must not redirect review commands.
+        $env:GIT_DIR = "$repository/.git"
+        $env:GIT_INDEX_FILE = "$repository/.git/index"
+        try {
+            $objects = Invoke-GateGit rev-parse --path-format=absolute --git-path objects
+            Invoke-OutsideGateCheckout {
+                New-ReviewRepository "$repository/review" $objects $proposal
+                Push-Location -LiteralPath $session
+                try {
+                    $ids = @(Invoke-GateGit -C ../repository.git rev-parse refs/review/parent refs/review/proposal)
+                    $diff = Invoke-GateGit -C ../repository.git diff --no-ext-diff --no-textconv refs/review/parent refs/review/proposal -- |
+                        Out-String
+                    $sourceText = [IO.File]::ReadAllText("$session/../work/src/Ændring.cs")
+                    $reference = [IO.File]::ReadAllText("$session/../work/tests/Consumer.cs")
+                    if (($ids -join '-') -cne $proposal.Scope -or !$diff.Contains('stagedValue') -or
+                        !$diff.Contains('PROPOSAL_INSTRUCTION_FIXTURE') -or !$sourceText.Contains('stagedValue') -or
+                        !$reference.Contains('Ændring dependency') -or "$diff$sourceText" -match 'buildMutation|unstagedValue') {
+                        throw 'Direct review must see the exact staged Unicode source, diff and unchanged callers.'
+                    }
+                } finally { Pop-Location }
+            }
+            if ($env:GIT_INDEX_FILE -ne "$repository/.git/index") { throw 'Hook index was not restored.' }
+        } finally { Remove-Item Env:GIT_INDEX_FILE,Env:GIT_DIR -ErrorAction SilentlyContinue }
 
         # Git's ident attribute expands a marker only at checkout, leaving the new-file patch unchanged.
         Set-Content -LiteralPath '.git/info/attributes' -Value 'src/New.cs ident'
@@ -152,10 +169,14 @@ try {
         $new = Get-GateSnapshot $transformed.FullName -Parent $base -Staged -Export
         $added = [IO.File]::ReadAllText("$($transformed.FullName)/work/src/New.cs")
         $patch = [IO.File]::ReadAllText("$($transformed.FullName)/change.diff")
-        $context = Get-ChangeContext "$($transformed.FullName)/work" $new.Files | Out-String
-        if (!$added.Contains('$Id: ') -or !$patch.Contains('$Id$') -or !$context.Contains($added)) {
+        New-ReviewRepository $transformed.FullName $objects $new
+        $blob = Invoke-GateGit -C "$($transformed.FullName)/repository.git" show refs/review/proposal:src/New.cs
+        if (!$added.Contains('$Id: ') -or !$patch.Contains('$Id$') -or !$blob.Contains('$Id$')) {
             throw 'The reviewer did not receive the materialized version of a new source file.'
         }
+        New-ReviewRepository $working.FullName $objects $visible
+        $private = Invoke-GateGit -C "$($working.FullName)/repository.git" show refs/review/proposal:src/Ændring.cs
+        if (!$private.Contains('hiddenChange')) { throw 'Working review lost private, uncommitted Git objects.' }
 
         # A nested targets file can cut a project off from the shared compiler rules without failing its own build.
         $null = New-Item -ItemType Directory -Path 'src/Shadow','analyzers'

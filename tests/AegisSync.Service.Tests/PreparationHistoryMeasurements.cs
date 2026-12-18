@@ -127,7 +127,8 @@ public sealed class PreparationHistoryMeasurements
         public Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken ct = default) => storage.ReadPublishedReportAsync(job, ct);
 
         public Task<JobHandle> CreateJobAsync(SyncPlan plan, string? profileId = null, string? displayName = null,
-            CancellationToken ct = default, string? folderPairId = null, JobExecutionDispatchProof? dispatchProof = null) =>
+            CancellationToken ct = default, string? folderPairId = null, JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null) =>
             throw new NotSupportedException();
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken ct = default) => throw new NotSupportedException();

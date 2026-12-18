@@ -106,6 +106,7 @@ public sealed record OrchestratorHealth(
 // Carries versioned user and workflow settings through the control surface.
 public sealed record RuntimeConfigurationDto
 {
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public string? Revision { get; init; }
     public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
     public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
@@ -113,6 +114,7 @@ public sealed record RuntimeConfigurationDto
 
     public RuntimeConfigurationDto Validate() => this with
     {
+        RecoveryHours = AutomaticRecovery.ValidateHours(RecoveryHours),
         PlanSafety = (PlanSafety ?? new PlanSafetyGuardOptions()).Validate(),
         DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate(),
         UserInterface = (UserInterface ?? new UserInterfaceOptions()).Validate()

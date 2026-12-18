@@ -14,7 +14,7 @@ namespace AegisSync.Service.Tests;
 internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
 {
     private readonly WebApplication _app;
-    private readonly TempDirectory _tmp;
+    private readonly TempDirectory? _tmp;
     private readonly CancellationTokenSource _endpointStop;
     private readonly Task[] _endpointRunners;
 
@@ -32,11 +32,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     public OrchestratorRecoveryStatus RecoveryStatus { get; }
     public OrchestratorJobRecoveryService JobRecovery => _app.Services.GetRequiredService<OrchestratorJobRecoveryService>();
     public JobAdmissionService Admission => _app.Services.GetRequiredService<JobAdmissionService>();
+    public OrchestratorJobReconciliationService Reconciliation => _app.Services.GetRequiredService<OrchestratorJobReconciliationService>();
     public ISetupWorkGate SetupGate => _app.Services.GetRequiredService<ISetupWorkGate>();
 
     private OrchestratorHttpHostFixture(
         WebApplication app,
-        TempDirectory tmp,
+        TempDirectory? tmp,
         string baseAddress,
         string submitFolder,
         string jobsRoot,
@@ -82,9 +83,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         bool usePerEndpointStagingRoots = false,
         Func<ITwoWayBaselineStore, ITwoWayBaselineStore>? wrapBaselineStore = null,
         Func<string, IFileSystemReader>? endpointReader = null,
-        IProfileRepository? profiles = null)
+        IProfileRepository? profiles = null,
+        IEndpointWorkArtifactStore? artifacts = null,
+        TempDirectory? retainedState = null,
+        IClock? serviceClock = null)
     {
-        var tmp = new TempDirectory();
+        var tmp = retainedState ?? new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
         var jobsRoot = Path.Combine(tmp.Root, "jobs");
         var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
@@ -111,7 +115,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         Directory.CreateDirectory(scratchFolder);
         Directory.CreateDirectory(deepVerificationRoot);
 
-        var clock = new SystemClock();
+        var clock = serviceClock ?? new SystemClock();
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
         var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
         var pauseController = new InMemoryJobPauseController();
@@ -227,6 +231,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
         builder.Services.AddSingleton(runtimeConfigurationStore);
+        builder.Services.AddSingleton<IRecoveryHoursProvider>(runtimeConfigurationStore);
         builder.Services.AddSingleton(new PreflightService(fs, destinationSpaceScheduler));
         var mdWriter = new MarkdownReportWriter();
         var jsonWriter = new JsonReportWriter();
@@ -234,7 +239,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
-        var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock, endpointJobRoots);
+        var reconciliation = new OrchestratorJobReconciliationService(artifacts ?? endpointWorkArtifactStore, clock, endpointJobRoots);
         builder.Services.AddSingleton(reconciliation);
         builder.Services.AddSingleton(reconciliation.FileWaits);
         builder.Services.AddSingleton(wizardWorkspace);
@@ -270,7 +275,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         {
             var endpointClient = new FileEndpointExecutionWorkClient(
                 endpointJobRoots,
-                endpointWorkArtifactStore,
+                artifacts ?? endpointWorkArtifactStore,
                 new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
                 orchestrationClock,
                 OrchestratorIdentity.Parse(options.OrchestratorId));
@@ -313,11 +318,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.OrchestratorId,
                     options.KeyId,
                     pairingKey,
-                    endpointWorkArtifactStore,
+                    artifacts ?? endpointWorkArtifactStore,
                     stagingRoots,
                     endpointStartGate,
                     endpointHash,
                     endpointReader?.Invoke("firebird"),
+                    clock,
                     endpointStop.Token),
                 StartEndpointRunner(
                     endpointJobs,
@@ -325,11 +331,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.OrchestratorId,
                     options.KeyId,
                     pairingKey,
-                    endpointWorkArtifactStore,
+                    artifacts ?? endpointWorkArtifactStore,
                     stagingRoots,
                     endpointStartGate,
                     endpointHash,
                     endpointReader?.Invoke("aegis"),
+                    clock,
                     endpointStop.Token)
             }
             : [];
@@ -342,7 +349,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             : addressesFeature!.Addresses.First();
 
         return new OrchestratorHttpHostFixture(
-            app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath,
+            app, retainedState is null ? tmp : null, address, submitFolder, jobsRoot, options.ServiceConfigPath,
             endpointJobRoots.RootsByEndpointId,
             profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore,
             recoveryStatus,
@@ -356,7 +363,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         _endpointStop.Dispose();
         await _app.StopAsync();
         await _app.DisposeAsync();
-        _tmp.Dispose();
+        _tmp?.Dispose();
     }
 
     private static async Task StartEndpointRunner(
@@ -365,11 +372,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         string orchestratorId,
         string keyId,
         string pairingKey,
-        JsonEndpointWorkArtifactStore endpointWorkArtifactStore,
+        IEndpointWorkArtifactStore endpointWorkArtifactStore,
         DestinationStagingRoots stagingRoots,
         Task? startGate,
         IHashCalculator? endpointHash,
         IFileSystemReader? reader,
+        IClock clock,
         CancellationToken cancellationToken)
     {
         if (startGate is not null)
@@ -378,7 +386,6 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
         }
 
-        var clock = new SystemClock();
         var hash = endpointHash ?? new StreamingSha256HashCalculator();
         var endpointWork = new EndpointWorkService(
             new SystemFileSystem(),

@@ -17,9 +17,6 @@ public sealed partial class EndpointWorkService
             : sourceCheck ? EndpointMirrorOperations.SourceFor(request.RunId!) : EndpointMirrorOperations.DestinationFor(request.RunId!);
         if (operation != request.OperationId)
             throw new InvalidDataException("Mirror operation identity does not match the authorized run.");
-        if (!sourceCheck &&
-            (PathAllowlist.Contains(request.RootPath!, jobsRoot) || PathAllowlist.Contains(jobsRoot, request.RootPath!)))
-            throw new UnauthorizedAccessException("A reviewed destination cannot overlap the endpoint work spool.");
         using var sourceRoot = sourceCheck ? _mirror.PinSourceRoot(request, policy) : null;
         var locks = new LockPass(_clock);
         var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
@@ -114,9 +111,10 @@ public sealed partial class EndpointWorkService
         }
     }
 
-    private static EndpointWorkResultItem MirrorResultRow(EndpointWorkItem item, EndpointMirrorWork.MirrorResult result) =>
+    private EndpointWorkResultItem MirrorResultRow(EndpointWorkItem item, EndpointMirrorWork.MirrorResult result) =>
         new()
         {
+            PerformedAt = result.Changed ? _clock.UtcNow : null,
             ActionId = item.ActionId, RelativePath = item.RelativePath, Status = EndpointOperationStatus.Succeeded,
             Message = result.Message, DestinationPath = result.DestinationPath, StagedPayloadPath = result.HoldingPath,
             ExpectedChecksum = item.ExpectedChecksum, ActualChecksum = item.ExpectedChecksum,

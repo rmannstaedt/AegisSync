@@ -17,6 +17,8 @@ public sealed record JobMetadata
     public int VerificationFailedActions { get; init; }
     public int PlannedActions { get; init; }
     public bool OrchestratorExecutionInterrupted { get; init; }
+    public DateTimeOffset? InterruptedAt { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }
     public JobCompletion? PendingCompletion { get; init; }
     public Guid? CompletionRevision { get; init; }

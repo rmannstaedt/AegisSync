@@ -436,3 +436,31 @@ They do not authorize a boundary violation or justify automatic decomposition.
 
 Ruben selected a full first review followed by independent re-review of fixes and affected
 behavior, still blocking newly discovered serious regressions. Every pass needs fresh evidence.
+
+On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
+diff. Keep the clean export matched to the build. Include unchanged files and dependencies
+in the reviewer's reach. Keep the initial instructions independent of the change size.
+On Windows explicitly select native isolation for the reviewer process only. An unavailable
+sandbox remains an acceptance blocker.
+
+## ADR-030 - Keep one active job and limit automatic recovery
+
+Ruben chose one active job per Orchestrator and one per endpoint, including disjoint jobs.
+Pairs and independent files within one launch can continue concurrently. A dropped connection,
+failed status read or completed action cannot establish that all writers have stopped.
+Keep the reservation until each potential writer is accounted for.
+
+Settings → Configuration sets whole hours per interruption for newly approved jobs.
+Default to 24 for new installations and legacy work. Zero disables automatic recovery.
+Exclude deliberate pauses. After genuine progress each later interruption gets a fresh window.
+Each endpoint applies the deadline independently. After a crash use the last reliable
+checkpoint. Without reliable evidence, prevent automatic execution. A retry or restart
+cannot renew the deadline. Closing the desktop after approval leaves the services running.
+Uninterrupted work and completed results have no age limit. ADR-028 continues to apply
+to each lock. Expired work can be reconciled from records only.
+
+An unsubmitted Review belongs to its desktop session. If the owner exits or crashes,
+discard that Review and require fresh preparation. Confirm abandonment and cessation
+before cleanup. Preserve a committed submission across desktop loss.
+See the [remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#recorded-decisions)
+for implementation status and the distinction between unverified and successful work.

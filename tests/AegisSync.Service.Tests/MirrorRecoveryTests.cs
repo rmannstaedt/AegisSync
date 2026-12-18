@@ -55,9 +55,9 @@ public sealed class MirrorRecoveryTests
         }
         clock.UtcNow = clock.UtcNow.AddMonths(6);
         var restarted = Worker();
-        await restarted.ProcessOneAsync(jobs, destination, policy, ct);
         var outcome = await restarted.ProcessOneAsync(jobs, destination, policy, ct);
         Assert.Equal(EndpointOperationStatus.Failed, outcome?.Status);
+        Assert.Null(await restarted.ProcessOneAsync(jobs, destination, policy, ct));
         var saved = await store.TryReadItemStateAsync(
             EndpointJobLayout.EndpointWorkItemStatePath(jobs, operation.Value, item.ActionId), ct);
         Assert.Equal(EndpointFailureKind.FileLocked, saved?.LastFailureKind);

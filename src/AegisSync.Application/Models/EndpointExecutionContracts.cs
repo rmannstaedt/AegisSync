@@ -3,7 +3,10 @@ namespace AegisSync.Application;
 // Describes the reviewed mirror rows for one endpoint in that endpoint's local namespace.
 public sealed record EndpointMirrorBatchRequest(
     EndpointOperationId OperationId, string RunId, EndpointSide Side, EndpointSide SourceSide, string RootPath,
-    IReadOnlyList<EndpointWorkItem> Items, ObservedSyncRoot? ExpectedSyncRoot = null);
+    IReadOnlyList<EndpointWorkItem> Items, ObservedSyncRoot? ExpectedSyncRoot = null)
+{
+    public EndpointPublicationGuard? Publication { get; internal init; }
+}
 
 // Carries the admission proof required before publishing endpoint work.
 public sealed record EndpointExecutionDispatchPreconditions(
@@ -11,6 +14,8 @@ public sealed record EndpointExecutionDispatchPreconditions(
     bool PlanSafetyProofSatisfied,
     string? ProofId = null)
 {
+    public EndpointPublicationGuard? Publication { get; internal init; }
+
     public EndpointExecutionDispatchPreconditions Validate()
     {
         if (!DestinationSpaceProofSatisfied)
@@ -255,6 +260,7 @@ public sealed record EndpointDestinationVerifyFinalizeBatchRequest(
     IReadOnlyList<EndpointDestinationVerifyFinalizeItem> Items)
 {
     public EndpointOperationKind OperationKind => EndpointOperationKind.DestinationVerifyFinalizeBatch;
+    public EndpointPublicationGuard? Publication { get; internal init; }
     public string? DestinationRoot { get; init; }
     public ObservedSyncRoot? ExpectedSyncRoot { get; init; }
 
@@ -286,7 +292,8 @@ public enum EndpointExecutionStatus
     Succeeded,
     Failed,
     Cancelled,
-    Rejected
+    Rejected,
+    ObservationUnavailable
 }
 
 // Defines the execution states that endpoint observations can advance and how they map to action states.

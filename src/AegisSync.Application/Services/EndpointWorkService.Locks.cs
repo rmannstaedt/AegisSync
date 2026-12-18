@@ -5,6 +5,74 @@ public sealed partial class EndpointWorkService
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, string> _lockNotices = new();
 
+    // An expired run may still have more specific per-file evidence. Read journals only, even for diagnostics.
+    private async Task<ProcessOutcome> SettleExpiredRunAsync(string root, EndpointWorkRequest request,
+        string workingPath, CancellationToken ct)
+    {
+        var message = request.RecoveryHours == 0 ? "Automatic recovery is disabled for this run."
+            : $"Automatic recovery is unavailable after {request.RecoveryHours} hours or without a reliable checkpoint.";
+        if (request.OperationKind is EndpointOperationKind.SourceTransfer or EndpointOperationKind.DestinationVerifyFinalize)
+        {
+            var path = Path.Combine(EndpointJobLayout.Working(root), request.OperationId.Value + ".transfer-locks.json");
+            if ((await _artifacts.ReadLocksAsync(path, ct)).SingleOrDefault() is { } saved &&
+                _clock.UtcNow - saved.Since >= FileBusyException.Limit)
+                return await ExpireSingleAsync(root, workingPath, request, saved, ct);
+        }
+        if (request.Items is { Count: > 0 } items)
+        {
+            var rows = new List<EndpointWorkResultItem>(items.Count);
+            foreach (var item in items)
+            {
+                EndpointWorkItemState? state;
+                try
+                {
+                    state = await _evidence.ReadAsync(root, request, item, ct);
+                    if (request.OperationKind == EndpointOperationKind.SourceTransferBatch &&
+                        await ReplaySourceProofAsync(request, item, state, SourceProofPath(root, request, item), ct) is { } staged)
+                    {
+                        rows.Add(staged);
+                        continue;
+                    }
+                }
+                catch (InvalidDataException ex)
+                {
+                    // This operation has expired. Preserve the journal and never probe its payload.
+                    rows.Add(RejectedItem(item, $"Expired with unverified evidence. {ex.Message}",
+                        EndpointFailureKind.InvalidOrUntrustedResponse));
+                    continue;
+                }
+                if (EndpointItemEvidence.Terminal(item, state) is { } settled)
+                {
+                    rows.Add(settled);
+                    continue;
+                }
+                if (state?.LockedSinceUtc is not null && Expired(state, _clock.UtcNow))
+                {
+                    var failure = FailedItem(item, $"Expired file lock. {state.LastFailureMessage}",
+                        EndpointFailureKind.FileLocked, null, null);
+                    await WriteItemStateAsync(root, request, item, EndpointWorkItemStatus.Failed,
+                        state.AttemptCount, ct, state.SourceProofPath, failure, lockedSinceUtc: state.LockedSinceUtc);
+                    rows.Add(failure);
+                }
+                else
+                    rows.Add(RejectedItem(item, message, EndpointFailureKind.ClaimedRequestRecovered));
+            }
+            return await CompleteBatchAsync(root, request, workingPath, rows, "Settled from endpoint records.", ct);
+        }
+        return await RejectAsync(root, request, workingPath, message, EndpointFailureKind.ClaimedRequestRecovered, ct);
+    }
+
+    private async Task<ProcessOutcome> ExpireSingleAsync(string root, string workingPath, EndpointWorkRequest request,
+        EndpointFileLock expired, CancellationToken token)
+    {
+        var id = request.OperationId;
+        var message = $"File lock timed out. No further access will be attempted. {expired.Detail}";
+        await RecordResultAsync(root, id, request.EndpointId, EndpointOperationStatus.Failed,
+            message, true, EndpointFailureKind.FileLocked, token);
+        MoveRequestToTerminalFolder(root, workingPath, id, failed: true);
+        return new ProcessOutcome(EndpointOperationStatus.Failed, request.RunId, id.Value, message);
+    }
+
     private async Task<ProcessOutcome> RunSingleWithLocksAsync(string root, string workingPath,
         EndpointWorkRequest request, string path, IPathAllowlist pathPolicy,
         Func<CancellationToken, Task<ProcessOutcome>> work, CancellationToken ct)
@@ -15,14 +83,8 @@ public sealed partial class EndpointWorkService
         if (saved is not null && saved.RelativePath != Path.GetFileName(path))
             throw new InvalidDataException("The locked file does not match the authorized request.");
 
-        async Task<ProcessOutcome> ExpireAsync(EndpointFileLock expired, CancellationToken token)
-        {
-            var message = $"File lock timed out. No further access will be attempted. {expired.Detail}";
-            await RecordResultAsync(root, id, request.EndpointId, EndpointOperationStatus.Failed,
-                message, true, EndpointFailureKind.FileLocked, token);
-            MoveRequestToTerminalFolder(root, workingPath, id, failed: true);
-            return new ProcessOutcome(EndpointOperationStatus.Failed, request.RunId, id.Value, message);
-        }
+        Task<ProcessOutcome> ExpireAsync(EndpointFileLock expired, CancellationToken token) =>
+            ExpireSingleAsync(root, workingPath, request, expired, token);
 
         // Both restricted-path validation and volume resolution can open Windows handles.
         if (saved is not null && _clock.UtcNow - saved.Since >= FileBusyException.Limit)
@@ -35,14 +97,8 @@ public sealed partial class EndpointWorkService
                 EndpointFailureKind.PathPolicyRejected, ct);
         }
 
-        var stagingRoot = ExpectedStagingRoot(request, request.DestinationPath!);
-        if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
-            return await RejectAsync(root, request, workingPath,
-                $"Staged payload is outside expected staging root '{stagingRoot}'.",
-                EndpointFailureKind.PathPolicyRejected, ct);
-        if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(request.StagedPayloadPath!))
-            return await RejectAsync(root, request, workingPath, "Staged payload is outside endpoint path policy.",
-                EndpointFailureKind.PathPolicyRejected, ct);
+        if (_payloadPaths.StagingProblem(request, request.DestinationPath!, request.StagedPayloadPath!, pathPolicy) is { } problem)
+            return await RejectAsync(root, request, workingPath, problem, EndpointFailureKind.PathPolicyRejected, ct);
 
         return await RunScheduledAsync(request, path, EndpointVolumeWorkLaneKind.ContentHash, async token =>
         {

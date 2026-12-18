@@ -90,8 +90,11 @@ public sealed class FakeFileSystem : IFileSystem
         lock (_lock) _directories.Add(path);
     }
 
+    public Action<string>? BeforeFileExists { get; set; }
+
     public bool FileExists(string absolutePath)
     {
+        BeforeFileExists?.Invoke(absolutePath);
         lock (_lock) return _files.ContainsKey(absolutePath);
     }
 
@@ -179,16 +182,24 @@ public sealed class FakeFileSystem : IFileSystem
     }
 
     public bool DenyPayloadArchive { get; init; }
+    public bool RetainStage { get; init; }
+    public int ArchiveAttempts { get; private set; }
 
     public void PreserveFailedEndpointPayload(string fromPath, string toPath)
     {
+        ArchiveAttempts++;
+        if (RetainStage)
+            return;
         if (DenyPayloadArchive)
             throw new UnauthorizedAccessException("Archive unavailable.");
         Move(fromPath, toPath, overwrite: true);
     }
 
+    public Action<string, string>? BeforeMove { get; set; }
+
     public void Move(string fromPath, string toPath, bool overwrite)
     {
+        BeforeMove?.Invoke(fromPath, toPath);
         lock (_lock)
         {
             if (!_files.TryGetValue(fromPath, out var f))

@@ -89,12 +89,13 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 TrackSyncRoot = preparationRoot.TrackSyncRoot,
                 ObserveRootOnly = preparationRoot.ObserveRootOnly,
                 HashSelectedPathsOnly = preparationRoot.HashSelectedPathsOnly,
-                RequestedAt = startedAt
+                RequestedAt = startedAt,
+                RecoveryHours = request.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours
             };
 
             if (request.WizardTaskId is { } taskId)
                 _preparationControl?.Register(taskId, work.EndpointId, work.OperationId, cancellationToken);
-            await PublishAsync(root, work, cancellationToken);
+            await PublishAsync(root, work, request.Publication, cancellationToken);
             workItems.Add(new RootPreparationWork(preparationRoot, work, startedAt));
         }
 
@@ -209,6 +210,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private async Task PublishAsync(
         string endpointJobsRoot,
         EndpointWorkRequest request,
+        EndpointPublicationGuard? publication,
         CancellationToken cancellationToken)
     {
         _availability?.RequireAccess(endpointJobsRoot);
@@ -221,6 +223,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         if (EndpointWorkArtifactExists(endpointJobsRoot, request.OperationId))
             return;
 
+        publication?.RequireOpen();
         await _artifactStore.WriteRequestAsync(
             _trustService.Sign(request.Validate()),
             path,
@@ -378,6 +381,18 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
 
         async Task<EndpointWorkResult?> ReadTerminalAsync()
         {
+            if (execution)
+            {
+                try
+                {
+                    return await EndpointCessationEvidence.ReadAsync(_artifactStore, endpointJobsRoot,
+                        operationId, request.EndpointId, cancellationToken);
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new EndpointWorkStillRunningException($"Cannot confirm root observation {operationId.Value}. {ex.Message}", ex);
+                }
+            }
             var result = await EndpointArtifactReader.ReadIfPresentAsync(
                 completedPath, _artifactStore.ReadResultAsync, cancellationToken)
                 ?? await EndpointArtifactReader.ReadIfPresentAsync(

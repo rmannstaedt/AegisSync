@@ -176,6 +176,12 @@ try {
     $output = [IO.Directory]::CreateTempSubdirectory('AegisOutput-')
     try {
         Test-ReviewerProcess $output.FullName
+        # Even a multi-megabyte correction must stay on disk and outside the CLI message.
+        $prompt = Get-ReviewPrompt
+        if ($prompt.Length -gt 8192 -or $prompt -notmatch 'git -C' -or $prompt -notmatch 'work/' -or
+            $prompt -match 'BEGIN EVIDENCE|FINAL FILE|Do not call tools') {
+            throw 'Expected bounded instructions for direct review of the repository and Git diff.'
+        }
         Test-ExclusiveReview "$($output.FullName)/parallel" $schema $ok
         $session = New-Item -ItemType Directory -Path "$($output.FullName)/private"
         $publicResult = Join-Path $output.FullName 'review.json'
@@ -202,7 +208,8 @@ try {
         Set-Content -LiteralPath "$($prior.FullName)/proposal.diff" -Value 'Old behavior'
         Set-Content -LiteralPath "$($current.FullName)/proposal.diff" -Value 'Corrected behavior'
         $focus = Get-ReviewFocus $current.FullName 'parent-new' $paths $schema
-        if (!$focus.Contains('Missing contract') -or !$focus.Contains('Corrected behavior')) {
+        if (!$focus.Contains('Missing contract') -or !$focus.Contains('corrections.diff') -or
+            ![IO.File]::ReadAllText("$($current.FullName)/corrections.diff").Contains('Corrected behavior')) {
             throw 'Re-review must include the prior blockers and actual corrections.'
         }
         Assert-Blocked { Get-ReviewFocus $current.FullName 'parent-old' $paths $schema }

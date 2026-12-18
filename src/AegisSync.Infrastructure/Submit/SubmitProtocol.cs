@@ -11,6 +11,8 @@ public sealed record SubmitRequest
     public required string RunId { get; init; }
     public required string PlanPath { get; init; }
     public DateTimeOffset SubmittedAt { get; init; }
+    public bool RecoveredClaim { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public bool SafetyOverrideApproved { get; init; }
     public string? PlanRevision { get; init; }
     public string? SafetyAssessmentRevision { get; init; }
@@ -77,6 +79,12 @@ public static class SubmitProtocol
         if (File.Exists(finalPath) || File.Exists(processingPath))
             throw new IOException($"A submit request already exists for run id '{request.RunId}'.");
 
+        await WriteEnvelopeAsync(request, finalPath, replaceClaim: false, cancellationToken);
+    }
+
+    internal static async Task WriteEnvelopeAsync(
+        SubmitRequest request, string finalPath, bool replaceClaim, CancellationToken cancellationToken)
+    {
         var tmpPath = finalPath + $".{Guid.NewGuid():N}.tmp";
 
         try
@@ -90,7 +98,10 @@ public static class SubmitProtocol
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tmpPath, finalPath, overwrite: false);
+            if (replaceClaim)
+                File.Replace(tmpPath, finalPath, null);
+            else
+                File.Move(tmpPath, finalPath, overwrite: false);
         }
         catch
         {
@@ -128,6 +139,9 @@ public static class SubmitProtocol
                 PlanPath = planPath,
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                RecoveredClaim = root.TryGetProperty("recoveredClaim", out var recovered) && recovered.GetBoolean(),
+                RecoveryHours = root.TryGetProperty("recoveryHours", out var hours)
+                    ? AutomaticRecovery.ValidateHours(hours.GetInt32()) : AutomaticRecovery.DefaultHours,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
                     soa.ValueKind == JsonValueKind.True,
                 PlanRevision = ReadOptionalString(root, "planRevision"),
@@ -203,6 +217,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             PlanPath = ApprovedPlanPath(request.RunId),
             PlanRevision = request.PlanRevision,
             SubmittedAt = request.SubmittedAt,
+            RecoveryHours = request.RecoveryHours,
             SafetyOverrideApproved = request.SafetyOverrideApproved,
             SafetyAssessmentRevision = request.SafetyAssessmentRevision,
             JobDefinitionName = request.JobDefinitionName,
@@ -226,7 +241,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         if (request.GroupId is not null && File.Exists(path))
         {
             var existing = await SubmitProtocol.TryReadAsync(path, cancellationToken);
-            if (existing != submit)
+            if (existing is null || existing with { RecoveredClaim = false } != submit)
                 throw new InvalidDataException($"Staged request diverges for run '{request.RunId}'.");
             return;
         }
@@ -242,11 +257,6 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var runs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var committed = new Dictionary<string, bool>(StringComparer.Ordinal);
         var awaitingReceipt = 0;
-        foreach (var processing in ListOrphanedProcessingFiles())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            runs.Add(Path.GetFileName(processing)[..^".processing.json".Length]);
-        }
         foreach (var path in EnumeratePendingFiles())
         {
             var request = await SubmitProtocol.TryReadAsync(path, cancellationToken);
@@ -266,6 +276,12 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             runs.Add(request?.RunId ?? Path.GetFileName(path));
         }
 
+        // Follow the pending -> processing rename so an in-flight claim cannot slip between both reads.
+        foreach (var processing in ListOrphanedProcessingFiles())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            runs.Add(Path.GetFileName(processing)[..^".processing.json".Length]);
+        }
         return new SubmissionActivity(runs.Order(StringComparer.OrdinalIgnoreCase).ToArray(), awaitingReceipt);
     }
 
@@ -356,6 +372,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var group = await ReadCommittedGroupAsync(request.GroupId!, ct);
         return group is not null && group.Children.Any(child =>
             child.RunId == request.RunId &&
+            child.RecoveryHours == request.RecoveryHours &&
             child.PlanPath == request.PlanPath &&
             child.PlanRevision == request.PlanRevision &&
             child.SafetyAssessmentRevision == request.SafetyAssessmentRevision &&
@@ -426,18 +443,16 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             cancellationToken);
     }
 
-    public bool TryRequeue(ClaimedSubmitRequest claim, out string submitFilePath)
+    public async Task<string> RequeueInterruptedAsync(ClaimedSubmitRequest claim, CancellationToken ct)
     {
-        submitFilePath = SubmitPath(claim.Request.RunId, claim.Request.GroupId is not null);
-        try
-        {
-            File.Move(claim.ProcessingPath, submitFilePath, overwrite: false);
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
+        // Mark the claim while still owned. A crash on either side of the final move
+        // leaves its original submission time and recovery obligation intact.
+        if (!claim.Request.RecoveredClaim)
+            await SubmitProtocol.WriteEnvelopeAsync(claim.Request with { RecoveredClaim = true },
+                claim.ProcessingPath, replaceClaim: true, ct);
+        var path = SubmitPath(claim.Request.RunId, claim.Request.GroupId is not null);
+        File.Move(claim.ProcessingPath, path, overwrite: false);
+        return path;
     }
 
     public bool HasFailedSubmission(string runId) =>

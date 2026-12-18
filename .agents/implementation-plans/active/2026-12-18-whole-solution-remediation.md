@@ -1,0 +1,378 @@
+# Implementation Plan · Whole-solution remediation
+
+- **Status** Active
+- **Created** 2026-12-18
+- **Last updated** 2026-12-18
+- **Owner and context** AegisSync engineering · Ruben sets product and safety policy · Codex implements and verifies
+- **Plan file** `.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md`
+
+## Goal
+
+Resolve **all 26** findings from the 18 December whole-solution review of `5f295f70` and both reproduced Service failures. A finding closes only when its specific failure is covered by a regression, the implementation passes the applicable gates and its downstream reader observes the correct result. Severity determines order only.
+
+The local evidence at `artifacts/reviews/AegisSync-Solution-Review-2026-12-18.md` and
+`artifacts/reviews/2026-12-18-service-investigation/README.md` contains the review and traces. The obligations below stand independently of those ignored files.
+
+## Non-goals
+
+No installer or deployment, endpoint capacity or licensing changes, protocol redesign beyond the identified contracts, wholesale project split, blind metric reduction, global cleanup, access to real user jobs or automatic alteration of old approvals. Do not waive a finding because a healthy-path test passes.
+
+## Assumptions
+
+Verify the checkout, current docs, decisions, prior stage evidence and active plans before resuming. Base for implementation is `d32b1f12` plus this plan. Keep the existing UI → Orchestrator → FIREBIRD and AEGIS topology. The active endpoint recovery, one-way Mirror and acceptance plans supply additional release checks. Keep their live sign-off separate. Phase 16 remains independent.
+
+Read [AGENTS.md](../../../AGENTS.md), [README](../../../README.md), [project guide](../../../docs/PROJECT-GUIDE.md), [handoff](../../context/HANDOFF.md), [architecture](../../context/architecture.md), [progress](../../context/progress.md) and [decisions](../../context/decisions.md). Use the Design, Requirements, ImplementationPlan, SystemArchitecture, ResumeRecoveryDesign, CliReference, UIConcept, UIBehaviour, BusinessRules, SafetyRequirements and QualityRequirements documents under `docs/AegisSync-*.md`. Check the numbered rule index for each affected behavior.
+
+Apply the architecture, coding, persistence, service/job and UI standards under `.agents/standards` and [automated engineering acceptance](../../standards/automated-review.md). Use [plan-runner](../../skills/plan-runner/SKILL.md) to execute, refactor-planning before structural work, and architecture-review, code-review, ui-review and documentation-refresh as specified below.
+
+## Current Problem
+
+Several components infer final outcomes from partial evidence. In other paths a list for display substitutes for an authoritative inventory, a progress cache hides a real lock, or a shared draft outlives its editor. Protecting the next writer, status query, report and restart requires following each mutation to those readers.
+
+Two additional regressions are mandatory. They extend the coverage of the original findings without consuming any of their IDs.
+
+* **R1 · Temporary wait vanishes.** In `ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus(true)`, keep the source locked while another file finishes. In 28 isolated jobs, four of 5,600 ordinary status polls lost all progress. The same run IDs and read stacks recorded three Windows error 2 cases and one error 32 reading progress.json. Locking only the checkpoint during a poll reproduced the gap 20/20 times. The next poll showed the wait again. The original failed assertion alone cannot distinguish the native error.
+* **R2 · Failed payload location is stale.** In `FastOverwritePreservesOldFileOnStagedChecksumMismatch`, pause the destination after preservation and before its second item-state write. In both one-way directions and a two-way reverse override, 3/3 reports pointed to the consumed stage while the final endpoint evidence and retained bytes agreed elsewhere. Ordinary timing passed 3/3. Both originals survived and no baseline advanced. Replace the diagnostic delay with a deterministic barrier in the permanent regression.
+
+## Refactor Verdict
+
+Targeted refactoring is justified. Keep the current project graph. Share acceptance policy in Application, narrow required ports and isolate session state. More retries cannot resolve disputed evidence. Raising concurrency alone cannot recover capacity consumed by parked requests. Splitting long classes without moving a specific responsibility would leave the defects intact.
+
+## Desired End State
+
+Only validated and complete evidence advances durable state. Unconfirmed writes stay protected. Independent work continues during contention. Review, CLI, saved profiles, job status and reports agree after a restart. Every active and legacy case has an explicit supported outcome. All rows in the coverage table have dated evidence.
+
+## Correct Ownership / Boundary
+
+| Authority and lifetime | Producer and subsequent readers |
+| --- | --- |
+| Approved plan revision, route and request ID | Application admission and Orchestrator dispatch write once per approved run. Endpoints validate signatures and scope. Recovery and receipt lookup use the same identities. |
+| Per-action proof, wait, preservation and finalization | Endpoint owns the signed batch and its durable journal. Application validates evidence. Orchestrator reconciles validated observations into the action log. |
+| Job outcome, report revision and two-way generation | Orchestrator binds intent to plan and terminal evidence, then publishes. Status, history and restart read the same revision. Progress is replaceable telemetry. |
+| Editor and Review | Presentation owns per-window drafts and pending requests. Orchestrator owns saved definitions, tasks, reference lifetime and disposition. WPF handles view mechanics. |
+| Storage, transport and CLI | Infrastructure implements I/O, atomic publication and typed errors. Hosts translate contracts. Application owns retry classification and sync decisions. |
+
+## Behavior-Preserving Boundary
+
+Preserve ADR-025 through ADR-029. Fast compares relative path, size and modification time only. Deep hashes same-path, same-size pairs upfront. No extra reads of files approved for deletion or of old Fast overwrite targets. Source SHA-256 proof and independent verification of the closed stage remain mandatory for transfers. Respect old signed rules, authorization, optional restrictions, identity checks, staging on the target volume, suspicious-change guards, explicit approval and holding evidence. Retain the previous baseline after failure or cancellation.
+
+Only the endpoint decides expiry. Give each wait at least ten minutes and continue while independent work remains in its batch. After expiry permit **zero** file access for that action, including diagnostics, cleanup, retries and restart. A new approved sync is independent. A timed-out scan blocks the affected pair. Retry busy internal job records for two minutes at about 50 ms intervals outside global admission locks. Never infer absence or release a reservation from an unreadable record.
+
+## Affected Areas
+
+The stage ledger is the scope inventory. All entries start open. Record closure against the IDs here and in the completion log, including a test or artifact for each ID. Stage 14 must reconcile the full set.
+
+| Stage | Original findings | Additional regression | Scope |
+| --- | --- | --- | --- |
+| 1 | H1 | R2 | Active writers and failure disposition |
+| 2 | H2 | | Consistent transfer evidence |
+| 3 | H3 | | Stable completion and replay |
+| 4 | H10 | | History safe for deletion decisions |
+| 5 | M3, M4 | R1 | Waits and truthful status |
+| 6 | H4, M1, M2 | | Endpoint attempts, path policy and record contention |
+| 7 | H6, M8 | | Parked scans and bounded retry work |
+| 8 | M9, M14 | | Profile contention and schema validation |
+| 9 | H5, M13 | | Independent editors and lossless saves |
+| 10 | H7, H8, M6 | | Preparation ownership, recovery and inventory lifetime |
+| 11 | H9, M10, L1 | | Submission identity, rejection and claim handling |
+| 12 | M5, M7 | | Restart settings and diagnostic scan outcomes |
+| 13 | M11, M12, L2 | | Required capabilities, trust and contract documentation |
+| 14 | All 26 | Both | Integrated proof, documentation and closeout |
+
+## Risks
+
+The highest risk is releasing a writer or crediting a transfer on incomplete evidence. Never replay a possibly committed rename, substitute a name for identity, or turn a missing fact into verified success. Introduce readers before writers for durable changes. Record the version matrix, old and new fixtures and rollback readers before enabling a new writer. Unknown versions stay protected and diagnostic. Use matched service builds until mixed-version safety is proved. Retain the previous generation and original artifacts. Do not roll back to an incompatible writer over newer pending work.
+
+## Execution Control
+
+Use a separate, buildable change for each coherent correction within a stage. Start each with a failing regression or measured baseline. Record the original write, lifetime and next read, the intended owner and one reason to change. Apply the common verification and stop rules to **every** stage. The stage instructions below add specific evidence. Each stage's rollback point is the last verified revision immediately before that change. Preserve live state and evidence on rollback. Keep logically independent changes separable. Commit only when authorized.
+
+## Runner State
+
+**Stage 1 in progress** as of 2026-12-18. No stage is accepted yet. Review the [recorded decisions](#recorded-decisions) and [open questions](#open-questions) before implementation.
+
+## Review Stop Points
+
+The implementing agent collects outstanding material decisions before implementation, carries forward agreed answers and records them below. A decision holds affected behavior. No owner code review is required. Review safety, contracts, dependency direction, substitution, duplicate policy and failure semantics before advancing. Recheck public changes and persisted readers explicitly. Stop on lost evidence, a failing gate or a newly discovered material choice. Otherwise continue automatically through the requested scope.
+
+## Implementation Stages
+
+### Stage 1 — Protect live work and preserve the true failure location
+
+**In progress · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
+
+* Separate pre-publication rejection from uncertain dispatch in `EndpointCoordinatedStagedExecutor`, `FileEndpointExecutionWorkClient`, `OrchestratorPlanSubmissionService` and recovery. Preserve run ownership, action identity, diagnostic and reservation until validated evidence or acknowledged cessation covers every possible writer. Keep healthy file operations within the active job moving. Do not mask failures with a success terminal state.
+* Enforce the single-job rule at Orchestrator admission and dispatch and at endpoint claim and recovery, including after process restart. Exercise two clients racing to start, disjoint paths on the same endpoint, disjoint endpoints on one Orchestrator, and competing jobs arriving at one endpoint. A second job must not start. Do not treat retries, same-job pair work or status and cancellation requests as new jobs. Test a multi-pair launch and preserve independent file progress. Maintain path reservations as an additional safeguard.
+* Apply D1's per-interruption limit (default 24 hours) to interrupted runs. Persist enough evidence to enforce each original deadline at each endpoint even without the Orchestrator. Recheck before resuming execution. Restart, polling and unsuccessful recovery attempts must never grant a fresh window. If older records cannot establish eligibility, preserve the evidence and prevent automatic execution until eligibility is established. Update the [recovery design](../../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption) when implementing this change.
+* Keep the endpoint's pre-move failure record in `EndpointWorkService`. Distinguish the durable mismatch cause from the final payload location. Make `EndpointItemEvidence`, live observation and `OrchestratorJobReconciliationService` wait for settled preservation evidence before appending terminal details. Reconcile from endpoint-local evidence across a crash. Never infer a remote path from its suffix.
+* Run R2 for all three routes. Compare the endpoint result, action event, report JSON and Markdown, retained bytes, originals and prior baseline. Exercise a restricted endpoint retaining the stage, failed relocation, a crash between writes and a missing terminal record. Verify no second transfer or rename. Stop if an active overlap is admitted, a path becomes stale or a valid failure cannot settle. Update recovery and safety docs.
+
+### Stage 2 — Require one transfer acceptance rule
+
+**Pending · Contract and verification · H2 · Decision D1.** Put semantic validation in Application's `EndpointCompletionEvidence`. Bind operation, action, side, translated paths, stage, size, algorithm and canonical SHA-256 to the approved digest or corresponding source proof. Let Infrastructure and endpoint stores supply typed observations. Use the same rule in live mapping, `EndpointItemEvidence`, reconciliation, executor and `TwoWayBaselineBuilder`.
+
+Use a common fixture suite for Fast and Deep, both directions, item fallback, signed results, restart and baseline construction. Change one field at a time, including equal short digests, unequal valid digests, wrong route, missing proof and valid namespace translation. Require identical outcomes across readers, no premature success and unchanged scan/hash counters. Verify both D1 labels in Jobs before and after restart, including an offline endpoint. Update business rules, UI, artifact and recovery contracts.
+
+Use a controlled clock to test immediately before, exactly at and after the configured deadline (default 24 hours). Cover an endpoint restarting with the Orchestrator offline, repeated failed recovery, a deliberate pause longer than 24 hours, an uninterrupted long run and an already expired file lock. Prove an expired run never resumes automatically, even after reconnection. Verify that reconciling existing evidence cannot restart file operations and that a fresh, separately approved run remains possible once previous writers are ruled out.
+
+### Stage 3 — Bind completion to immutable evidence
+
+**Pending · Persistence and recovery · H3 · Decision D1.** In `JobCompletionService`, `JobMetadata`, `FileSystemJobStore`, `JsonlActionEventLog` and `ReportBuilder`, bind the pending revision to the reviewed plan, terminal action snapshot or verified journal prefix, verdict and any settled generation. Validate the entire binding on retry. Only replay publication. Keep diagnostic uncertainty visible and preserve valid partial cancellation reports.
+
+Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry intact, with a shortened journal, a valid substitute plan reusing action IDs, and a different baseline generation. Require the exact same revision and counts in metadata, both reports and the published generation on intact retry. Block mismatches without transfer or rollback of a published generation. Update ResumeRecoveryDesign and persistence rules.
+
+### Stage 4 — Keep incomplete history from strengthening a deletion
+
+**Pending · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+
+Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
+
+### Stage 5 — Keep waits visible and terminal counts authoritative
+
+**Pending · Status and UI · M3, M4, R1.** Add a deterministic HTTP test that opens progress.json exclusively during a source lock and another that simulates a transient replacement gap. In `OrchestratorStatusQueries` and group projection, preserve live `EndpointFileWaits` independently of a missing checkpoint. Represent unavailable telemetry honestly. Queue bounded repair outside polling. Keep the two-minute record policy for authoritative records. A stale progress sample must not outvote a terminal summary.
+
+* Trace `RunPreparationDirector` → `WizardTaskService` → `WizardStepViewModels`. Surface first-file and zero-byte Deep waits even without totals. Update and clear on message-only changes. Exercise two waits, release and expiry. Preserve the Deep activity stream.
+* Drop the final checkpoint write in `ProgressTrackingActionEventLog`. Compare list, single, group, retained Review and both reports before and after restart. Bind counts to the completion revision or journal position. Exercise R1 on both endpoints, with no arbitrary sleeps in assertions. Repeat the 28 × 200 poll workload and require zero lost active waits, zero invented failures and no stale notices after release. Update status contracts, UI behavior and recovery docs.
+
+### Stage 6 — Separate payload attempts, blocked paths and internal records
+
+**Pending · Endpoint I/O · H4, M1, M2.** Capture the Stage 7 cost baseline before changing row traversal. Classify faults at the read, write, identity, proof and intent boundaries in `EndpointWorkService`, its lock handling, `EndpointMirrorWork`, `EndpointFinalization`, `WindowsEndpointPathPolicy`, `SystemFileSystem` and `JsonEndpointWorkArtifactStore`. Match returned and thrown failures. Keep three total attempts for eligible precommit payload faults. Keep offline storage, locks, interruption and internal record contention out of that budget.
+
+Test one failing row before two good rows on each endpoint. Exercise access denial, transient read, persistent write fault, exclusive identity handle, replaced disallowed path, locked intent alone, locked stage alone, locked final file alone and lost rename acknowledgement. Verify the right path, attempts, original deadline and unchanged policy on retry. Test single and batch work, restart after expiry and zero subsequent probes. Stop on policy bypass, replay or starvation. Update SR-JOB, service standards and lock guidance.
+
+### Stage 7 — Release worker capacity and bound repeated work
+
+**Pending · Scheduling and measured performance · H6, M8.** In `EndpointWorkRunner`, `ScanFileWaits`, volume scheduling and `FileEndpointRunPreparationWorker`, separate waiting work from executing slots. Bound accepted backlog, preserve signed claim ownership, cancellation and original lock journals. Distinguish absent workers from a known queue. Four waiting requests must not exhaust the five-minute pickup budget of a healthy fifth.
+
+Use a controlled clock and five scan requests within one preparation. Park four and let the fifth finish on an idle volume while another job remains blocked. Test release, cancellation, restart and expiry separately. Compare the same large batch with 1, 100 and 1,000 blocked rows near the start and end. Record artifact opens, journal bytes, per-poll work and peak memory before and after. Remove repeated completed-row and whole-lock-set work where measured, using revision-bound cursors or bounded deltas with validated reconstruction. Prove missing or corrupt optimization data cannot skip work. Require evidence of bounded retry cost, no lost terminal rows and no weakened expiry. Update scheduling and quality docs.
+
+### Stage 8 — Protect approved profiles during contention and writes
+
+**Pending · Admission and persistence · M9, M14.** Through `JsonProfileRepository`, `JobAdmissionService`, `TwoWayReviewService` and dispatch, propagate typed busy results. Release shared gates before retry. Retain the same receipt and recheck all admission conditions on reacquisition. Hold the profile before admission and during child dispatch. Release it unchanged, edited and after the contention budget. Confirm one effective job, responsive status and controls, no competing job start and only a real change invalidates approval.
+
+Align `ProfileValidator`, `OrchestratorEngineEndpoints` and every profile writer with the supported reader version before atomic replacement. Test unsupported create and replace, missing legacy version and valid version 1. Check listing, exact previous revision and successful reload. Stop if a caller can hide a saved definition or bypass stale-revision checks. Update profile API and persistence contracts.
+
+### Stage 9 — Isolate job drafts and preserve unrelated fields
+
+**Pending · MVVM and persisted settings · H5, M13 · Decision D3.** Move draft lifetime from shared composition state to each Add, Edit or Copy window. Keep shared clients and the separate inline flow. In `App`, `JobsListViewModel`, `JobsView` and `ProfileEditorViewModel`, require a successful identity-matched load and bind save completion to its draft and revision. Keep WPF code-behind visual only. Align editor and server normalization with D3.
+
+Open A, edit B, add C, cancel B, save A and reopen all. Repeat with missing B, delayed load and edits during save. Test a name-only change and a copy with saved endpoint IDs and machine names. Verify visible values, dirty flags, serialized profile, IDs, revisions and next Review. Preserve initial focus, keyboard flow and selection. Stop on any unintended scope change.
+
+Test a two-pair job including a legacy `isEnabled: false` entry. Both listed pairs participate in fresh preparation before and after editing, copying and reloading the job. Reading a job must neither rewrite it nor expand an existing approval. In Review, choose **Skip** for one pair. Verify the skipped pair contributes no executable actions, including filtered descendants, and the other pair is unaffected. Verify the job definition is unchanged and both pairs participate again in a new run. Cover one-way and two-way jobs. Check FR-004, BR-FOLDERPAIR-002 and UI-FOLDERPAIR-002 against the implementation.
+
+Correction to M13. `JsonProfileRepository` already derives the removal policy from the saved sync direction when reading, and the writer stores no separate policy field. Renaming a saved job does not itself switch a report-only policy to Mirror. Keep direction-based reviewed removals and diagnostic plan behavior unchanged. The editor correctly treats every listed pair as active. Address the inconsistent filtering of legacy flags during preparation and the loss of endpoint definitions when the editor sends an empty list on save.
+
+### Stage 10 — Give preparation records an explicit lifetime
+
+**Pending · Lifecycle and cleanup · H7, H8, M6 · Decision D2.** Separate startup UI reset in `MainWindowViewModel` and `NewJobWizardViewModel` from global operator cleanup. Use a complete cancellable inventory for `WizardTaskService`, `FileSystemWizardTaskStore`, startup recovery and competing-work checks. Reconcile IDs against `PreparationControlLedger`. Distinguish busy, malformed, missing and incomplete display lists. Prevent duplicate ownership without holding a global lock through waits.
+
+Track `RunPreparationDirector` and `FileReviewInventoryStore` references through revisions and pending receipt lookup. Make cleanup preview and execution revalidate identities and all live references. Open desktop B while A scans, waits and holds a combined Review. Verify B cannot start another job or cancel A by opening. Submit A's original revisions. Lock an active task across restart and a competing start request, then release, damage or withhold it. Verify single ownership, cancellation and actionable errors. Test stale preview, unrelated lookalikes, abandoned and referenced sidecars. Require logged abandonment before reclaiming only eligible temporary artifacts. No live or unknown file may be removed. Update UI-EXEC-005, cleanup and recovery guidance.
+
+### Stage 11 — Preserve submission identity and separate claim outcomes
+
+**Pending · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
+
+Separate claim disposition from terminal job result in `OrchestratorPlanSubmissionService` and `OrchestratorHostedService`. Exercise single and group stale reviews, threshold change, Skip then direction edit, committed request with lost reply, one-way and two-way admitted failures. Require no job on definite rejection, one run on retry with the same ID and no admitted job archived as a failed submission. Update API, CLI and Review docs.
+
+### Stage 12 — Restore settings and report partial scans
+
+**Pending · Configuration and CLI · M5, M7 · Decision D4 for scan behavior.** Use one startup mapping from `RuntimeConfigurationStore` to both completion-sound observers. Through HTTP save false, recreate the service and desktop, verify both stay silent and test the old default. Preserve all unrelated settings.
+
+In `ScanCommand`, consume `ScanService` error and completeness evidence. Display counts and return exit code `2` for incomplete scans. Test inaccessible entries, zero files, cancellation and a complete manifest. Inspect stdout, stderr, footer and refusal by compare and plan. Stop on a misleading success message or loss of the request/exit contract. Update CLI reference, settings docs and user manual.
+
+### Stage 13 — Require the contracts consumers actually use
+
+**Pending · Structural correction and documentation · M11, M12, L2.** Audit composition before changing interfaces. Extract only necessary capabilities from `IJobStore`, `IEndpointWorkArtifactStore`, `IEndpointExecutionWorkClient` and `IOrchestratorControlClient`. Require writer ownership, complete inventories, proof, intent, revisions, Mirror support and dispatch preconditions at consumers that depend on them, including `ResumableStagedExecutor`. Leave telemetry explicitly optional. Reuse concrete adapters. Share contract tests across real stores and fakes, including opaque byte cursors with non-ASCII input, reset and truncation.
+
+Eliminate the permissive unpaired runtime substitute from `EndpointWorkTrust`. Verify unconfigured, unsigned and foreign work cannot reach local I/O, and properly paired work still succeeds across all host roles. Add focused type headers and XML guarantees for `IEndpointLockJournal`, `IReviewInventoryStore`, `LockPass`, preparation helpers, `OneWayPlanGeneratorTests` and changed boundaries. Explain durable acceptance, absence, cursor lifetime and prohibited reads. Compare comments with tests. Stop if unsupported required operations remain silent. Refresh architecture and service standards.
+
+### Stage 14 — Verify every finding and close the plan
+
+**Pending · Integrated verification, review and documentation.** Revisit the original ledger by ID against actual code and regression evidence. Require ten high, fourteen medium and two low closures plus R1 and R2. A missing case, unverified workaround, stale receipt or unresolved serious finding keeps its stage open. Run final architecture-review, code-review, ui-review, documentation-refresh and the full gate. Reconcile the walkthrough and pending release tests. Archive only under the repository's plan rules and update the solution entry.
+
+## Overall Verification Strategy
+
+From the repository root in PowerShell, run preflight before each change. Execute the narrowest affected suites first, then the entire gate. The fixture matrix in each stage is required, even when the ordinary suite already passes.
+
+```powershell
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
+dotnet build AegisSync.slnx -nodeReuse:false
+dotnet test tests/AegisSync.Service.Tests -nodeReuse:false --filter "FullyQualifiedName~ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus|FullyQualifiedName~FastOverwritePreservesOldFileOnStagedChecksumMismatch"
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
+```
+
+For each stage record its scope, owner, files, tests, before/after outcomes, accepted proposal ID, remaining limitations, docs, deviations and next stage in the completion log. The implementing agent owns fixes and automatic re-review. The hook separately checks each authorized commit. Use the Windows workflow for deterministic CI. Keep timing, logs, artifacts and private diffs local. Repeat UI tests on a free desktop for UI changes.
+
+## Follow-on Reviews and Documentation
+
+Apply code-review to every implementation stage and architecture-review at least to stages 1–8, 10–11 and 13. Use ui-review for stages 4–5 and 9–12. Review the real artifact producers and downstream readers. A larger method count by itself does not close or open a finding. Revisit exception scope and interface guarantees when composition changes.
+
+## Documentation Impact
+
+Run documentation-refresh alongside each changed contract and again before closure. Update the relevant numbered rules, design, recovery, CLI, user manual, progress, decision log and handoff. Keep the existing implementation roadmap and release plans consistent. Do not mark live acceptance complete based on fixtures.
+
+## Final User Test Instructions
+
+Pending implementation. These are operator acceptance scenarios, independent of automatic code review. Use matched builds in an isolated test environment with approved, disposable roots and no real jobs. Preserve the old working set and reports. The implementing agent performs automatable checks.
+
+1. On a free Windows desktop, run the following from the checkout. Expect the interactive suite to execute without skips.
+   ```powershell
+   $env:AEGISSYNC_RUN_UI_TESTS='1'
+   try { dotnet test tests/AegisSync.Presentation.Wpf.Tests -nodeReuse:false }
+   finally { Remove-Item Env:AEGISSYNC_RUN_UI_TESTS }
+   ```
+2. Prepare a Fast pair with one missing file, one changed file and one unchanged file. Change direction on selected rows, then Refresh and Run. Confirm no Fast comparison hashing, visible approved removals, retained selection and checksum evidence on actual transfers. Repeat with Deep, including a same-size mismatch.
+3. Open an editor for A, then B, cancel B and save A. Reload both. Check only the intended definition changed. Prepare A with changes in two pairs. Choose **Skip** for one pair in Review. Verify only the other pair executes, the saved list stays intact and a fresh run prepares both pairs. Open another desktop during preparation and during Review. Verify the first can still submit. Save sound off, restart and verify the preference.
+4. On FIREBIRD and AEGIS with disposable pairs, lock one source and let another file transfer. Confirm visible waits, unaffected progress and successful recovery on release. Repeat with a destination lock through the approved deadline. Restart after expiry, release the lock and verify no later access for that action. Use the deterministic tests for precise handle counts. Confirm a fresh approved run is independent.
+5. Interrupt observation after dispatch and try another job, including one with no overlapping paths or endpoints on the same Orchestrator. Verify it stays blocked while the first job is active. Use controlled fixtures to verify the two legacy status labels and the configured automatic recovery limit independently of deliberate pauses and the per-file lock deadline. Compare the endpoint outcome, action journal, reports, live counters, reservation and next baseline. Use controlled fixtures for damaged evidence and checksum mismatches. Do not damage real job records or payloads.
+6. From a test shell run `aegissync scan <isolated-root> --out <new-manifest.jsonl>` with one inaccessible entry. Verify explicit counts and exit code `2`. Check that subsequent planning refuses incomplete input. Retry an uncertain test submission using the original request ID and verify one receipt.
+7. Save test evidence before retiring test jobs. Release handles and stop only fixture processes. Preview cleanup, verify references and leave unknown artifacts alone. Record pending two-machine and installed-service tests separately from automated completion.
+
+## Recorded Decisions
+
+These are approved targets awaiting implementation, not descriptions of the current build.
+
+* **D1 · Legacy evidence, stages 1–3 and 5.** Decision A. Keep unverifiable results distinct from success. Preserve reports and guard the paths until evidence is repaired or the endpoints are confirmed stopped. Show `Verifying...` in Jobs while the old job can still resume. Show `Finished (unverified)` once it cannot restart and outstanding writes are ruled out. Never promote unverified work to a successful baseline.
+* **D1 · Automatic recovery of interrupted runs.** Capture the Settings value in whole hours on approval. Use 24 hours by default and for older runs. Zero disables automatic recovery. Exclude deliberate pauses. Each interruption has its own window, starting from the last reliable checkpoint. Only genuine resumption separates interruptions. Do not accumulate independent outages or reset the window on a restart, a failed attempt or an unchanged wait. At expiry no new work can start. Keep reservations until all writers are accounted for. The limit has no effect on a continuously active job or the separate per-file lock deadline.
+* **D1 · Desktop independence.** After approval, closing the desktop never interrupts service execution. Verify the Jobs view still shows success for a 122-hour run when the user returns at hour 160. Verify three separate 18-hour interruptions can recover with the default setting, with demonstrable progress in between.
+* **Current scheduling scope, stages 1, 7, 8 and 10.** At most one active job per endpoint and one per Orchestrator, even for disjoint endpoint sets. Continue independent operations within the same job. Both forms of multi-job concurrency are separate [backlog items](../../../docs/AegisSync-ImplementationPlan.md#backlog).
+* **D2 · Session cleanup, stage 10.** Decision A. An active preparation or Review blocks another start. Reset only the opening desktop. The Orchestrator must establish abandonment, log it and clean up the abandoned session's safe temporary files. Unknown ownership blocks a competing start. An offline client alone does not establish that endpoint work has stopped.
+* **D1 · Abrupt interruption.** Anchor the 24-hour limit to the last reliable durable checkpoint when the exact interruption time is unavailable. Periodically checkpoint long operations. Without trustworthy timing, block automatic recovery.
+* **D2 · Review lifetime.** Closing or losing the owning desktop, including a power failure, discards its unsubmitted Review. The next session must prepare again. Verify ownership and cessation before reclaiming files. A temporary loss of connectivity alone does not establish that the desktop closed. Preserve any committed submission and its receipt.
+* **D3 · Folder pairs in named jobs, stage 9.** Every pair listed in a job is active. The job editor has no enable/disable setting. Choose **Skip** for the pair in Review to exclude it from that run only. Remove the pair from the job to exclude it from future runs. Preserve unrelated settings, including endpoint definitions, when editing or copying a job.
+* **D4 · Partial scans, stage 12.** Decision A. Explicitly report incompleteness and counts and return `2`. Preserve the separate cancellation outcome.
+
+## Open Questions
+
+The initial decisions are recorded. Ruben chose direct read-only review of the full proposed
+repository and Git diff. Keep all stages uncommitted unless explicitly authorized.
+
+## Completion Log
+
+* 2026-12-18 · Ruben authorized local commits at accepted stage boundaries with the full
+  pre-commit gate. No push. Pre-commit review `f6790cc5c3b4463fbfa547e201e7915c` reopened
+  Stage 1 after the original acceptance of tree `30dacc73`. Four new regression cases failed
+  before the correction. Endpoint recovery now writes recovered ownership before requeueing,
+  retains the conservative deadline while parked and recognizes an already published source
+  proof at expiry without payload access. Orchestrator reconciliation now disputes contradictory
+  Mirror rows before recording progress or dispatching dependent work. Recheck the staged
+  proposal separately from the active Stage 2 changes.
+
+* 2026-12-18 · Stage 1 focused review `8a2ce143ef47452b8a2ce797ab6cc4f7` passed 1,560
+  Release tests with 15 optional skips. The source could go offline after checking terminal
+  artifacts. Both newly injected disconnections reproduced dispatch, one before and one
+  during the item read. Required evidence reads now check availability on each side.
+  Endpoint replay and reconciliation share the exhausted failure rule.
+
+* 2026-12-18 · Stage 1 focused review `0ec6fadcba904797ba96bdd18b98e117` passed 1,554
+  Release tests with 15 optional skips. Four more regressions showed that settled failures
+  in item state before batch publication could disagree with the receiver or journal.
+  Recovery now resolves both sides for each approved copy before appending any transitions.
+  A present batch row takes precedence over saved state. A retryable failure remains distinct
+  from a settled one. The two positive controls verify those distinctions.
+
+* 2026-12-18 · Stage 1 focused review `2f1d53288ea146dcae98081f7de99166` passed 1,547
+  Release tests with 15 optional skips. Five restart cases reproduced contradictory results
+  for previously settled actions. Compare endpoint outcomes with the replayed journal before
+  projecting any transition. Source success alone is compatible with a later receiver failure.
+  A contradiction retains ownership and cannot renew the interruption or start a removal.
+  Two further cases reproduced a failed source row combined with a successful receiver row
+  or state before replay. Both must hold dependent work even without a prior journal event.
+
+* 2026-12-18 · Stage 1 focused review `1de216b045d84598bf8a71f57c46fa76` passed 1,543
+  Release tests with 15 optional skips. A terminal failure without a destination path could
+  fall back to older saved success. Reproduced that case plus a wrong relative path and size.
+  Validate the terminal batch before any transitions and prefer its rows across roots.
+  Only an absent row permits item fallback. An already finalized copy with duplicate results
+  also blocks dependent work. Zero-warning build and focused tests passed (9 restart cases,
+  567 Application, 36 execution client). Independent acceptance pending.
+
+* 2026-12-18 · Stage 1 focused review `c617cd4dfa9947a28fdbcdee7c01fa73` passed 1,542
+  Release tests with 15 optional skips. The remaining blocker reproduced with a single
+  terminal batch claiming both success and failure for one copy, a saved successful row and
+  a pending directory removal. The executor was invoked once. The shared Application reader
+  now treats any duplicate action ID as disputed before any projection or fallback. Check
+  the interruption anchor, absence of synthesized success and zero dispatch on restart.
+
+* 2026-12-18 · Stage 1 review `0f4fd789e0d446b982596e726111c691` passed 1,537 Release tests
+  with 15 optional skips. All four blockers reproduced in five cases. Preparation now publishes
+  definitive scan failures separately from retryable terminal writes. Recovery checks one
+  dispatch owner per pass, even after fresh progress. All routed terminal evidence must agree
+  before using saved item state. Future copy and Mirror times cannot grant a new window.
+  Rejected submissions retain the approved hours. The first correction raised an exception
+  for an unexpected operation ID. The revised reconciliation outcome carries an explicit
+  dispute with no synthesized events. Debug build, 567 Application tests and 27 deferred
+  completion tests passed. Exact proposal acceptance pending.
+
+* 2026-12-18 · Stage 1 review `27f0b53ab9344d24a03bcdbea730ee92` passed 1,528 Release tests
+  with 15 optional skips. All 42 WPF tests ran separately with desktop tests enabled. The reviewer
+  blocked four cases, reproduced in Application and Infrastructure. Endpoint and Orchestrator
+  now distinguish original work times from proof replay and batch publication. Signed control
+  history separates deliberate pauses from a missed Resume and later outage. Mirror policy
+  rejection releases the launch. Execution-time root observations require unambiguous cessation.
+  The Debug solution build passed with zero warnings, as did Application (566) and the execution
+  client suite (36). Independent acceptance remains pending.
+
+* 2026-12-18 · Stage 1 review `082569abbc9141629bbaa7121189364e` passed 1,508 tests with 15 optional
+skips. Independent review blocked five paths. Reproduced nine endpoint failures and a late Mirror
+dispatch. Routed rejected and completed requests through common settlement. Preserved signed pause
+revision ordering and retried acknowledgements from the working claim. EndpointPublicationGuard
+rechecks delivery eligibility for execution and two-way verification.
+
+* 2026-12-18 · Stage 1 scope clarification, preflight `663af514cbdf4700b6bf887b20649311`. Ruben confirmed
+per-interruption timing and newly approved runs only. Settings, group receipts, queue, job metadata
+and signed endpoint requests now carry recovery hours. Independent controlled-clock regressions
+reproduced cumulative downtime in endpoint and Orchestrator recovery. Both passed after clearing
+the interruption on durable progress. The disconnected desktop case passed at 0, 24 and 36 hours
+with a simulated 122-hour service run and a new client at hour 160. Fresh Jobs view model, Settings
+validation, WPF binding, persisted configuration reload and signature changes passed focused checks.
+Full acceptance remains pending.
+
+* 2026-12-18 · Stage 1 direct review `750298e0e7534ee5bce687c121482081` on tree `8bce5ad9`
+passed the build and 1,500 noninteractive tests with 15 optional skips. Full review blocked
+four additional recovery paths. Reproduced nine failures in the real worker, job store and
+hosted submission queue. Bound pause exclusion to the signed Resume timestamp. Retain the
+working claim on access failure and retry the journal separately once the request moves.
+Persist the interruption before recovered Created jobs become Running. Atomically mark
+abandoned claims and carry their submission time through admission and durable job creation.
+Existing store doubles now accept the optional interruption timestamp. Debug build, 549
+Application tests, ten SubmitProtocolTests and four OrchestratorDeferredCompletionTests for
+Created and orphaned submissions passed. Await fresh full acceptance.
+
+* 2026-12-18 · Stage 1 direct review `bfb276a069d744b0867b85f5f72e760a` read the Git diff, changed
+files and unchanged dependencies on tree `e7ba1ec6`. The Release suite passed 1,490 cases with
+15 optional skips. The reviewer blocked six recovery paths. Reproduced each before correction.
+FileEndpointExecutionWorkClient now distinguishes prepared and attempted requests. A restarted
+HTTP fixture settles a failed source without sending its destination and admits the next launch.
+EndpointLaunchCoordinator keeps the original interruption deadline through parked retries.
+TwoWayRunVerification can only reuse saved settlement after expiry. EndpointWorkService releases
+claims on terminal replay. JobCompletionService requires a lifetime inspector for routed work.
+EndpointSourceFailureReader rejects disputed results. Application passed 545 tests and six
+focused Service cases passed. Added conservative checks for legacy and malformed dispatch entries.
+Full acceptance pending.
+
+* 2026-12-18 · Stage 1 review tooling, preflight `422ad28df3b44abb9e81ca8eebef6516`. The oversized request
+and an interactive approval failure reproduced before correction. The installed Codex CLI with explicit
+Windows MXC isolation and noninteractive read-only settings read the diff and source. A native probe
+verified all 62 changed paths against the parent and proposed tree, read an unchanged file and a new
+file, denied write access and left the checkout fingerprint intact. The gate now lets the reviewer
+read the full solution, Git refs and prior review evidence directly. Offline gate and hook fixtures
+passed including partial staging, new working objects and transformed files. Repeat full acceptance.
+
+* 2026-12-18 · Stage 1 verification checkpoint. A crash fixture first reproduced a probe of a stage after an administrator revoked its path access. Shared `EndpointPayloadPaths` checks now prevent that probe, preserve the mismatch and report an unconfirmed location. Expired recovery uses journal evidence only. `dotnet build AegisSync.slnx -nodeReuse:false --no-restore` succeeded. Local `pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode CI` run `44bc677ae9f541e6abcd9aa4a36931f0` passed the Release build, all eight test inventories, architecture checks, performance cases and gate self-tests. 1,490 passed, including 200 Service cases, with 15 opt-in WPF skips. No desktop or live two-machine acceptance was performed. The large-class, constructor and branching signals still require independent review. This run issues no acceptance receipt. The 42 current source files alone exceed the review input limit. Stage 1 is unaccepted pending the above decision. No other stage has started.
+
+* 2026-12-18 · Stage 1 additional evidence. The Service fixture now restarts the HTTP host over the same spools after loss of either publication acknowledgement. Both cases retain reservations and finish the original transfer. A two-way case injects an unreadable progress sample while one direction is locked. The other direction finishes, an overlapping job is rejected and the baseline advances only after the remaining transfer. Continuous work and a three-day pause both survive the 24-hour boundary. Three ambiguous restart cases, two live observation cases and their cancellation checks failed before requiring consistent terminal evidence in Application. Recovery, live status, control, launch ownership and reconciliation now share `EndpointCessationEvidence`. Solution build passed with zero warnings. Application passed 539 tests and the execution client passed 30.
+
+* 2026-12-18 · Stage 1 acceptance remains open. Initial Release verification found a future-clock assumption in two group cases. Corrected local time anchoring and added a skew test. Gate run `89352ebc6c7b471fbb4c4abb2e0390db` on parent `d32b1f12`, tree `21f07c8d`, passed 1,480 tests with 15 opt-in skips. The independent reviewer rejected the input before inspection with `input_too_large` (1,609,129 characters, maximum 1,048,576). No review verdict or acceptance receipt was issued. See the local log under `artifacts/architecture/runs/`. Resolve the review capacity decision and repeat full acceptance with the additional changes before advancing to Stage 2.
+
+* 2026-12-18 · Stage 1 candidate. H1 reproduced with three injected dispatch and observation failures and four malformed or wrong-identity response cases. Four admission checks reproduced competing launches. Endpoint and Orchestrator restart fixtures initially ran at the exact 24-hour boundary and beyond. Added endpoint-local ownership and checkpoint persistence, explicit rejection versus uncertainty, routed cessation checks before completion, admission under the shared gate and recovery guards. Updated the safety, recovery and system architecture documents. Read additive interruption and disposition fields conservatively, require matched services, and retain prior evidence. Debug solution build passed. Application 534 passed, Infrastructure 232 passed with two opt-in skips, Service 197 passed on targeted iterations. The first Service run failed eight assertions involving rejection precedence and settlement timing. Fixed stale Review diagnostic precedence and asserted earlier rejection and single-pass lock settlement. Full candidate acceptance and independent review pending.
+
+* 2026-12-18 · Stage 1 preflight `13a1c16410164df6910c158bf09d7dfb`. Reviewed all 14 stages. Ruben settled abrupt interruption and desktop loss above. R2 reproduced 3/3 with a real HTTP fixture reconciling on each side of the move. Both observations were prematurely terminal. After separating the endpoint's disposition from the mismatch, `dotnet test tests/AegisSync.Service.Tests --no-restore -nodeReuse:false --filter FullyQualifiedName~FastOverwritePreservesOldFileOnStagedChecksumMismatch` passed 3/3. H1, remaining recovery cases and acceptance pending.
+
+* 2026-12-18 · Ruben confirmed D3. Membership in the saved job makes a pair active. **Skip** in Review applies to one run. Updated the scope and regression checks for M13.
+
+* 2026-12-18 · Ruben approved 24 hours from interruption for automatic recovery, excluding deliberate pauses. Recorded endpoint enforcement and boundary tests.
+
+* 2026-12-18 · Recorded decisions 1A, 2A and 4A, current single-job limits and future concurrency backlog. Corrected the M13 deletion-policy example after tracing saved profile loading.
+
+* 2026-12-18 · Planning baseline. Safeguards committed at `d32b1f12`, accepted tree `cda0bb6cdecefbcbfa775f8b353c5d661e6a687a` with 1,463 passing tests and 15 opt-in skips. Separate desktop run passed 41/41. Isolated diagnostic fixtures reproduced R1 and R2. No application finding has been closed.

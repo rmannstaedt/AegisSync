@@ -119,6 +119,8 @@ public sealed record EndpointWorkItem
     }
 }
 
+public sealed record JobPausePeriod(DateTimeOffset Start, DateTimeOffset End);
+
 // Defines an endpoint operation whose signed fields authorize its local work.
 public sealed record EndpointWorkRequest
 {
@@ -140,6 +142,7 @@ public sealed record EndpointWorkRequest
     public string? RootPath { get; init; }
     public JobControlMode? ControlMode { get; init; }
     public long? ControlRevision { get; init; }
+    public IReadOnlyList<JobPausePeriod>? Pauses { get; init; }
     public bool AllowMissingAsEmpty { get; init; }
     public bool ComputeHash { get; init; } = true;
     public bool IncludeDirectories { get; init; }
@@ -161,21 +164,31 @@ public sealed record EndpointWorkRequest
     public string? ExpectedDestinationChecksum { get; init; }
     public IReadOnlyList<EndpointWorkItem>? Items { get; init; }
     public required DateTimeOffset RequestedAt { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public EndpointWorkAuthorization? Authorization { get; init; }
 
     public EndpointWorkRequest Validate()
     {
+        AutomaticRecovery.ValidateHours(RecoveryHours);
         ValidateSchema(SchemaVersion, nameof(SchemaVersion));
         ArgumentNullException.ThrowIfNull(OperationId);
         ArgumentNullException.ThrowIfNull(OrchestratorId);
         ArgumentNullException.ThrowIfNull(EndpointId);
-        if (ControlMode is not null || ControlRevision is not null)
+        if (ControlMode is not null || ControlRevision is not null || Pauses is not null)
         {
             if (OperationKind != EndpointOperationKind.CancelOperation || ControlMode is null ||
                 ControlRevision is null or <= 0 || !Enum.IsDefined(ControlMode.Value))
                 throw new ArgumentException("An endpoint control requires a valid mode and positive revision.");
             ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
             ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
+            var previous = DateTimeOffset.MinValue;
+            foreach (var pause in Pauses ?? [])
+            {
+                if (pause is null || pause.Start == default || pause.Start < previous ||
+                    pause.End < pause.Start || pause.End > RequestedAt)
+                    throw new ArgumentException("Control pause intervals must be ordered and complete.");
+                previous = pause.End;
+            }
         }
         ValidateEnum(OperationKind, nameof(OperationKind));
         if (ExpectedDestinationChecksum is not null)
@@ -456,6 +469,7 @@ public static class EndpointWorkItemStatusRules
 // Persists one row's phase, retry state and proof references for recovery.
 public sealed record EndpointWorkItemState
 {
+    public DateTimeOffset? PerformedAt { get; init; }
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
     public required EndpointOperationId OperationId { get; init; }
     public required EndpointIdentity EndpointId { get; init; }
@@ -475,6 +489,8 @@ public sealed record EndpointWorkItemState
     public string? SourceProofPath { get; init; }
     public string? StagedPayloadPath { get; init; }
     public string? FailedPayloadPath { get; init; }
+    // A verification failure is durable before preservation. Only the endpoint can settle its location.
+    public bool FailedPayloadSettled { get; init; }
     public string? FinalDestinationPath { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }
@@ -594,6 +610,8 @@ public sealed record EndpointSourceProof
 // Records terminal proof or failure for an identified action in a batch.
 public sealed record EndpointWorkResultItem
 {
+    // Set only by the operation that performed the work. Publishing evidence can happen much later.
+    public DateTimeOffset? PerformedAt { get; init; }
     public required string ActionId { get; init; }
     public required string RelativePath { get; init; }
     public required EndpointOperationStatus Status { get; init; }

@@ -128,6 +128,9 @@ public partial class SettingsViewModel : ObservableObject
     private double _destinationMinimumFreeMiB = 1;
 
     [ObservableProperty]
+    private string _recoveryHours = AutomaticRecovery.DefaultHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    [ObservableProperty]
     private bool _playCompletionSounds = true;
 
     public SettingsViewModel(IOrchestratorControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
@@ -423,6 +426,7 @@ public partial class SettingsViewModel : ObservableObject
         MaximumSameSizeOverwriteRatioPercent = RatioToPercent(normalized.PlanSafety.MaximumSameSizeOverwriteRatio);
         DestinationMinimumFreeMiB = BytesToMiB(normalized.DestinationSpace.MinimumFreeBytes);
         PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        RecoveryHours = normalized.RecoveryHours.ToString(System.Globalization.CultureInfo.InvariantCulture);
         ConfigurationStatusMessage = statusMessage;
         if (notifyChanged)
             ConfigurationChanged?.Invoke(this, normalized);
@@ -432,6 +436,9 @@ public partial class SettingsViewModel : ObservableObject
         new RuntimeConfigurationDto
         {
             Revision = _configurationRevision,
+            RecoveryHours = int.TryParse(RecoveryHours.Trim(), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var hours)
+                ? hours : throw new ArgumentException("Enter a whole number of recovery hours, or 0 to disable automatic recovery."),
             PlanSafety = new PlanSafetyGuardOptions
             {
                 MinimumActionCountForOverwriteWave = RequireNonNegativeCount(

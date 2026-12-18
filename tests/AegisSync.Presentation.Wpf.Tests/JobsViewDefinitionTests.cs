@@ -18,6 +18,30 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class JobsViewDefinitionTests
 {
     [Fact]
+    public Task RecoveryFieldBindsWholeHoursAndKeepsInvalidInputForValidation() =>
+        RunOnStaThreadAsync(async () =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var settings = new SettingsViewModel(client);
+            var window = new ConfigurationWindow { DataContext = settings };
+            try
+            {
+                window.Measure(new Size(window.Width, window.Height));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var input = Assert.IsType<TextBox>(window.FindName("RecoveryHoursBox"));
+                Assert.Equal("24", input.Text);
+                input.SetCurrentValue(TextBox.TextProperty, "0");
+                Assert.Equal("0", settings.RecoveryHours);
+                input.SetCurrentValue(TextBox.TextProperty, "1.5");
+                Assert.Equal("1.5", settings.RecoveryHours);
+                settings.ResetConfigurationDefaults();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal("24", input.Text);
+            }
+            finally { window.Close(); }
+        });
+
+    [Fact]
     public Task RunHistoryShowsDatesAndStatusAndOneActivityGridForAllPairs() =>
         RunOnStaThreadAsync(() =>
         {

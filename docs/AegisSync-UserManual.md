@@ -66,12 +66,13 @@ Review lists the specific files proposed for removal. To preserve an extra file,
 
 ![Select the named job before choosing Edit, Copy or Delete. Add job creates a new definition.](screenshots/0.98-beta/named-jobs.png)
 
-- Choose **Edit** for the selected job, or edit the folder pairs directly in Jobs. Use **Add** for another pair and **Remove** to exclude one from future runs. Removing a definition row changes the job instructions only.
+- Choose **Edit** for the selected job, or edit the folder pairs directly in Jobs. Use **Add** for another pair. Every listed pair is active when you save the job.
+- To leave a pair out of one run, choose **Skip** for that pair in Review. The next run includes it again. To exclude it from future runs, use **Remove** in Jobs and save. This changes only the job instructions.
 - Use paths visible to the Orchestrator. For network storage, use the exact share names supplied by your administrator. Drag a row by its handle to reorder the display. Pairs can finish in a different order.
 - Use **OK** in the editor or **Save** for inline edits. **Reload** retrieves saved settings. If a colleague saved first, record your changes, reload and reconcile them.
 - **Copy** starts a separate definition. Check the name and roots before saving. **Delete** removes the selected job definition after confirmation and discards its unsaved edits.
 
-> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. Saving in the editor activates every listed pair, including a formerly disabled pair. Check the entire list before saving.
+> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. Older jobs may still omit disabled pairs from comparison. Saving in the editor activates every listed pair, including a formerly disabled pair. Check the entire list before saving.
 
 ## Choose a comparison
 
@@ -180,6 +181,15 @@ Before pressing **Run** in Review, clear the filters. Check the receiving side f
 A safety warning may flag many overwrites, a large data volume or a wave of new files with the same extension. If you cannot explain the pattern, close Review, check the source and consult the administrator. Pressing **Run** approves the included work and the displayed safety findings.
 
 ### During execution
+
+Once the Orchestrator accepts **Run**, you can close AegisSync. The services continue working.
+Return to **Jobs** to see the result, even if the run finished days ago.
+
+Under **Settings → Configuration → Automatic recovery**, enter the number of whole hours a newly
+approved job can be interrupted and still resume automatically. The default is **24**. Set it
+to **0** to disable automatic recovery. Each interruption counts separately once work resumes.
+Operator pauses, time spent running and time away from the desktop do not count toward the limit.
+Existing jobs in progress keep the value they started with.
 
 | What you see | What is happening |
 | --- | --- |

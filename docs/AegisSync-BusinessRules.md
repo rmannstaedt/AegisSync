@@ -25,10 +25,11 @@ Profiles collect the folder pairs and policy settings for a named job.
 
 Each enabled folder pair maps one left root to one right root.
 
-### BR-FOLDERPAIR-002 - Folder pairs can be enabled or disabled
+### BR-FOLDERPAIR-002 - Every listed folder pair is active
 
-Disabled folder pairs are not included in preparation or execution. In 0.98 beta the desktop
-editor saves every listed pair as enabled. Check older profiles for disabled pairs before saving.
+Each new run prepares every folder pair listed in the job. Choosing **Skip** for a pair in
+Review excludes its actions from that run only. Removing the pair from the saved job excludes
+it from future runs.
 
 ### BR-FOLDERPAIR-003 - Internal model uses left/right terminology
 
@@ -74,7 +75,7 @@ Default verification covers modified and new files.
 
 ### BR-VERIFY-003 - Run with deep verify scope
 
-In Jobs, Run selects Fast and Run with deep verify selects Checksum for all enabled pairs.
+In Jobs, Run selects Fast and Run with deep verify selects Checksum for all pairs in the job.
 Refresh keeps the current run's mode. Both choices require the same review, approval and
 transfer verification. The saved profile's comparison field does not govern these desktop actions.
 

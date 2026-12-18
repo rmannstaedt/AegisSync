@@ -52,10 +52,12 @@ public sealed partial class EndpointCoordinatedStagedExecutor
             ExpectedChecksumAlgorithm = action.ExpectedDestinationChecksumAlgorithm ?? "SHA-256"
         }).ToArray();
 
-        RequireRunnable(job.RunId);
+        var publication = dispatchPreconditions.Publication!;
+        publication.RequireOpen();
         var destinationRoot = _options.PathNamespaces.Resolve(destinationEndpoint, TwoWayOperations.RootFor(job.Plan, destinationSide));
         var request = new EndpointMirrorBatchRequest(destinationId, job.RunId, destinationSide, sourceSide,
-            destinationRoot, items, snapshot is null ? null : RootObservation(snapshot, destinationSide));
+            destinationRoot, items, snapshot is null ? null : RootObservation(snapshot, destinationSide))
+            { Publication = publication };
 
         // The receiver may already be pruning these paths. Re-admit only work that still needs dispatch.
         if (!await _endpointClient.TryResumeMirrorObservationAsync(job.JobFolder, request, cancellationToken))
@@ -65,10 +67,12 @@ public sealed partial class EndpointCoordinatedStagedExecutor
                     endpointExecution: true) is { } conflict)
                 throw new InvalidOperationException(conflict.Message);
 
+            publication.RequireOpen();
             await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, new EndpointMirrorBatchRequest(
                 sourceId, job.RunId, sourceSide, sourceSide,
                 _options.PathNamespaces.Resolve(sourceEndpoint, TwoWayOperations.RootFor(job.Plan, sourceSide)),
-                items, snapshot is null ? null : RootObservation(snapshot, sourceSide)), cancellationToken);
+                items, snapshot is null ? null : RootObservation(snapshot, sourceSide))
+                { Publication = publication }, cancellationToken);
             var source = await AwaitTerminalStatusAsync(sourceId, _ => Task.CompletedTask, cancellationToken, job.RunId)
                 ?? throw new EndpointWorkStillRunningException($"Waiting for {sourceEndpoint.Value} to check the reviewed mirror paths.");
             var sourceRows = IndexResults(source);
@@ -80,7 +84,7 @@ public sealed partial class EndpointCoordinatedStagedExecutor
                 return;
             }
 
-            RequireRunnable(job.RunId);
+            publication.RequireOpen();
             await _endpointClient.DeliverMirrorBatchAsync(job.JobFolder, request, cancellationToken);
         }
 

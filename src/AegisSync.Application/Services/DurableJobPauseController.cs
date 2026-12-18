@@ -5,6 +5,7 @@ public sealed record JobControlIntent(
     string RunId, long Revision, JobControlMode Mode, DateTimeOffset RequestedAt, bool Acknowledged,
     bool SourceAcknowledged = false, bool DestinationAcknowledged = false)
 {
+    public JobPausePeriod[] Pauses { get; init; } = [];
     public string? Phase => Mode switch
     {
         JobControlMode.Pause => Acknowledged ? "Paused" : "Pausing",
@@ -62,7 +63,13 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
                     (previous is null && mode == JobControlMode.Resume))
                     continue;
 
-                next[runId] = new(runId, checked((previous?.Revision ?? 0) + 1), mode, clock.UtcNow, false);
+                var now = clock.UtcNow;
+                next[runId] = new(runId, checked((previous?.Revision ?? 0) + 1), mode, now, false)
+                {
+                    Pauses = previous?.Mode == JobControlMode.Pause
+                        ? [.. previous.Pauses, new JobPausePeriod(previous.RequestedAt, now)]
+                        : previous?.Pauses ?? []
+                };
                 changed = true;
             }
             if (changed)

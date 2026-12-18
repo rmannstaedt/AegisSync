@@ -73,6 +73,8 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 
 The saved job defines which folder pairs are scanned and compared. In Plan review, use the
 action controls to choose which file and folder actions are included in the run.
+Some legacy definitions can still omit disabled pairs until they are edited and saved.
+Check every listed pair before saving an older job.
 
 The order of folder pairs in a named job and rows in Plan review is for display. AegisSync
 determines the processing order and can run independent work concurrently within storage
@@ -100,8 +102,8 @@ direction change, choose that direction again after the folder pair returns to R
 
 ### Choosing the comparison in Jobs
 
-**Run** uses Fast comparison for all enabled pairs. **Run with deep verify** uses Checksum
-comparison for all enabled pairs. **Refresh** keeps that choice for the current Review.
+**Run** uses Fast comparison and **Run with deep verify** uses Checksum comparison for all
+pairs in the job. **Refresh** keeps that choice for the current Review.
 Both paths verify every transfer with SHA-256 before finalization.
 
 ### Mirroring a folder pair
@@ -236,8 +238,16 @@ the SOLID review, baseline and failure policy. Production binaries do not requir
 
 Use the .NET 11 SDK, PowerShell 7.4 or newer, Git and an authenticated Codex CLI supporting
 read-only sandboxing, ephemeral sessions, `--ignore-user-config` and structured output. The reviewer
-prefers `codex.exe` and uses account authentication with the CLI defaults to isolate personal
-model and tool settings. For a trusted fresh checkout, inspect
+prefers `codex.exe` and isolates personal model and tool settings. The gate sets the approval policy
+to `never` and on Windows explicitly selects [MXC](https://developers.openai.com/codex/windows/).
+This requires a compatible Windows installation and CLI. To test support without changing user
+settings, run the following at the repository root. Expect the current commit ID and exit code zero.
+
+```powershell
+codex.exe -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :read-only -- git rev-parse HEAD
+```
+
+For a trusted fresh checkout, inspect
 the existing hook configuration and the active hooks directory before enabling the versioned hook.
 Use the second command only if the checkout has no existing hooks to preserve. Otherwise retain
 the current configuration and have the existing pre-commit dispatcher run
@@ -268,7 +278,11 @@ Each invocation gets its own evidence folder under
 record there. The first review covers the full proposal. Follow-up reviews check prior blockers,
 corrections and affected behavior using the full current evidence for context. New serious
 regressions still block acceptance. These files include diffs, source and local paths. Keep them private.
-The independent reviewer consumes Codex allowance and receives proposed source. Its ten-minute limit
+The independent reviewer reads Git and the complete proposed solution on demand from an isolated
+directory. A private Git database names the parent and proposed tree under `refs/review/` and reads
+existing objects by hash. No temporary commits, branches or refs are added to the developer's repository.
+The short initial request contains instructions only. Content read by the reviewer enters its model
+context and uses Codex allowance. A failed sandbox blocks acceptance. The ten-minute limit
 includes prompt delivery and output. A timeout blocks acceptance and leaves `review.log.timeout.txt`
 beside `review.log`. A failed gate returns a nonzero exit code. The author handles corrections without
 an owner review step.

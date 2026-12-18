@@ -218,6 +218,21 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="Automatic recovery" Padding="10" Margin="0,0,0,12">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Time allowed per interruption" />
+                            <TextBox x:Name="RecoveryHoursBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.RecoveryHours"
+                                     AutomationProperties.Name="Recovery hours per interruption"
+                                     Text="{Binding RecoveryHours, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="hours" />
+                        </StackPanel>
+                        <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
+                                   Text="Applies to newly approved runs. Enter whole hours, or 0 to disable automatic recovery. The default is 24 hours. Closing the desktop leaves running jobs active." />
+                    </StackPanel>
+                </GroupBox>
+
                 <GroupBox Header="Notifications" Padding="10">
                     <CheckBox Content="Play completion sounds"
                               IsChecked="{Binding PlayCompletionSounds}"
