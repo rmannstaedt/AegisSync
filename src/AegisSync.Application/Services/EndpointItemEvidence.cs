@@ -83,32 +83,17 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
 
         if (state.Status != EndpointWorkItemStatus.Succeeded)
             return state;
-        if (state.AttemptCount >= MaxItemAttempts || state.FinalSizeBytes != item.ExpectedSizeBytes ||
-            !SamePath(proofPath, state.SourceProofPath))
+        if (!SamePath(proofPath, state.SourceProofPath))
             throw InvalidRow(item);
 
-        if (source)
-        {
-            var proof = await artifacts.TryReadSourceProofAsync(proofPath!, ct);
-            if (proof is null || !SourceProofMatches(request, item, proof) ||
-                state.ActualChecksum is not null && !string.Equals(state.ActualChecksum, proof.Checksum, StringComparison.OrdinalIgnoreCase))
-                throw InvalidRow(item);
-            return state with { ExpectedChecksum = proof.Checksum, ActualChecksum = proof.Checksum, ChecksumAlgorithm = proof.ChecksumAlgorithm };
-        }
-
-        if (!EndpointCompletionEvidence.MatchesDestination(item.DestinationPath!, item.ExpectedSizeBytes!.Value,
-                item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, state.FinalDestinationPath, state.FinalSizeBytes,
-                state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm))
+        var proof = source || item.ExpectedChecksum is null
+            ? await artifacts.TryReadSourceProofAsync(proofPath!, ct) : null;
+        if (source && proof is null ||
+            !EndpointCompletionEvidence.MatchesTransfer(request, item, RecordedSuccess(state), proof))
             throw InvalidRow(item);
-        // Fast comparison binds the actual digest only when the source publishes its proof.
-        if (item.ExpectedChecksum is null)
-        {
-            var proof = await artifacts.TryReadSourceProofAsync(proofPath!, ct);
-            if (proof is null || !SourceProofMatches(request, item, proof) ||
-                !string.Equals(proof.Checksum, state.ActualChecksum, StringComparison.OrdinalIgnoreCase))
-                throw InvalidRow(item);
-        }
-        return state;
+        return source
+            ? state with { ExpectedChecksum = proof!.Checksum, ActualChecksum = proof.Checksum, ChecksumAlgorithm = proof.ChecksumAlgorithm }
+            : state;
     }
 
     internal static string FailedPath(string root, EndpointOperationId operation, string actionId) =>
@@ -163,34 +148,13 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
             ? state.ExpectedChecksum is null && state.ActualChecksum is null && !string.IsNullOrWhiteSpace(state.StagedPayloadPath)
             : EndpointCompletionEvidence.MatchesChecksum(item.ExpectedChecksum, state.ExpectedChecksum, state.ActualChecksum);
 
-    public static bool SourceProofMatches(
-        EndpointWorkRequest request,
-        EndpointWorkItem item,
-        EndpointSourceProof proof) =>
-        proof.ActionId == item.ActionId &&
-        (request.ExpectedSyncRoot is null ||
-         proof.OperationId == TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: true)) &&
-        (item.SourceProofPath is null
-            ? proof.OperationId == request.OperationId
-            : EndpointJobLayout.IsSafeSegment(proof.OperationId.Value) &&
-              string.Equals(Path.GetFileName(item.SourceProofPath),
-                  EndpointJobLayout.EndpointSourceProofFileName(proof.OperationId.Value, item.ActionId),
-                  StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.RunId, request.RunId, StringComparison.Ordinal) &&
-        string.Equals(proof.RelativePath, item.RelativePath, StringComparison.Ordinal) &&
-        proof.SourceSide == item.SourceSide &&
-        proof.DestinationSide == item.DestinationSide &&
-        Equals(proof.SourceEndpointId, request.SourceEndpointId) &&
-        Equals(proof.DestinationEndpointId, request.DestinationEndpointId) &&
-        string.Equals(proof.StagedPayloadPath, item.SourcePathView?.StagedPayloadPath ?? item.StagedPayloadPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(proof.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        proof.FinalSizeBytes == item.ExpectedSizeBytes &&
-        (string.IsNullOrWhiteSpace(item.ExpectedChecksum) ||
-         string.Equals(proof.Checksum, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.ChecksumAlgorithm, item.ExpectedChecksumAlgorithm, StringComparison.OrdinalIgnoreCase) &&
-        proof.ExpectedSourceSizeBytes == item.ExpectedSizeBytes &&
-        proof.ExpectedSourceLastModifiedUtc == item.ExpectedLastModifiedUtc &&
-        proof.FinalizationMode == item.FinalizationMode;
+    internal static EndpointWorkResultItem RecordedSuccess(EndpointWorkItemState state) => new()
+    {
+        ActionId = state.ActionId, RelativePath = state.RelativePath, AttemptCount = state.AttemptCount,
+        Status = EndpointOperationStatus.Succeeded, PerformedAt = state.PerformedAt, Message = state.CompletionMessage,
+        StagedPayloadPath = state.StagedPayloadPath, DestinationPath = state.FinalDestinationPath,
+        ExpectedChecksum = state.ExpectedChecksum, ActualChecksum = state.ActualChecksum,
+        ChecksumAlgorithm = state.ChecksumAlgorithm, FinalSizeBytes = state.FinalSizeBytes,
+        VerifiedCopyRoots = state.VerifiedCopyRoots, FailureKind = state.LastFailureKind
+    };
 }

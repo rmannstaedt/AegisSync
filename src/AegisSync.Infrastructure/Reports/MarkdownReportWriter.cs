@@ -30,6 +30,8 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
             sb.AppendLine(RevisionLine(revision));
         if (report.TerminalStatus is { } status)
             sb.AppendLine(StatusLine(status));
+        if (report.UnverifiedReason is { } reason)
+            sb.AppendLine($"- **Finished (unverified)** {Escape(reason)}");
         if (report.BaselineGeneration is { } generation)
             sb.AppendLine($"- **Verified baseline generation** `{generation}`");
         if (report.BaselineFailure is { } baselineFailure)

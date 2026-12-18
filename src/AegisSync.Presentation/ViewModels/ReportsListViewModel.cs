@@ -107,6 +107,7 @@ public sealed class ReportRowViewModel
     public string Outcome => (Report.TerminalStatus ?? Summary.Status) switch
     {
         JobStatus.Cancelled => "Cancelled",
+        JobStatus.Unverified => JobEvidenceText.Unverified,
         JobStatus.Failed => "Failed",
         _ when Report.Summary.Failed > 0 || Report.Summary.VerificationFailed > 0 => "Failed",
         _ when Report.Summary.Skipped > 0 => "Succeeded (with warnings)",

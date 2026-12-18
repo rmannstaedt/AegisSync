@@ -129,6 +129,9 @@ public sealed record UserInterfaceOptions
     public UserInterfaceOptions Validate() => this;
 }
 
+// Reports a pending verification or prolonged silence separately from execution authority.
+public sealed record EndpointObservationDto(bool Verifying, string? Endpoint = null, TimeSpan? Elapsed = null);
+
 // Projects job identity, lifecycle and artifact references for list views.
 public sealed record JobSummaryDto(
     string RunId,
@@ -141,7 +144,8 @@ public sealed record JobSummaryDto(
     bool IsPaused = false,
     int FailedActions = 0,
     int VerificationFailedActions = 0,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Projects lifecycle, controls, action counts and execution progress for one run.
 public sealed record JobStatusDto(
@@ -167,7 +171,8 @@ public sealed record JobStatusDto(
     string? ControlPhase = null,
     string? JobDefinitionId = null,
     string? SubmissionFailure = null,
-    string? FolderPairId = null);
+    string? FolderPairId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Reports the observed free space for a volume in the selected run.
 public sealed record DestinationVolumeFreeSpaceDto(
@@ -195,7 +200,8 @@ public sealed record JobGroupSummaryDto(
     JobExecutionProgressDto? ExecutionProgress = null,
     bool IsPaused = false,
     string? ControlPhase = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Projects one group's child run and its status and artifact locations.
 public sealed record JobGroupChildDto(
@@ -210,7 +216,8 @@ public sealed record JobGroupChildDto(
     int FailedActions = 0,
     int VerificationFailedActions = 0,
     string? ControlPhase = null,
-    string? SubmissionFailure = null);
+    string? SubmissionFailure = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Returns the reviewed plans corresponding to a committed group for retained inspection.
 public sealed record JobReviewPlansDto(

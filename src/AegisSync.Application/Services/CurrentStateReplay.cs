@@ -25,19 +25,18 @@ public static class CurrentStateReplay
             if (!IsReplayable(ev))
                 continue;
 
-            if (byId.TryGetValue(ev.ActionId, out var current))
-            {
-                byId[ev.ActionId] = current with
-                {
-                    State = ev.ToState,
-                    LastTransitionAt = ev.Timestamp,
-                    LastMessage = ev.Message
-                };
-            }
+            if (byId.ContainsKey(ev.ActionId))
+                byId[ev.ActionId] = Project(ev);
         }
 
         return [.. byId.Values];
     }
+
+    internal static ActionCurrentState Project(ActionEvent ev) => new()
+    {
+        ActionId = ev.ActionId, State = ev.ToState, LastTransitionAt = ev.Timestamp,
+        LastMessage = ev.Message, TransferProof = EndpointCompletionEvidence.ReadFinalization(ev)
+    };
 
     internal static bool IsReplayable(ActionEvent ev) => !IsLegacyStillRunningFailureArtifact(ev);
 

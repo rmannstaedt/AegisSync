@@ -4,20 +4,21 @@ namespace AegisSync.Application;
 // orchestrator did not observe directly (for example, after an endpoint wrote item state/results).
 public class OrchestratorJobReconciliationService
 {
-    private const int ExhaustedItemAttempts = EndpointItemEvidence.MaxItemAttempts;
     private readonly IEndpointWorkArtifactStore _artifacts;
     private readonly IClock _clock;
     private readonly EndpointJobRootMap? _configuredRoots;
     private readonly EndpointSpoolAvailability? _availability;
     private readonly EndpointPathNamespaces _endpointPaths;
+    private readonly IEndpointDispatchReader? _dispatches;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _runLocks =
         new(StringComparer.Ordinal);
 
     public OrchestratorJobReconciliationService(
         IEndpointWorkArtifactStore artifacts,
         IClock clock, EndpointJobRootMap? configuredRoots = null, EndpointSpoolAvailability? availability = null,
-        EndpointPathNamespaces? endpointPaths = null)
+        EndpointPathNamespaces? endpointPaths = null, IEndpointDispatchReader? dispatches = null)
     {
+        _dispatches = dispatches;
         _artifacts = artifacts;
         _clock = clock;
         _configuredRoots = configuredRoots;
@@ -26,6 +27,7 @@ public class OrchestratorJobReconciliationService
     }
 
     public EndpointFileWaits FileWaits { get; } = new();
+    public EndpointObservations Observations { get; } = new();
 
     // Mirror and two-way operations also publish waits but do not feed one-way timing estimates.
     internal async Task ObserveOtherWaitsAsync(JobMetadata job, IReadOnlyList<string> roots, CancellationToken ct)
@@ -40,11 +42,14 @@ public class OrchestratorJobReconciliationService
                 continue;
             var endpoint = EndpointIdentity.Parse(route.EndpointId);
             var locations = RootsFor(endpoint, roots);
-            if (HasTerminalArtifact(operation, locations))
+            var active = RequestOutstanding(operation, locations);
+            if (active == false && HasTerminalArtifact(operation, locations))
             {
                 FileWaits.Update(job.RunId, operation, null);
+                Observations.Settled(job.RunId, operation);
                 continue;
             }
+            Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, null, active == true);
             foreach (var root in locations.Where(CanReadRoot))
             {
                 var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(route.OperationId));
@@ -54,6 +59,7 @@ public class OrchestratorJobReconciliationService
                     if (progress.OperationId == operation && progress.EndpointId == endpoint)
                     {
                         FileWaits.Update(job.RunId, operation, progress.FileWait);
+                        Observations.Observe(job.RunId, operation, endpoint, _clock.UtcNow, progress);
                         break;
                     }
                 }
@@ -63,6 +69,32 @@ public class OrchestratorJobReconciliationService
                 }
             }
         }
+    }
+
+    // Unknown accessibility must neither start a timer nor erase one backed by a real request.
+    private bool? RequestOutstanding(EndpointOperationId operation, IReadOnlyList<string> locations)
+    {
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(operation.Value);
+        bool? result = locations.Count == 0 ? null : false;
+        foreach (var root in locations)
+        {
+            if (!CanReadRoot(root))
+            {
+                result = null;
+                continue;
+            }
+            try
+            {
+                if (_artifacts.GetRequestStamp(Path.Combine(EndpointJobLayout.Incoming(root), name)) is not null ||
+                    _artifacts.GetRequestStamp(Path.Combine(EndpointJobLayout.Working(root), name)) is not null)
+                    return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result = null;
+            }
+        }
+        return result;
     }
 
     // A hint for throttling repeated large-plan replay. Only full reconciliation can credit an action.
@@ -81,8 +113,9 @@ public class OrchestratorJobReconciliationService
         IReadOnlySet<string> Actions, EndpointWorkerTiming? Copy, EndpointWorkerTiming? Verify);
 
     internal async Task<ProgressObservation> ReadProgressAsync(
-        string runId, EndpointSide sourceSide, IReadOnlyList<string> roots, CancellationToken ct)
+        string runId, JobExecutionDispatchProof proof, IReadOnlyList<string> roots, CancellationToken ct)
     {
+        var sourceSide = proof.SourceSide;
         var actions = new HashSet<string>(StringComparer.Ordinal);
         EndpointWorkerTiming? copy = null;
         EndpointWorkerTiming? verify = null;
@@ -92,7 +125,19 @@ public class OrchestratorJobReconciliationService
             (EndpointCopyBatchOperations.DestinationFor(runId), ManagedEndpointRoles.ForSide(sourceSide.Opposite()), false)
         })
         {
-            foreach (var root in RootsFor(endpointId, roots).Where(CanReadRoot))
+            if (!proof.EndpointOperationIds.Contains(operation.Value))
+                continue;
+            var locations = RootsFor(endpointId, roots);
+            var active = RequestOutstanding(operation, locations);
+            var settled = active == false && HasTerminalArtifact(operation, locations);
+            if (settled)
+            {
+                Observations.Settled(runId, operation);
+                FileWaits.Update(runId, operation, null);
+            }
+            else
+                Observations.Observe(runId, operation, endpointId, _clock.UtcNow, null, active == true);
+            foreach (var root in locations.Where(CanReadRoot))
             {
                 var path = Path.Combine(EndpointJobLayout.Working(root), EndpointJobLayout.EndpointWorkProgressFileName(operation.Value));
                 EndpointWorkProgress progress;
@@ -108,8 +153,9 @@ public class OrchestratorJobReconciliationService
 
                 if (progress.OperationId != operation || progress.EndpointId != endpointId)
                     continue;
-                FileWaits.Update(runId, operation, progress.FileWait is not null && HasTerminalArtifact(operation, [root])
-                    ? null : progress.FileWait);
+                if (!settled)
+                    Observations.Observe(runId, operation, endpointId, _clock.UtcNow, progress);
+                FileWaits.Update(runId, operation, settled ? null : progress.FileWait);
                 if (isCopy)
                     copy = progress.WorkerTiming;
                 else
@@ -176,7 +222,7 @@ public class OrchestratorJobReconciliationService
             (job.Metadata.ExecutionDispatchProof is { } proof && (job.Plan.SyncMode == SyncMode.TwoWay
                 ? TwoWayOperations.Routes(job.Plan).Any(route => !proof.EndpointRoutes.Contains(route))
                 : proof.SourceSide != job.Plan.SourceSide)))
-            return new ReconciliationOutcome(0);
+            return new ReconciliationOutcome(0, DisputedEvidence: "The endpoint path namespace or dispatch route changed.");
 
         var roots = endpointJobRoots
             .Where(root => !string.IsNullOrWhiteSpace(root))
@@ -186,22 +232,63 @@ public class OrchestratorJobReconciliationService
         var currentStates = cachedStates ?? await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
         var terminal = new Dictionary<EndpointOperationId, EndpointWorkResultArtifact>();
-        if (await ReadTerminalEvidenceAsync(job, roots, terminal, stateByActionId, cachedStates is not null, cancellationToken) is { } dispute)
+        var publishing = job.Metadata.PendingCompletion is not null;
+        if (await ReadTerminalEvidenceAsync(job, roots, terminal, stateByActionId, !publishing && cachedStates is not null,
+                cancellationToken) is { } dispute)
             return new(0, DisputedEvidence: dispute);
         // Resolve both sides before projecting any transitions. A file outcome may be durable
         // before its batch is published, even for an action the journal already finalized.
+        var proofs = new ReconciledTransferProofs(job, _dispatches,
+            new EndpointTransferResultReader(_artifacts, _configuredRoots ?? EndpointJobRootMap.Empty, _availability), _endpointPaths);
         var transitions = new List<CopyTransition>();
         foreach (var action in job.Plan.Actions.Where(PlanExecutionAdmission.IsApprovedCopy))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var current = stateByActionId.GetValueOrDefault(action.ActionId)?.State ?? ActionState.Approved;
             var side = TwoWayOperations.SourceFor(job.Plan, action);
-            var source = await ReadSideAsync(EndpointActionEvidenceStage.Source);
-            var receiver = await ReadSideAsync(EndpointActionEvidenceStage.Destination);
+            EndpointActionEvidence? source;
+            EndpointActionEvidence? receiver;
+            try
+            {
+                source = await ReadSideAsync(EndpointActionEvidenceStage.Source);
+                receiver = await ReadSideAsync(EndpointActionEvidenceStage.Destination);
+            }
+            catch (InvalidDataException ex)
+            {
+                return new(0, DisputedEvidence: $"Invalid item evidence for {action.ActionId}. {ex.Message}");
+            }
             var sent = source is null ? null : TargetStateForSourceEvidence(source);
             var received = receiver is null ? null : TargetStateForDestinationEvidence(receiver);
+            bool ClaimedSuccess(bool onSource) => CopyOperation(job, side, onSource) is { } id &&
+                terminal.TryGetValue(id, out var batch) && batch.Result.Status == EndpointOperationStatus.Succeeded;
+            // A failed batch may have succeeded on individual files. Once the sender has
+            // stopped, a successful receiver needs that file's own validated sender row.
+            var senderStopped = CopyOperation(job, side, true) is not { } sender || terminal.ContainsKey(sender);
+            if (publishing && (current != ActionState.Finalized || sent != ActionState.CopiedToStaging ||
+                received != ActionState.Finalized))
+                return new(0, DisputedEvidence: $"Missing transfer confirmation for pending action {action.ActionId}.");
+            if ((ClaimedSuccess(true) || senderStopped && received == ActionState.Finalized) &&
+                    sent != ActionState.CopiedToStaging ||
+                (ClaimedSuccess(false) || current == ActionState.Finalized) && received != ActionState.Finalized)
+                return new(0, DisputedEvidence: $"Conflicting or missing endpoint proof for action {action.ActionId}.");
+            try
+            {
+                if (sent == ActionState.CopiedToStaging && source is not null)
+                    await proofs.ValidateAsync(action, source.OperationId, true, source.ResultItem, source.ItemState, cancellationToken);
+                if (received == ActionState.Finalized && receiver is not null)
+                    await proofs.ValidateAsync(action, receiver.OperationId, false, receiver.ResultItem, receiver.ItemState, cancellationToken);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+            {
+                return new(0, DisputedEvidence: $"Conflicting transfer evidence for {action.ActionId}. {ex.Message}");
+            }
             if (ConflictingOutcomes(current, sent, received))
                 return new(0, DisputedEvidence: $"Conflicting endpoint or journal results for action {action.ActionId}.");
+            if (current == ActionState.Finalized && !EndpointCompletionEvidence.MatchesFinalization(
+                job, action, stateByActionId[action.ActionId].TransferProof,
+                receiver?.ResultItem?.ExpectedChecksum ?? receiver?.ItemState?.ExpectedChecksum,
+                receiver?.ResultItem?.ActualChecksum ?? receiver?.ItemState?.ActualChecksum))
+                return new(0, DisputedEvidence: $"Journal and receiver proofs disagree for {action.ActionId}.");
             if (ActionStates.IsTerminal(current))
                 continue;
             if (receiver is not null && received is { } destinationState)
@@ -214,6 +301,10 @@ public class OrchestratorJobReconciliationService
                     ? FindBatchEvidenceAsync(roots, operation, job, action, stage, terminal, cancellationToken)
                     : Task.FromResult<EndpointActionEvidence?>(null);
         }
+
+        // A pending revision can be checked against its writers, never extended by replay.
+        if (publishing)
+            return new(0);
 
         var recoveredDirections = new Dictionary<EndpointSide, bool>();
         var synthesized = 0;
@@ -335,7 +426,7 @@ public class OrchestratorJobReconciliationService
         var side = TwoWayOperations.SourceFor(job.Plan, action);
         var endpointId = ManagedEndpointRoles.ForSide(isDestination ? side.Opposite() : side);
         var expectedOperation = CopyOperation(job, side, onSource: !isDestination);
-        if (operationId != expectedOperation || action.ExpectedSizeBytes is not { } expectedSize)
+        if (operationId != expectedOperation || action.ExpectedSizeBytes is null)
             return null;
 
         // The entire terminal batch was checked before projecting any actions. Only an
@@ -345,7 +436,6 @@ public class OrchestratorJobReconciliationService
 
         var destination = _endpointPaths.Resolve(endpointId,
             TwoWayOperations.TargetPath(TwoWayOperations.RootFor(job.Plan, side.Opposite()), action.RelativePath));
-        var algorithm = action.ExpectedChecksumAlgorithm ?? "SHA-256";
         foreach (var root in RootsFor(endpointId, endpointJobRoots))
         {
             // A disconnected share can make existing state appear absent. Check the
@@ -358,14 +448,6 @@ public class OrchestratorJobReconciliationService
                 !EndpointCompletionEvidence.MatchesIdentity(
                     state, operationId, endpointId, job.RunId, action.ActionId, action.RelativePath.Value, side) ||
                 !string.Equals(destination, state.FinalDestinationPath, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (state.Status is EndpointWorkItemStatus.Succeeded or EndpointWorkItemStatus.PayloadStaged &&
-                (state.AttemptCount >= ExhaustedItemAttempts ||
-                 (isDestination
-                     ? !EndpointCompletionEvidence.MatchesDestination(destination, expectedSize, action.ExpectedChecksum, algorithm,
-                         state.FinalDestinationPath, state.FinalSizeBytes, state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm)
-                     : state.FinalSizeBytes != expectedSize)))
                 continue;
 
             return EndpointActionEvidence.FromItemState(root, stage, state);
@@ -549,7 +631,10 @@ public class OrchestratorJobReconciliationService
             foreach (var root in RootsFor(endpoint, roots))
             {
                 if (!CanReadRoot(root))
-                    return $"Waiting for access to endpoint {endpoint} before reconciling {operation}.";
+                {
+                    Observations.Verifying(job.RunId, true);
+                    throw new EndpointWorkStillRunningException($"Waiting for access to endpoint {endpoint} before reconciling {operation}.");
+                }
                 try
                 {
                     var result = await EndpointCessationEvidence.ReadAsync(_artifacts, root, operation, endpoint, ct);
@@ -560,6 +645,8 @@ public class OrchestratorJobReconciliationService
                         return $"Conflicting endpoint locations for {endpoint}/{operation}.";
                     foreach (var row in result.Items ?? [])
                     {
+                        if (row.FailureKind == EndpointFailureKind.InvalidOrUntrustedResponse)
+                            return $"Unverified endpoint evidence for {endpoint}/{operation}, action {row.ActionId}. {row.Message}";
                         if (!actions.TryGetValue(row.ActionId, out var action))
                         {
                             if (partial)
@@ -587,6 +674,11 @@ public class OrchestratorJobReconciliationService
                             ContradictsJournal(job.Plan, action, saved.State, endpoint, row.Status))
                             return $"Conflicting journal and endpoint results for {endpoint}/{operation}, action {row.ActionId}.";
                     }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Observations.Verifying(job.RunId, true);
+                    throw new EndpointWorkStillRunningException($"Cannot currently read {endpoint}/{operation}.", ex);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -639,12 +731,7 @@ public class OrchestratorJobReconciliationService
         if (operation != CopyOperation(job, side, source) || row.RelativePath != action.RelativePath.Value ||
             !string.Equals(target, row.DestinationPath, StringComparison.OrdinalIgnoreCase))
             return false;
-        if (row.Status != EndpointOperationStatus.Succeeded)
-            return true;
-        return row.AttemptCount is >= 0 and < ExhaustedItemAttempts && action.ExpectedSizeBytes is { } size &&
-            (source ? row.FinalSizeBytes == size : EndpointCompletionEvidence.MatchesDestination(
-                target, size, action.ExpectedChecksum, action.ExpectedChecksumAlgorithm ?? "SHA-256",
-                row.DestinationPath, row.FinalSizeBytes, row.ExpectedChecksum, row.ActualChecksum, row.ChecksumAlgorithm));
+        return true;
     }
 
     private async Task<EndpointWorkItemState?> TryReadItemStateAsync(
@@ -655,11 +742,7 @@ public class OrchestratorJobReconciliationService
         {
             return await _artifacts.TryReadItemStateAsync(path, cancellationToken);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new EndpointWorkStillRunningException($"Endpoint item evidence is unavailable at {path}. {ex.Message}", ex);
         }
@@ -727,7 +810,11 @@ public class OrchestratorJobReconciliationService
         if (toState is ActionState.Failed or ActionState.DestinationVerificationFailed)
             details.TryAdd("failureKind", evidence.FailureKind?.ToString() ?? "EndpointWorkItemFailed");
         if (toState == ActionState.Finalized)
+        {
+            details["destinationOperationId"] = evidence.OperationId.Value;
+            details["verifiedSourceHash"] = details["expectedHash"];
             VerifiedCopyRootDetails.AddTo(details, evidence.ResultItem?.VerifiedCopyRoots ?? evidence.ItemState?.VerifiedCopyRoots);
+        }
 
         return details;
     }

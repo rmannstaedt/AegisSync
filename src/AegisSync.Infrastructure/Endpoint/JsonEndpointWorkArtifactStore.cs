@@ -220,19 +220,30 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         catch (DirectoryNotFoundException) { return false; }
     }
 
-    public async Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
+    public Task<EndpointWorkResult> ReadResultEnvelopeAsync(string path, CancellationToken cancellationToken) =>
+        ReadEvidenceAsync(path, (file, ct) => ReadResultAsync(file, true, ct), cancellationToken);
+
+    public Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default) =>
+        ReadEvidenceAsync(path, (file, ct) => ReadResultAsync(file, false, ct), cancellationToken);
+
+    private static async Task<EndpointWorkResult> ReadResultAsync(string path, bool envelopeOnly, CancellationToken cancellationToken)
     {
         using var doc = await OpenDocumentAsync(path, cancellationToken);
         var root = doc.RootElement;
         EnsureSchema(root, "Endpoint work result");
 
-        return new EndpointWorkResult
+        var envelope = new EndpointWorkResult
         {
             SchemaVersion = ReadSchema(root),
             OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
             EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
             Status = Enum.Parse<EndpointOperationStatus>(root.GetProperty("status").GetString()!, ignoreCase: true),
-            CompletedAt = root.GetProperty("completedAt").GetDateTimeOffset(),
+            CompletedAt = root.GetProperty("completedAt").GetDateTimeOffset()
+        };
+        if (envelopeOnly)
+            return envelope.Validate();
+        return (envelope with
+        {
             FailureKind = ReadNullableEnum<EndpointFailureKind>(root, "failureKind"),
             Message = ReadNullableString(root, "message"),
             ManifestPath = ReadNullableString(root, "manifestPath"),
@@ -244,7 +255,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ChecksumAlgorithm = ReadNullableString(root, "checksumAlgorithm"),
             FinalSizeBytes = ReadNullableLong(root, "finalSizeBytes"),
             Items = ReadResultItems(root)
-        }.Validate();
+        }).Validate();
     }
 
     public async Task WriteItemStateAsync(
@@ -287,7 +298,24 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         CancellationToken cancellationToken = default) =>
         await WriteJsonAtomicAsync(path, SourceProofDto(proof.Validate()), cancellationToken);
 
-    public async Task<EndpointSourceProof?> TryReadSourceProofAsync(
+    public Task<EndpointSourceProof?> TryReadSourceProofAsync(
+        string path, CancellationToken cancellationToken = default) =>
+        ReadEvidenceAsync(path, ReadSourceProofAsync, cancellationToken);
+
+    // Missing or malformed fields are permanent evidence defects. Preserve cancellation and
+    // transient access failures so the caller can retry an unavailable record.
+    private static async Task<T> ReadEvidenceAsync<T>(string path, Func<string, CancellationToken, Task<T>> read,
+        CancellationToken ct)
+    {
+        try { return await read(path, ct); }
+        catch (Exception ex) when (ex is KeyNotFoundException or JsonException or InvalidOperationException
+            or FormatException or ArgumentException or OverflowException or NotSupportedException)
+        {
+            throw new InvalidDataException($"Malformed endpoint evidence in '{path}'. {ex.Message}", ex);
+        }
+    }
+
+    private static async Task<EndpointSourceProof?> ReadSourceProofAsync(
         string path,
         CancellationToken cancellationToken = default)
     {
@@ -349,7 +377,10 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         }.Validate();
     }
 
-    private static async Task<EndpointWorkItemState> ReadItemStateAsync(
+    private static Task<EndpointWorkItemState> ReadItemStateAsync(string path, CancellationToken ct) =>
+        ReadEvidenceAsync(path, ReadSavedItemAsync, ct);
+
+    private static async Task<EndpointWorkItemState> ReadSavedItemAsync(
         string path,
         CancellationToken cancellationToken)
     {

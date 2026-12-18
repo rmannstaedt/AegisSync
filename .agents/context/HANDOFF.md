@@ -4,28 +4,28 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 1](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#implementation-stages)
+Resume [Stage 2](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-2--require-one-transfer-acceptance-rule)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
-and [automated acceptance](../standards/automated-review.md). The working tree includes the
-original plan and documentation plus candidate H1 and R2 fixes. Inspect EndpointLaunchCoordinator,
+and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
+as `02cf92f1` with the H1 and R2 fixes. Inspect EndpointLaunchCoordinator,
 EndpointCessationEvidence, EndpointItemEvidence and their Orchestrator consumers. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
 for exact evidence. Ruben chose direct inspection of the entire proposed codebase and Git diff.
 The read-only Windows MXC probe succeeded with the installed desktop CLI. Snapshot.ps1 supplies
-private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. Check
-per-interruption deadlines, Settings and launch ownership. Targeted regressions passed. Repeat
-`pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept` after the correction.
-Only advance to Stage 2 after the exact proposal passes. Confirm commit authorization separately.
+private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. The Stage 1
+receipt is in `artifacts/architecture/runs/1f1892eff0b240af8b0a9c6c5a284326`. Stage 2 must
+unify transfer evidence and handle older inconclusive runs without additional payload reads.
+Commit accepted stages locally through the full pre-commit gate. Do not push.
 
 ### 2026-12-18 · Engineering acceptance
 
 Follow [ADR-029](decisions.md#adr-029---automate-engineering-acceptance) and
 [the automated gate](../standards/automated-review.md) before closing code work.
 The local hook is configured per checkout. A fresh clone needs setup.
-The solution review's 26 findings remain open. The installer remains on hold.
+Track individual findings in the plan ledger. The installer remains on hold.
 
 ### 2026-12-18 · File access resilience
 

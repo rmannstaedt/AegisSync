@@ -3,6 +3,7 @@ namespace AegisSync.Application.Tests;
 // Verifies orchestrator job recovery service behavior against its callers' expectations.
 public sealed class OrchestratorJobRecoveryServiceTests
 {
+    private const string DigestA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Jobs = @"H:\AegisSyncJobs";
     private const string SourceEndpointJobs = @"F:\AegisSyncJobs";
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
@@ -74,6 +75,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
                 ActionId = action.ActionId, RelativePath = action.RelativePath.Value,
                 SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
                 Status = EndpointWorkItemStatus.Succeeded, FinalSizeBytes = action.ExpectedSizeBytes,
+                StagedPayloadPath = FixtureDispatchReader.Stage(action.ActionId),
+                SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(SourceEndpointJobs, operation, action.ActionId),
+                ExpectedChecksum = DigestA, ChecksumAlgorithm = "SHA-256",
                 FinalDestinationPath = Path.Combine(job.Plan.RightRoot, action.RelativePath.Value), UpdatedAt = Now
             }, EndpointJobLayout.EndpointWorkItemStatePath(SourceEndpointJobs, operation, action.ActionId));
         }
@@ -211,16 +215,17 @@ public sealed class OrchestratorJobRecoveryServiceTests
         var job = await store.SeedJobAsync("run-1", JobStatus.Running, new JobExecutionDispatchProof
         {
             ProofId = "test-run-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
-            EndpointOperationIds = ["run-1-copy-batch-destination"]
+            EndpointOperationIds = ["run-1-copy-batch-source", "run-1-copy-batch-destination"]
         }, "act-0001");
 
         var artifacts = new FakeEndpointWorkArtifactStore();
+        AddEndpointWorkResult(artifacts, Jobs, "run-1", "act-0001", "source");
         AddEndpointWorkResult(artifacts, Jobs, "run-1", "act-0001", "destination");
 
         var executor = new RecordingInnerExecutor();
         var reconcile = new OrchestratorJobReconciliationService(
             artifacts,
-            new FakeClock(Now));
+            new FakeClock(Now), dispatches: new FixtureDispatchReader());
 
         var svc = new OrchestratorJobRecoveryService(
             store,
@@ -247,16 +252,17 @@ public sealed class OrchestratorJobRecoveryServiceTests
         var job = await store.SeedJobAsync("run-1", JobStatus.Running, new JobExecutionDispatchProof
         {
             ProofId = "test-run-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
-            EndpointOperationIds = ["run-1-copy-batch-destination"]
+            EndpointOperationIds = ["run-1-copy-batch-source", "run-1-copy-batch-destination"]
         }, "act-0001");
 
         var artifacts = new FakeEndpointWorkArtifactStore();
+        AddEndpointWorkResult(artifacts, Jobs, "run-1", "act-0001", "source");
         AddEndpointWorkResult(artifacts, SourceEndpointJobs, "run-1", "act-0001", "destination");
 
         var executor = new RecordingInnerExecutor();
         var reconcile = new OrchestratorJobReconciliationService(
             artifacts,
-            new FakeClock(Now));
+            new FakeClock(Now), dispatches: new FixtureDispatchReader());
 
         var svc = new OrchestratorJobRecoveryService(
             store,
@@ -475,12 +481,12 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
         Assert.DoesNotContain(((FakeActionEventLog)job.EventLog).Events, e => e.ToState == ActionState.Failed);
 
-        PublishBatchResult("source", "firebird", SourceEndpointJobs);
+        AddEndpointWorkResult(artifacts, SourceEndpointJobs, job.RunId, "act-0001", "source");
         var waiting = await svc.CompleteDeferredJobsAsync([job.RunId], [SourceEndpointJobs, Jobs]);
         Assert.Empty(waiting.Jobs);
         Assert.Equal([JobStatus.Running], store.StatusTransitionsFor(job.RunId));
 
-        PublishBatchResult("destination", "aegis", Jobs);
+        AddEndpointWorkResult(artifacts, Jobs, job.RunId, "act-0001", "destination");
         executor.ThrowStillRunning = false;
         store.FailNextJsonReportWrite = true;
         var interruptedReport = await svc.CompleteDeferredJobsAsync([job.RunId], [SourceEndpointJobs, Jobs]);
@@ -491,20 +497,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
 
         Assert.Equal(RecoveryOutcome.Completed, Assert.Single(completed.Jobs).Outcome);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitionsFor(job.RunId));
-        Assert.Equal(ActionState.Finalized, Assert.Single(((FakeActionEventLog)job.EventLog).Events).ToState);
-
-        void PublishBatchResult(string suffix, string endpointId, string root)
-        {
-            var operationId = EndpointOperationId.Parse($"{job.RunId}-copy-batch-{suffix}");
-            artifacts.Results[EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)] =
-                new EndpointWorkResult
-                {
-                    OperationId = operationId,
-                    EndpointId = EndpointIdentity.Parse(endpointId),
-                    Status = EndpointOperationStatus.Succeeded,
-                    CompletedAt = Now
-                };
-        }
+        Assert.Single(((FakeActionEventLog)job.EventLog).Events, e => e.ToState == ActionState.Finalized);
     }
 
     private static OrchestratorJobRecoveryService BuildRecovery(
@@ -516,7 +509,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
             executor,
             new OrchestratorJobReconciliationService(
                 artifacts ?? new FakeEndpointWorkArtifactStore(),
-                new FakeClock(Now)),
+                new FakeClock(Now), dispatches: new FixtureDispatchReader()),
             new FakeClock(now ?? Now),
             new ReportBuilder(new FakeClock(Now)),
             new RecoveryFakeMarkdownReportWriter(),
@@ -534,15 +527,16 @@ public sealed class OrchestratorJobRecoveryServiceTests
             new EndpointWorkResult
             {
                 OperationId = operationId,
-                EndpointId = EndpointIdentity.Parse("aegis"),
+                EndpointId = suffix == "source" ? ManagedEndpointRoles.Left : ManagedEndpointRoles.Right,
                 Status = EndpointOperationStatus.Succeeded,
                 CompletedAt = Now,
                 Items = [new EndpointWorkResultItem
                 {
                     ActionId = actionId, RelativePath = $"{actionId}.bin", AttemptCount = 0,
                     Status = EndpointOperationStatus.Succeeded,
+                    StagedPayloadPath = FixtureDispatchReader.Stage(actionId),
                     DestinationPath = $@"H:\right\{actionId}.bin",
-                    ExpectedChecksum = "abc", ActualChecksum = "abc", ChecksumAlgorithm = "SHA-256", FinalSizeBytes = 100
+                    ExpectedChecksum = DigestA, ActualChecksum = DigestA, ChecksumAlgorithm = "SHA-256", FinalSizeBytes = 100
                 }]
             };
     }
@@ -560,7 +554,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
             {
                 await job.EventLog.AppendAsync(new ActionEvent
                 {
-                    ActionId = state.ActionId, Timestamp = Now, FromState = state.State, ToState = ActionState.Finalized
+                    ActionId = state.ActionId, Timestamp = Now, FromState = state.State, ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, job.Plan.Actions.Single(a => a.ActionId == state.ActionId))
                 }, cancellationToken);
             }
         }
@@ -615,6 +610,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
                     Timestamp = Now,
                     FromState = ActionState.Approved,
                     ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action),
                     Message = "Recovered with durable dispatch proof."
                 }, cancellationToken);
             }
@@ -669,7 +665,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
                     RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                     Type = SyncActionType.CopyNew,
                     Reason = ActionReason.MissingRight,
-                    ExpectedSizeBytes = 100,
+                    ExpectedSizeBytes = 100, ExpectedChecksum = DigestA,
                     ExpectedLastModifiedUtc = Now
                 }).ToArray()
             };

@@ -251,6 +251,9 @@ public sealed class OrchestratorPlanSubmissionService
             if (report is null)
                 return await WriteInterimAsync(job, "Work still lacks terminal evidence.", ct);
 
+            if (report.TerminalStatus == JobStatus.Unverified)
+                return OrchestratorPlanSubmissionResult.Failure(job.RunId,
+                    report.UnverifiedReason ?? "Finished (unverified).", job.JobFolder);
             return requestedStatus == JobStatus.Failed || job.Plan.SyncMode == SyncMode.TwoWay && report.TerminalStatus == JobStatus.Failed
                 ? OrchestratorPlanSubmissionResult.Failure(job.RunId, report.BaselineFailure ?? message ?? "An approved two-way action failed.", job.JobFolder)
                 : OrchestratorPlanSubmissionResult.Success(job, report);
@@ -282,7 +285,8 @@ public sealed class OrchestratorPlanSubmissionService
         {
             job = await _jobStore.CreateJobAsync(
                 plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId,
-                recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null));
+                recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null,
+                    RejectedBeforeDispatch: true));
         }
         catch (OperationCanceledException)
         {

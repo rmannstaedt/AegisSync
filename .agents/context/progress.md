@@ -5,10 +5,10 @@ Updated: 2026-12-18
 ## Current state
 
 The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-is in Stage 1. Candidate fixes protect active writers and settle failed payload locations.
+is in Stage 2. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 The [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. All 26 findings and both additional
-regressions remain open pending acceptance. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
+records direct read-only reviews and the per-interruption recovery setting. 25 original findings and R1
+remain. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
 The architectural starting measurements are separate from the open whole-solution review findings.

@@ -305,7 +305,7 @@
                             </DataGridTextColumn.HeaderStyle>
                         </DataGridTextColumn>
                         <DataGridTextColumn x:Name="JobDefinitionPairsColumn"     Header="Pairs"      Binding="{Binding Pairs}"     Width="55" />
-                        <DataGridTextColumn x:Name="JobDefinitionStatusColumn"    Header="Status"     Binding="{Binding StatusText}"    Width="95" />
+                        <DataGridTextColumn x:Name="JobDefinitionStatusColumn" Header="Status" Binding="{Binding StatusText}" Width="Auto" MinWidth="95" />
                         <DataGridTextColumn x:Name="JobDefinitionLastRunColumn"   Header="Last run"   Binding="{Binding LastRun}"   Width="160" />
                         <DataGridTextColumn x:Name="JobDefinitionTotalRunsColumn" Header="Total runs" Binding="{Binding TotalRuns}" Width="85" />
                     </DataGrid.Columns>
@@ -605,7 +605,7 @@
                                   HeadersVisibility="Column">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Started" Binding="{Binding CreatedAt}" Width="2*" MinWidth="190" />
-                                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="*" MinWidth="100" />
+                                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="Auto" MinWidth="100" />
                                 <DataGridTextColumn Header="Updated" Binding="{Binding LastUpdatedAt}" Width="2*" MinWidth="190" />
                             </DataGrid.Columns>
                         </DataGrid>

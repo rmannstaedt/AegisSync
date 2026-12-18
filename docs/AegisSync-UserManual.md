@@ -194,6 +194,9 @@ Existing jobs in progress keep the value they started with.
 | What you see | What is happening |
 | --- | --- |
 | Waiting or copying | A worker is waiting for resources or writing a temporary file on the receiving volume. |
+| Waiting for an endpoint | After two minutes without an update, Jobs shows the endpoint and how long the Orchestrator has waited. Check the endpoint service and its connection. A long transfer can also have a quiet period. |
+| Verifying... | The Orchestrator is checking incomplete or conflicting evidence. The job still holds its folders while a writer might have work left. |
+| Finished (unverified) | All writers have stopped. The report explains which transfer evidence was missing or inconsistent. The two-way baseline stays unchanged. Review the folders before approving a new run. |
 | Verifying | The receiver checks the temporary file against the expected checksum. A finished copy bar alone cannot establish success. |
 | Finalizing | The receiver checks that the target still matches the approved plan and puts the verified file into place. |
 | Skipped, failed or cancelled | Inspect the reason and the report. An intentional skip differs from a safety failure. |

@@ -310,6 +310,59 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(to.Directories.Count, to.Footer.TotalDirectories);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisputedCopyCannotAuthorizeDeletionAfterRestart(bool disputedRun)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = limit.Token;
+        using var retained = new TempDirectory();
+        var left = Path.Combine(retained.Root, "HistoryLeft");
+        var right = Path.Combine(retained.Root, "HistoryRight");
+        Directory.CreateDirectory(left);
+        await File.WriteAllTextAsync(Path.Combine(left, "shared.txt"), "shared", ct);
+        var request = new RunPreparationRequestDto("Review history",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")],
+            JobDefinitionName: "review-history");
+        await using (var host = await StartAsync())
+        {
+            using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+            await SaveProfileAsync(client, "review-history", "Review history", left, right);
+            var plan = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
+            var run = (await client.SubmitAsync(new SubmitDto(plan.PlanPath, false, "review-history",
+                "Review history", "pair-1", plan.PlanRevision, null, Guid.NewGuid()), ct)).RunId;
+            while (!(await host.JobStore.ListJobsAsync(ct)).Any(job => job.RunId == run && JobStatuses.IsTerminal(job.Status)))
+                await Task.Delay(20, ct);
+            var job = await host.JobStore.LoadJobAsync(run, ct);
+            var report = Assert.IsType<RunReport>(await client.GetReportAsync(run, ct));
+            Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+            var copy = Assert.Single(report.Actions);
+            Assert.NotNull(copy.TransferProof);
+            var status = disputedRun ? JobStatus.Unverified : JobStatus.Completed;
+            await host.JobStore.UpdateStatusAsync(job, status, ct);
+            await host.JobStore.WriteReportAsync(job, "report.json", report with
+            {
+                TerminalStatus = status, Actions = [disputedRun ? copy : copy with { TransferProof = null }]
+            }, new JsonReportWriter(), ct);
+            Assert.NotNull(await host.JobStore.ReadPublishedReportAsync(await host.JobStore.LoadJobAsync(run, ct), ct));
+        }
+
+        File.Move(Path.Combine(right, "shared.txt"), Path.Combine(retained.Root, "removed.txt"));
+        await using var reopened = await StartAsync();
+        using var returning = new HttpOrchestratorControlClient(reopened.BaseAddress);
+        var initial = Assert.Single((await returning.PrepareRunAsync(request, ct)).Plans);
+        var review = await returning.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+            [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+        var action = Assert.Single(review.Actions, a => a.RelativePath == "shared.txt");
+        Assert.True(action.NeedsResolution);
+
+        Task<OrchestratorHttpHostFixture> StartAsync() => OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true,
+            retainedState: retained);
+    }
+
     [Fact]
     public async Task ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile()
     {

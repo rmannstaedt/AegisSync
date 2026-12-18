@@ -45,7 +45,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var oldLeft = Document(pair, EndpointSide.Left, File("song", 'A'));
         var right = Document(pair, EndpointSide.Right, File("song", 'A'));
-        await store.PublishAsync(Snapshot(pair, oldLeft, right, CompareMode.Checksum, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, oldLeft, right, CompareMode.Checksum, null), ct);
         var left = Document(pair, EndpointSide.Left, File("song", 'B'));
         var initial = await review.PrepareAsync(pair, "definition", left, right, null, ct);
         var reversed = await review.ReviseAsync(initial, [new("song", false, nameof(TwoWayChoice.RightToLeft))], ct);
@@ -172,7 +172,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var baselineFiles = new[] { File("album/changed", 'A'), File("album/conflict", 'A'), File("album/other", 'A') };
         var baselineLeft = AddDirectory(Document(pair, EndpointSide.Left, baselineFiles), "album");
         var baselineRight = AddDirectory(Document(pair, EndpointSide.Right, baselineFiles), "album");
-        await store.PublishAsync(Snapshot(pair, baselineLeft, baselineRight, CompareMode.Checksum, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, baselineLeft, baselineRight, CompareMode.Checksum, null), ct);
         var left = AddDirectory(Document(pair, EndpointSide.Left,
             File("album/changed", 'B'), File("album/conflict", 'B'), File("album/other", 'B')), "album");
         var right = AddDirectory(Document(pair, EndpointSide.Right,
@@ -291,7 +291,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var left = Document(pair, EndpointSide.Left, File("shared", 'A'));
         var right = Document(pair, EndpointSide.Right, File("shared", 'A'));
-        await store.PublishAsync(Snapshot(pair, left, right, mode, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, left, right, mode, null), ct);
         var empty = Document(pair, side);
         var replacement = empty with { Header = empty.Header with
         {
@@ -321,7 +321,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var left = Document(pair, EndpointSide.Left, File("shared", 'A'));
         var right = Document(pair, EndpointSide.Right, File("shared", 'A'));
         var fast = Snapshot(pair, left, right, CompareMode.Fast, null);
-        await store.PublishAsync(fast, TestContext.Current.CancellationToken);
+        await PublishVerifiedAsync(store, fast, TestContext.Current.CancellationToken);
         var plan = await review.PrepareAsync(pair, "definition", left, right, null, TestContext.Current.CancellationToken);
         Assert.True(plan.TwoWayReview!.IsInitialComparison);
         Assert.Equal(fast.Metadata.Id, plan.TwoWayReview.ExpectedGeneration);
@@ -349,7 +349,7 @@ public sealed class TwoWayBaselineTests : IDisposable
     {
         var (store, review, pair) = Fixture();
         var files = new[] { "left-edit", "right-edit", "both", "same-edit", "deleted", "rename-old", "removed", "delete-versus-edit" };
-        await store.PublishAsync(Snapshot(pair, Document(pair, EndpointSide.Left, files.Select(file => File(file, 'A')).ToArray()),
+        await PublishVerifiedAsync(store, Snapshot(pair, Document(pair, EndpointSide.Left, files.Select(file => File(file, 'A')).ToArray()),
             Document(pair, EndpointSide.Right, files.Select(file => File(file, 'A')).ToArray()), CompareMode.Checksum, null),
             TestContext.Current.CancellationToken);
         var left = Document(pair, EndpointSide.Left, File("left-edit", 'B'), File("right-edit", 'A'),
@@ -389,7 +389,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var left = AddDirectory(Document(pair, EndpointSide.Left, files), "sub");
         var right = AddDirectory(Document(pair, EndpointSide.Right, files), "sub");
         var initial = Snapshot(pair, left, right, CompareMode.Checksum, null);
-        await store.PublishAsync(initial, TestContext.Current.CancellationToken);
+        await PublishVerifiedAsync(store, initial, TestContext.Current.CancellationToken);
         var absent = MarkAbsent(Document(pair, EndpointSide.Left));
         var plan = await review.PrepareAsync(pair, "definition", absent, right, null, TestContext.Current.CancellationToken);
         Assert.Collection(plan.Actions,
@@ -407,7 +407,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         Assert.DoesNotContain(changed.Actions, action => action.Type == SyncActionType.RemoveEmptyDirectory);
 
         var absentRight = MarkAbsent(Document(pair, EndpointSide.Right));
-        await store.PublishAsync(Snapshot(pair, absent, absentRight, CompareMode.Checksum, initial.Metadata.Id),
+        await PublishVerifiedAsync(store, Snapshot(pair, absent, absentRight, CompareMode.Checksum, initial.Metadata.Id),
             TestContext.Current.CancellationToken);
         var reappeared = await review.PrepareAsync(pair, "definition", absent, Document(pair, EndpointSide.Right),
             null, TestContext.Current.CancellationToken);
@@ -454,11 +454,32 @@ public sealed class TwoWayBaselineTests : IDisposable
     private (FileTwoWayBaselineStore Store, TwoWayReviewService Review, FolderPair Pair) Fixture()
     {
         var store = new FileTwoWayBaselineStore(_dir.Root);
-        return (store, new(store, new SystemClock(), EndpointPathNamespaces.Shared), new()
+        return (store, new(store, new SystemClock(), EndpointPathNamespaces.Shared,
+            history: new(new FileSystemJobStore(_dir.Root, new SystemClock()), new SystemFileSystem())), new()
         {
             Id = "pair-id", LeftPath = Path.Combine(_dir.Root, "left"), RightPath = Path.Combine(_dir.Root, "right"),
             CompareMode = CompareMode.Checksum, SyncMode = SyncMode.TwoWay
         });
+    }
+
+    // The pointer can be visible before report publication. Successful Review fixtures
+    // also need the corresponding terminal run, just as the real Orchestrator does.
+    private async Task PublishVerifiedAsync(FileTwoWayBaselineStore store, TwoWaySnapshot snapshot, CancellationToken ct)
+    {
+        var clock = new SystemClock();
+        var jobs = new FileSystemJobStore(_dir.Root, clock);
+        var binding = snapshot.Metadata.Binding;
+        var job = await jobs.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = snapshot.Metadata.SettlementRunId!, JobDefinitionId = binding.JobDefinitionId,
+            ReviewedFolderPairId = binding.FolderPairId, SyncMode = SyncMode.TwoWay,
+            CompareMode = snapshot.Metadata.CompareMode, LeftRoot = binding.LeftPath, RightRoot = binding.RightPath,
+            GeneratedAt = Stamp, Actions = []
+        }, cancellationToken: ct, folderPairId: binding.FolderPairId);
+        var intent = new JobCompletion(Guid.NewGuid(), JobStatus.Completed, clock.UtcNow, snapshot.Metadata.Id);
+        await jobs.WriteCompletionAsync(job, intent, null, ct);
+        await store.PublishAsync(snapshot, ct);
+        await jobs.WriteCompletionAsync(job, intent, JobActionFailureSummary.None, ct);
     }
 
     private static TwoWaySnapshot Snapshot(FolderPair pair, ManifestDocument left, ManifestDocument right, CompareMode mode,

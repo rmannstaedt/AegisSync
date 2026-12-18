@@ -4,7 +4,7 @@ namespace AegisSync.Application;
 public static class EndpointCessationEvidence
 {
     public static async Task<EndpointWorkResult?> ReadAsync(IEndpointWorkArtifactStore artifacts, string root,
-        EndpointOperationId operation, EndpointIdentity endpoint, CancellationToken ct)
+        EndpointOperationId operation, EndpointIdentity endpoint, CancellationToken ct, bool cessationOnly = false)
     {
         var completed = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value);
         var failure = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value);
@@ -15,14 +15,18 @@ public static class EndpointCessationEvidence
         if (hasCompleted && hasFailure)
             throw new InvalidDataException($"Conflicting endpoint results for {endpoint}/{operation}.");
 
-        var result = await artifacts.ReadResultAsync(hasCompleted ? completed : failure, ct);
+        var path = hasCompleted ? completed : failure;
+        var result = cessationOnly ? await artifacts.ReadResultEnvelopeAsync(path, ct)
+            : await artifacts.ReadResultAsync(path, ct);
         if (result.OperationId != operation || result.EndpointId != endpoint ||
             !EndpointOperationStatusRules.IsTerminal(result.Status) || IsFailure(result) != hasFailure)
             throw new InvalidDataException($"Endpoint result {result.EndpointId}/{result.OperationId} ({result.Status}) " +
                 $"does not match the request or terminal folder for {endpoint}/{operation}.");
 
-        // A contradictory batch cannot be used to settle the writer or to authorize
-        // fallback to an earlier successful item state, even for an already journaled action.
+        // A matching terminal envelope can confirm cessation even if its rows disagree.
+        // Conflicting rows must never authorize fallback to an earlier successful item state.
+        if (cessationOnly)
+            return result;
         if (result.Items is { Count: > 1 } items)
         {
             var actions = new HashSet<string>(items.Count, StringComparer.Ordinal);

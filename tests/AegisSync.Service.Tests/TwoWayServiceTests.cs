@@ -960,6 +960,106 @@ public sealed class TwoWayServiceTests
     }
 
     [Theory]
+    [InlineData("intact")]
+    [InlineData("truncated")]
+    [InlineData("missing-root")]
+    public async Task PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart(string journal)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        using var retained = new TempDirectory();
+        PublicationInterruptingStore? fault = null;
+        FolderPair pair;
+        string run;
+        JobCompletion original;
+        string pointer;
+        string log;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true, retainedState: retained,
+            wrapBaselineStore: store => fault = new(store)))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            pair = NewPair(roots.Root, "published", CompareMode.Fast, DeletePolicy.Delete);
+            await SaveDefinitionAsync(first, DefinitionName, [pair], ct);
+            await PutBothAsync(pair, "tracked.txt", "old!", ct);
+            AssertCompleted(await RunAsync(first, client, pair, await PrepareAsync(client, pair, ct), ct));
+            await PutAsync(pair.LeftPath, "tracked.txt", "changed!", ct);
+            var plan = await PrepareAsync(client, pair, ct);
+            fault!.InterruptAfterPublish = true;
+            run = (await SubmitAsync(client, pair, plan, ct)).RunId;
+            await fault.PublicationAttempted.Task.WaitAsync(ct);
+            original = Assert.IsType<JobCompletion>((await first.JobStore.ReadMetadataAsync(run, ct)).PendingCompletion);
+            Assert.Equal(JobStatus.Completed, original.Status);
+            pointer = Assert.Single(Directory.GetFiles(first.JobsRoot, "current.json", SearchOption.AllDirectories));
+            Assert.Contains(original.BaselineGeneration!, await File.ReadAllTextAsync(pointer, ct));
+            log = Path.Combine(first.JobsRoot, run, "action-events.jsonl");
+        }
+
+        Assert.True(File.Exists(log));
+        if (journal is "truncated" or "missing-root")
+            await File.WriteAllTextAsync(log, "", ct);
+        var intact = journal == "intact";
+        var expected = intact ? JobStatus.Completed : JobStatus.Unverified;
+        await using (var recoveryHost = await OrchestratorHttpHostFixture.StartAsync(retainedState: retained))
+        {
+            var spools = EndpointJobRootMap.FromDictionary(recoveryHost.EndpointJobRoots);
+            var clock = new AfterExpiry();
+            var fs = new SystemFileSystem();
+            var workspace = new WizardWorkspaceOptions(recoveryHost.JobsRoot, recoveryHost.ScratchFolder, spools);
+            var noWork = new NoNewVerification();
+            var verification = new TwoWayRunVerification(new FileTwoWayBaselineStore(recoveryHost.JobsRoot), noWork,
+                new EndpointManifestImporter(new JsonlManifestReader(), new JsonlManifestWriter(), fs, workspace, clock), workspace, fs);
+            var recovery = new OrchestratorJobRecoveryService(recoveryHost.JobStore, noWork,
+                new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools,
+                    dispatches: InspectSpools(spools, clock)),
+                clock, new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(),
+                twoWayVerification: verification, operations: InspectSpools(spools, clock));
+            var outcome = Assert.Single((await recovery.RecoverAsync("", recoveryHost.EndpointJobRoots.Values.ToArray(), ct)).Jobs);
+            Assert.Equal(intact ? RecoveryOutcome.Completed : RecoveryOutcome.Unverified, outcome.Outcome);
+            var metadata = await recoveryHost.JobStore.ReadMetadataAsync(run, ct);
+            Assert.Equal(expected, metadata.Status);
+            Assert.Null(metadata.PendingCompletion);
+            Assert.Equal(intact, original.Revision == metadata.CompletionRevision);
+            if (!intact)
+                Assert.Equal(original, metadata.DisputedCompletion);
+            using var returning = new HttpOrchestratorControlClient(recoveryHost.BaseAddress);
+            var report = Assert.IsType<RunReport>(await returning.GetReportAsync(run, ct));
+            Assert.Equal(metadata.CompletionRevision, report.CompletionRevision);
+            Assert.Equal(expected, report.TerminalStatus);
+            Assert.Equal(intact ? original.BaselineGeneration : null, report.BaselineGeneration);
+            Assert.Contains(original.BaselineGeneration!, await File.ReadAllTextAsync(pointer, ct));
+        }
+
+        File.Delete(Path.Combine(pair.RightPath, "tracked.txt"));
+        if (journal == "missing-root")
+        {
+            Directory.CreateDirectory(Path.Combine(pair.LeftPath, "empty"));
+            Directory.Delete(pair.RightPath);
+        }
+        await using var reopened = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true, retainedState: retained);
+        using var next = new HttpOrchestratorControlClient(reopened.BaseAddress);
+        var fresh = await PrepareAsync(next, pair, ct);
+        if (journal == "missing-root")
+        {
+            Assert.Equal([".", "empty", "tracked.txt"], fresh.Actions.Select(row => row.RelativePath).Order());
+            Assert.All(fresh.Actions, row => Assert.True(row.NeedsResolution, row.RelativePath));
+            var copy = await next.ChangeReviewDirectionsAsync(new(fresh.PlanPath, [], fresh.PlanRevision,
+                [new("tracked.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+            Assert.Equal("CreateDirectory", Assert.Single(copy.Actions, row => row.RelativePath == ".").Type);
+            Assert.True(Assert.Single(copy.Actions, row => row.RelativePath == "empty").NeedsResolution);
+        }
+        var action = Assert.Single(fresh.Actions, row => row.RelativePath == "tracked.txt");
+        if (journal != "missing-root")
+            Assert.Single(fresh.Actions);
+        Assert.Equal(!intact, action.NeedsResolution);
+        if (intact)
+            Assert.Equal("Delete", action.Type);
+        Assert.Equal("changed!", await File.ReadAllTextAsync(Path.Combine(pair.LeftPath, "tracked.txt"), ct));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ExpiredTwoWayRecoveryOnlyUsesExistingSettlement(bool saved)
@@ -998,7 +1098,8 @@ public sealed class TwoWayServiceTests
         var verification = new TwoWayRunVerification(new FileTwoWayBaselineStore(host.JobsRoot), noWork,
             new EndpointManifestImporter(new JsonlManifestReader(), new JsonlManifestWriter(), fs, workspace, clock), workspace, fs);
         var recovery = new OrchestratorJobRecoveryService(host.JobStore, noWork,
-            new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools),
+            new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools,
+                dispatches: InspectSpools(spools, clock)),
             clock, new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(),
             twoWayVerification: verification, operations: InspectSpools(spools, clock));
         var recovered = Assert.Single((await recovery.RecoverAsync(string.Empty, host.EndpointJobRoots.Values.ToArray(), ct)).Jobs);
@@ -1016,8 +1117,53 @@ public sealed class TwoWayServiceTests
 
     private static FileEndpointExecutionWorkClient InspectSpools(EndpointJobRootMap spools, IClock clock) =>
         new(spools, new JsonEndpointWorkArtifactStore(),
-            new HmacEndpointWorkTrustService("orchestrator", "firebird", "fixture", "fixture-shared-secret"),
-            clock, OrchestratorIdentity.Parse("orchestrator"));
+            new HmacEndpointWorkTrustService("test-orchestrator", "firebird", "test-key", "fixture-shared-secret"),
+            clock, OrchestratorIdentity.Parse("test-orchestrator"));
+
+    [Fact]
+    public async Task SettlementCannotPublishWhileTheEndpointStillOwnsItsProbe()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        PublicationInterruptingStore? fault = null;
+        await using var host = await StartAsync(store => fault = new(store));
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = await SavePairAsync(host, roots.Root, ct);
+        await PutBothAsync(pair, "tracked.txt", "same", ct);
+        var plan = await PrepareAsync(client, pair, ct);
+        var held = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fault!.AfterSave = async snapshot =>
+        {
+            var root = host.EndpointJobRoots["aegis"];
+            var operation = TwoWayOperations.Scan(snapshot.Metadata.SettlementRunId!, EndpointSide.Right, settling: true);
+            var id = PreparationRootOperation.For(operation, 0).Value;
+            var name = EndpointJobLayout.EndpointWorkRequestFileName(id);
+            var working = Path.Combine(EndpointJobLayout.Working(root), name);
+            var completed = Path.Combine(root, EndpointJobLayout.CompletedDir, id, name);
+            while (!File.Exists(completed))
+                await Task.Delay(10, ct);
+            File.Move(completed, working);
+            held.SetResult(working);
+        };
+        var run = (await SubmitAsync(client, pair, plan, ct)).RunId;
+        var claim = await held.Task.WaitAsync(ct);
+        IAsyncDisposable? writer;
+        while ((writer = await host.JobStore.TryAcquireRunWriterAsync(run, ct)) is null)
+            await Task.Delay(10, ct);
+        await using (writer)
+        {
+            var metadata = await host.JobStore.ReadMetadataAsync(run, ct);
+            Assert.Null(metadata.PendingCompletion);
+            Assert.Equal(JobStatus.Running, metadata.Status);
+            Assert.Empty(Directory.GetFiles(host.JobsRoot, "current.json", SearchOption.AllDirectories));
+            Assert.Single(await host.JobStore.InspectActiveJobsAsync(ct));
+            File.Move(claim, claim + ".retired");
+        }
+        while (!JobStatuses.IsTerminal((await host.JobStore.ReadMetadataAsync(run, ct)).Status))
+            await Task.Delay(20, ct);
+        Assert.Equal(JobStatus.Completed, (await host.JobStore.ReadMetadataAsync(run, ct)).Status);
+    }
 
     [Fact]
     public async Task RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun()
@@ -1070,10 +1216,23 @@ public sealed class TwoWayServiceTests
         var rejected = await Assert.ThrowsAsync<InvalidDataException>(() =>
             verification.StageVerifiedSettlementAsync(job, incomplete, ct));
         Assert.Contains("checksum proof", rejected.Message);
+        var savedAction = Assert.Single(report.Actions);
+        var receipt = Assert.IsType<TransferProof>(savedAction.TransferProof);
+        foreach (var invalid in new[]
+        {
+            savedAction with { TransferProof = null },
+            savedAction with { TransferProof = receipt with { ReceiverOperation = "another-operation" } },
+            savedAction with { TransferProof = receipt with { Algorithm = "SHA-1" } },
+            savedAction with { ExpectedChecksum = "abc", ActualChecksum = "abc" },
+            savedAction with { ExpectedChecksum = new string('b', 64), ActualChecksum = new string('b', 64) }
+        })
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                verification.StageVerifiedSettlementAsync(job, report with { Actions = [invalid] }, ct));
         Assert.Contains(earlier, await File.ReadAllTextAsync(pointer, ct));
 
         var recovery = new OrchestratorJobRecoveryService(host.JobStore, new NoNewVerification(),
-            new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools),
+            new OrchestratorJobReconciliationService(new JsonEndpointWorkArtifactStore(), clock, spools,
+                dispatches: InspectSpools(spools, clock)),
             clock, new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(),
             twoWayVerification: verification, operations: InspectSpools(spools, clock));
         do
@@ -1200,11 +1359,14 @@ public sealed class TwoWayServiceTests
         }
         public bool InterruptSettlement { get; set; }
         public bool SaveBeforeInterruption { get; set; }
+        public Func<TwoWaySnapshot, Task>? AfterSave { get; set; }
 
         public async Task SaveSettlementAsync(TwoWaySnapshot snapshot, CancellationToken ct)
         {
             if (!InterruptSettlement || SaveBeforeInterruption)
                 await real.SaveSettlementAsync(snapshot, ct);
+            if (AfterSave is not null)
+                await AfterSave(snapshot);
             if (InterruptSettlement)
             {
                 PublicationAttempted.TrySetResult();
@@ -1213,13 +1375,18 @@ public sealed class TwoWayServiceTests
         }
 
         public Action? BeforePublication { get; set; }
-        public Task PublishAsync(TwoWaySnapshot settled, CancellationToken ct)
+        public bool InterruptAfterPublish { get; set; }
+        public async Task PublishAsync(TwoWaySnapshot settled, CancellationToken ct)
         {
             var callback = BeforePublication;
             BeforePublication = null;
             callback?.Invoke();
             if (Volatile.Read(ref _stopped) == 0)
-                return real.PublishAsync(settled, ct);
+            {
+                await real.PublishAsync(settled, ct);
+                if (!InterruptAfterPublish)
+                    return;
+            }
             PublicationAttempted.TrySetResult();
             throw new IOException("Publication interrupted after verified settlement.");
         }

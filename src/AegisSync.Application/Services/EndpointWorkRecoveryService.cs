@@ -34,7 +34,7 @@ public sealed class EndpointWorkRecoveryService
 
             var operationId = OperationIdFromRequestPath(requestPath);
             if (await EndpointCessationEvidence.ReadAsync(_artifacts, endpointJobsFolder, operationId,
-                    endpointId, cancellationToken) is { } terminal)
+                    endpointId, cancellationToken, cessationOnly: true) is { } terminal)
             {
                 MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, EndpointCessationEvidence.IsFailure(terminal));
                 items.Add(new RecoveredEndpointWorkItem(operationId.Value, EndpointWorkRecoveryOutcome.TerminalResultPreserved,

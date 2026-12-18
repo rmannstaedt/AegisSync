@@ -10,7 +10,8 @@ public sealed class OrchestratorStatusQueries(
     IFileSystem fileSystem,
     IClock clock,
     JobProgressRepairQueue? progressRepairs = null,
-    EndpointFileWaits? fileWaits = null)
+    EndpointFileWaits? fileWaits = null,
+    EndpointObservations? observations = null)
 {
     private readonly Dictionary<string, (JobExecutionProgressDto[] Inputs, JobExecutionProgressDto? Output)> _groupProgress =
         new(StringComparer.Ordinal);
@@ -22,7 +23,7 @@ public sealed class OrchestratorStatusQueries(
         var results = (await jobs.ListJobsAsync(ct)).ToDictionary(job => job.RunId, job =>
             new JobSummaryDto(job.RunId, job.CreatedAt, job.LastUpdatedAt, job.Status, job.JobFolder,
                 job.DisplayName, job.JobDefinitionName, control.IsPaused(job.RunId), job.FailedActions,
-                job.VerificationFailedActions, job.JobDefinitionId), StringComparer.Ordinal);
+                job.VerificationFailedActions, job.JobDefinitionId, Observation(job.RunId, job.Status)), StringComparer.Ordinal);
         foreach (var failure in await groups.ListFailuresAsync(ct))
             results.TryAdd(failure.RunId, new(failure.RunId, failure.FailedAt, failure.FailedAt, JobStatus.Failed,
                 string.Empty, failure.DisplayName, failure.Definition, JobDefinitionId: failure.DefinitionId));
@@ -82,7 +83,11 @@ public sealed class OrchestratorStatusQueries(
             progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null, FileWait = fileWaits?.For(metadata) },
             (destination ?? []).DistinctBy(path => Path.GetPathRoot(path), StringComparer.OrdinalIgnoreCase)
             .SelectMany(DestinationFreeSpace).ToArray(), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
-            metadata.JobDefinitionId, FolderPairId: metadata.FolderPairId);
+            metadata.JobDefinitionId, FolderPairId: metadata.FolderPairId,
+            EndpointObservation: Observation(metadata.RunId, metadata.Status));
+
+    private EndpointObservationDto? Observation(string runId, JobStatus status) =>
+        observations?.For(runId, status, control.IsPaused(runId), clock.UtcNow);
 
     private async Task<JobGroupSummaryDto> ProjectGroupAsync(
         JobGroupRecord group, bool includeProgress, IReadOnlyDictionary<string, JobSummary>? summaries, CancellationToken ct)
@@ -160,7 +165,8 @@ public sealed class OrchestratorStatusQueries(
                 }
             }
             children.Add(new(child.RunId, child.PlanPath, child.FolderPairId, child.DisplayName, status, folder, updated,
-                control.IsPaused(child.RunId), failed, verifyFailed, ControlPhase(child.RunId, status), submissionFailure));
+                control.IsPaused(child.RunId), failed, verifyFailed, ControlPhase(child.RunId, status), submissionFailure,
+                Observation(child.RunId, status)));
         }
 
         var active = children.Where(child => !JobStatuses.IsTerminal(child.Status)).ToArray();
@@ -175,7 +181,8 @@ public sealed class OrchestratorStatusQueries(
                 .DefaultIfEmpty(group.LastUpdatedAt).Max(),
             JobGroupStatus.Aggregate(children.Select(child => child.Status)), group.GroupFolder, children,
             displayName, jobDefinitionName, includeProgress && !progressUnavailable ? Aggregate(group.GroupId, snapshots) : null,
-            allPaused, phase, definitionIds.Length == 1 ? definitionIds[0] : null);
+            allPaused, phase, definitionIds.Length == 1 ? definitionIds[0] : null,
+            EndpointObservations.Combine(active.Select(c => c.EndpointObservation)));
     }
 
     private JobExecutionProgressDto? Aggregate(string groupId, List<JobExecutionProgressDto> snapshots)

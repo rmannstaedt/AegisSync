@@ -86,7 +86,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         IProfileRepository? profiles = null,
         IEndpointWorkArtifactStore? artifacts = null,
         TempDirectory? retainedState = null,
-        IClock? serviceClock = null)
+        IClock? serviceClock = null,
+        EndpointSpoolAvailability? observationAvailability = null)
     {
         var tmp = retainedState ?? new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -239,9 +240,17 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
-        var reconciliation = new OrchestratorJobReconciliationService(artifacts ?? endpointWorkArtifactStore, clock, endpointJobRoots);
+        var endpointClient = new FileEndpointExecutionWorkClient(
+            endpointJobRoots,
+            artifacts ?? endpointWorkArtifactStore,
+            new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
+            orchestrationClock ?? clock,
+            OrchestratorIdentity.Parse(options.OrchestratorId));
+        var reconciliation = new OrchestratorJobReconciliationService(artifacts ?? endpointWorkArtifactStore, clock,
+            endpointJobRoots, observationAvailability, dispatches: endpointClient);
         builder.Services.AddSingleton(reconciliation);
         builder.Services.AddSingleton(reconciliation.FileWaits);
+        builder.Services.AddSingleton(reconciliation.Observations);
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();
@@ -273,12 +282,6 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         }
         if (orchestrationClock is not null)
         {
-            var endpointClient = new FileEndpointExecutionWorkClient(
-                endpointJobRoots,
-                artifacts ?? endpointWorkArtifactStore,
-                new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
-                orchestrationClock,
-                OrchestratorIdentity.Parse(options.OrchestratorId));
             var executor = new ResumableStagedExecutor(new EndpointCoordinatedStagedExecutor(
                 endpointClient,
                 orchestrationClock,

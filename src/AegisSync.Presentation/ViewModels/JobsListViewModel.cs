@@ -1064,7 +1064,14 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         }
     }
 
-    public string StatusText => Status.ToString();
+    public string StatusText => Status switch
+    {
+        NamedJobStatus.Unverified => JobEvidenceText.Unverified,
+        NamedJobStatus.Verifying or NamedJobStatus.Running => Runs
+            .Where(run => !JobStatuses.IsTerminal(run.Status))
+            .OrderByDescending(run => run.CreatedAt).FirstOrDefault()?.EvidenceText ?? Status.ToString(),
+        _ => Status.ToString()
+    };
 
     public int TotalRuns
     {
@@ -1074,6 +1081,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
 
     public bool IsReadyToRun => Status is not NamedJobStatus.Preparing
         and not NamedJobStatus.Running
+        and not NamedJobStatus.Verifying
         and not NamedJobStatus.Paused;
 
     public ObservableCollection<JobFolderPairRowViewModel> FolderPairs { get; }
@@ -1100,6 +1108,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
 
         ApplyFolderPairs(detail?.FolderPairs ?? []);
         ApplyRuns(runs);
+        OnPropertyChanged(nameof(StatusText));
     }
 
     private void ApplyFolderPairs(IReadOnlyList<FolderPairDto> pairs)
@@ -1209,11 +1218,13 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             if (active.IsPaused)
                 return NamedJobStatus.Paused;
 
-            return NamedJobStatus.Running;
+            return active.Observation?.Verifying == true ? NamedJobStatus.Verifying : NamedJobStatus.Running;
         }
 
         var latest = runs.OrderByDescending(r => r.CreatedAt).First();
 
+        if (latest.Status == JobStatus.Unverified)
+            return NamedJobStatus.Unverified;
         if (latest.HasFailures)
             return NamedJobStatus.Failed;
 
@@ -1412,7 +1423,9 @@ public sealed class JobRunRowViewModel : ObservableObject
         private set => SetProperty(ref _isPaused, value);
     }
 
-    public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
+    internal EndpointObservationDto? Observation { get; private set; }
+    internal string? EvidenceText => JobEvidenceText.Describe(Status, Observation);
+    public string StatusText => _statusTextOverride ?? EvidenceText ?? (HasFailures ? "Failed" : Status.ToString());
 
     public void Update(JobRunRowViewModel source)
     {
@@ -1428,6 +1441,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = source.IsDeepVerification;
         HasFailures = source.HasFailures;
         IsPaused = source.IsPaused;
+        Observation = source.Observation;
         _statusTextOverride = source._statusTextOverride;
         OnPropertyChanged(nameof(StatusText));
     }
@@ -1446,6 +1460,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = false;
         HasFailures = HasFailureCounts(summary.FailedActions, summary.VerificationFailedActions);
         IsPaused = summary.IsPaused;
+        Observation = summary.EndpointObservation;
         _statusTextOverride = null;
     }
 
@@ -1466,6 +1481,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         HasFailures = summary.Children.Any(c =>
             HasFailureCounts(c.FailedActions, c.VerificationFailedActions));
         IsPaused = summary.IsPaused || summary.Children.Any(c => c.IsPaused);
+        Observation = summary.EndpointObservation;
         _statusTextOverride = null;
     }
 

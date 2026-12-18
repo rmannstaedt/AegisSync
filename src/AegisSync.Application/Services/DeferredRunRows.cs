@@ -6,7 +6,7 @@ internal sealed class DeferredRunRows(JobHandle job)
 {
     private readonly Dictionary<string, SyncAction> _actions =
         job.Plan.Actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
-    private readonly Dictionary<string, ActionState> _states = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ActionCurrentState> _states = new(StringComparer.Ordinal);
     private long _position;
 
     public async Task<(JobHandle Job, IReadOnlyList<ActionCurrentState> States)> SelectAsync(
@@ -26,7 +26,7 @@ internal sealed class DeferredRunRows(JobHandle job)
             foreach (var ev in page.Events)
             {
                 if (CurrentStateReplay.IsReplayable(ev) && _actions.ContainsKey(ev.ActionId))
-                    _states[ev.ActionId] = ev.ToState;
+                    _states[ev.ActionId] = CurrentStateReplay.Project(ev);
             }
             _position = page.NextPosition;
             if (!page.HasMore)
@@ -40,7 +40,7 @@ internal sealed class DeferredRunRows(JobHandle job)
             if (!_actions.TryGetValue(id, out var action))
                 continue;
             actions.Add(action);
-            states.Add(new ActionCurrentState { ActionId = id, State = _states.GetValueOrDefault(id, ActionState.Approved) });
+            states.Add(_states.GetValueOrDefault(id) ?? new ActionCurrentState { ActionId = id, State = ActionState.Approved });
         }
 
         job.EventLog.InvalidateProgressCheckpoint();

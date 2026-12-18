@@ -3,6 +3,21 @@ namespace AegisSync.Application;
 // Finds the latest verified shared versions of files that differ in Review.
 public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
 {
+    // A generation can become visible just before the run publishes its reports.
+    // A later discrepancy revokes its use as deletion evidence without rolling it back.
+    internal async Task<bool> IsVerifiedAsync(TwoWaySnapshot head, CancellationToken ct)
+    {
+        if (head.Metadata.SettlementRunId is not { } run)
+            return false;
+        try
+        {
+            var job = await jobs.ReadMetadataAsync(run, ct);
+            return job.Status == JobStatus.Completed && job.RunId == run &&
+                job.Owner == JobOwner.Orchestrator && job.PendingCompletion is null;
+        }
+        catch (Exception ex) when (IsUnavailable(ex)) { return false; }
+    }
+
     internal async Task<OneWayCopyProof[]> ReadAsync(
         TwoWaySnapshot snapshot, TwoWaySnapshot? head, CancellationToken ct)
     {
@@ -82,7 +97,8 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
             foreach (var action in writes)
                 remaining.Remove(action.RelativePath);
 
-            if (!plan.SyncMode.IsOneWay() || !JobStatuses.IsTerminal(job.Metadata.Status))
+            if (!plan.SyncMode.IsOneWay() || !JobStatuses.IsTerminal(job.Metadata.Status) ||
+                job.Metadata.Status == JobStatus.Unverified)
                 continue;
 
             try
@@ -106,7 +122,7 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
             var byId = report.Actions.ToLookup(action => action.ActionId, StringComparer.Ordinal);
             foreach (var action in writes)
             {
-                if (TryGetProof(job.RunId, action, byId[action.ActionId], leftRoot, rightRoot) is { } proof &&
+                if (TryGetProof(job, action, byId[action.ActionId], leftRoot, rightRoot) is { } proof &&
                     (proof.SameFolders || leftFiles.ContainsKey(action.RelativePath) && rightFiles.ContainsKey(action.RelativePath)))
                     proofs.Add(proof);
             }
@@ -130,7 +146,7 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
             TwoWayReviewService.PathEquals(paths.DestinationRoot, sourceIsLeft ? rightRoot : leftRoot);
     }
 
-    private static OneWayCopyProof? TryGetProof(string runId, SyncAction action, IEnumerable<ActionReportEntry> entries,
+    private static OneWayCopyProof? TryGetProof(JobHandle job, SyncAction action, IEnumerable<ActionReportEntry> entries,
         ObservedSyncRoot? leftRoot, ObservedSyncRoot? rightRoot)
     {
         if (!PlanExecutionAdmission.IsApprovedCopy(action) || action.ExpectedSizeBytes is not >= 0)
@@ -140,15 +156,12 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
         if (results.Length != 1 || results[0] is not
             { FinalState: ActionState.Finalized, Approval: PlanActionApproval.Process, ActualChecksum: { } sha256 } result ||
             result.Type != action.Type || !string.Equals(result.RelativePath, action.RelativePath.Value, StringComparison.OrdinalIgnoreCase) ||
-            !MirrorActions.IsSha256(sha256, "SHA-256") ||
-            !AgreesWith(result.ExpectedChecksum) || !AgreesWith(action.ExpectedChecksum))
+            !EndpointCompletionEvidence.MatchesReport(job, action, result))
             return null;
 
         var sameFolders = result.VerifiedCopyRoots is { } roots &&
             MatchesRoot(roots.Left, leftRoot) && MatchesRoot(roots.Right, rightRoot);
-        return new(action.RelativePath.Value, runId, action.ExpectedSizeBytes.Value, sha256, sameFolders, action.ExpectedLastModifiedUtc);
-
-        bool AgreesWith(string? expected) => expected is null || string.Equals(expected, sha256, StringComparison.OrdinalIgnoreCase);
+        return new(action.RelativePath.Value, job.RunId, action.ExpectedSizeBytes.Value, sha256, sameFolders, action.ExpectedLastModifiedUtc);
     }
 
     private static bool MatchesRoot(ObservedSyncRoot? previous, ObservedSyncRoot? current) =>

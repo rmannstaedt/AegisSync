@@ -3,6 +3,8 @@ namespace AegisSync.Infrastructure.Tests;
 // Verifies file endpoint execution work client behavior against its callers' expectations.
 public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 {
+    private const string DigestA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string DigestB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     private readonly TempDirectory _dir = new();
     private readonly JsonEndpointWorkArtifactStore _store = new();
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 21, 0, 0, TimeSpan.Zero);
@@ -371,6 +373,11 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         };
         await _store.WriteResultAsync(result, EndpointJobLayout.FailedEndpointWorkFailurePath(FirebirdRoot, source.OperationId.Value));
         var restarted = BuildClient();
+        var sourceRoute = new JobEndpointOperation(source.OperationId.Value, "firebird");
+        Assert.Equal(EndpointDispatchState.Unknown, await restarted.InspectAsync(run, sourceRoute, CancellationToken.None));
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(source.OperationId.Value);
+        File.Move(Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), name),
+            Path.Combine(FirebirdRoot, EndpointJobLayout.FailedDir, name));
         Assert.Equal(EndpointDispatchState.Stopped, await restarted.InspectAsync(run,
             new JobEndpointOperation(source.OperationId.Value, "firebird"), CancellationToken.None));
         var route = new JobEndpointOperation(destination.OperationId.Value, "aegis");
@@ -469,8 +476,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -480,7 +487,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(EndpointExecutionStatus.Succeeded, status.Status);
         Assert.Equal("run-1", status.RunId);
         Assert.Equal("act-0001", status.ActionId);
-        Assert.Equal("abc", status.ActualChecksum);
+        Assert.Equal(DigestA, status.ActualChecksum);
         Assert.Equal(123, status.FinalSizeBytes);
     }
 
@@ -570,6 +577,34 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task CancellationWaitsForTerminalRequestMove()
+    {
+        var client = BuildClient();
+        var run = Path.Combine(_dir.Root, "local-run");
+        var source = SourceBatchRequest() with { OperationId = EndpointCopyBatchOperations.SourceFor("run-1") };
+        var destination = DestinationBatchRequest() with { OperationId = EndpointCopyBatchOperations.DestinationFor("run-1") };
+        var ct = TestContext.Current.CancellationToken;
+        await client.DeliverCopyBatchAsync(run, source, destination, ct);
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(source.OperationId.Value);
+        var working = Path.Combine(EndpointJobLayout.Working(FirebirdRoot), name);
+        Directory.CreateDirectory(EndpointJobLayout.Working(FirebirdRoot));
+        File.Move(Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), name), working);
+        var result = new EndpointWorkResult
+        {
+            OperationId = source.OperationId, EndpointId = ManagedEndpointRoles.Left,
+            Status = EndpointOperationStatus.Succeeded, CompletedAt = Now
+        };
+        await _store.WriteResultAsync(result, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, source.OperationId.Value));
+        var cancel = new JobControlIntent("run-1", 1, JobControlMode.Cancel, Now, false);
+        var route = new JobEndpointOperation(source.OperationId.Value, "firebird");
+        Assert.False(await client.DeliverOperatorControlAsync(cancel, result.OperationId, result.EndpointId, ct));
+        Assert.Equal(EndpointDispatchState.Unknown, await client.InspectAsync(run, route, ct));
+        File.Move(working, Path.Combine(FirebirdRoot, EndpointJobLayout.CompletedDir, name));
+        Assert.True(await client.DeliverOperatorControlAsync(cancel, result.OperationId, result.EndpointId, ct));
+        Assert.Equal(EndpointDispatchState.Stopped, await client.InspectAsync(run, route, ct));
+    }
+
+    [Fact]
     public async Task GetExecutionStatusAsync_RejectsResultForDifferentOperation()
     {
         var client = BuildClient();
@@ -580,8 +615,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -604,8 +639,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("aegis"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -730,8 +765,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -757,8 +792,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             CompletedAt = Now,
             FailureKind = EndpointFailureKind.EndpointReturnedError,
             Message = "Endpoint-local hash did not match expected.",
-            ExpectedChecksum = "abc",
-            ActualChecksum = "def",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestB,
             FinalSizeBytes = 123
         }, EndpointJobLayout.FailedEndpointWorkFailurePath(AegisRoot, "op-destination"));
 
@@ -768,7 +803,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Status);
         Assert.Equal("firebird", status.SourceEndpointId.Value);
         Assert.Equal(EndpointFailureKind.EndpointReturnedError, status.Failure?.Kind);
-        Assert.Equal("def", status.ActualChecksum);
+        Assert.Equal(DigestB, status.ActualChecksum);
     }
 
     [Theory]
@@ -802,8 +837,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                     AttemptCount = 0,
                     StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
                     DestinationPath = @"H:\Right\a.bin",
-                    ExpectedChecksum = "abc",
-                    ActualChecksum = "abc",
+                    ExpectedChecksum = DigestA,
+                    ActualChecksum = DigestA,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 123
                 },
@@ -816,8 +851,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                     Message = "Endpoint-local hash did not match expected.",
                     StagedPayloadPath = @"H:\.AegisSyncStaging\b.bin",
                     DestinationPath = @"H:\Right\b.bin",
-                    ExpectedChecksum = "abc",
-                    ActualChecksum = "def",
+                    ExpectedChecksum = DigestA,
+                    ActualChecksum = DigestB,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 123
                 }
@@ -832,7 +867,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.NotNull(status.Items);
         Assert.Equal(EndpointExecutionStatus.Succeeded, status.Items[0].Status);
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Items[1].Status);
-        Assert.Equal("def", status.Items[1].ActualChecksum);
+        Assert.Equal(DigestB, status.Items[1].ActualChecksum);
     }
 
     [Fact]
@@ -956,7 +991,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         new EndpointSourcePlanProof(
             123,
             Now.AddMinutes(-1),
-            "abc",
+            DigestA,
             "SHA-256"),
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
@@ -995,7 +1030,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\a.bin",
                 @"H:\Right\a.bin",
                 FinalizationMode.CreateNew,
-                new EndpointSourcePlanProof(123, Now.AddMinutes(-1), "abc", "SHA-256")),
+                new EndpointSourcePlanProof(123, Now.AddMinutes(-1), DigestA, "SHA-256")),
             new EndpointSourceTransferItem(
                 "act-0002",
                 RelativeFilePath.Parse("b.bin"),
@@ -1005,7 +1040,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\b.bin",
                 @"H:\Right\b.bin",
                 FinalizationMode.CreateNew,
-                new EndpointSourcePlanProof(456, Now.AddMinutes(-1), "def", "SHA-256"))
+                new EndpointSourcePlanProof(456, Now.AddMinutes(-1), DigestB, "SHA-256"))
         ],
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
@@ -1021,10 +1056,101 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         @"H:\.aegissync-staging\file.bin",
         @"H:\Right\file.bin",
         123,
-        "abc",
+        DigestA,
         "SHA-256",
         FinalizationMode.CreateNew,
         ExpectedLastModifiedUtc: Now.AddMinutes(-1));
+
+    public static TheoryData<string, bool, bool, bool> TransferCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, bool, bool, bool>();
+            foreach (var reverse in new[] { false, true })
+            foreach (var fallback in new[] { false, true })
+            {
+                foreach (var variant in new[] { "valid", "deep", "deep-stage", "missing", "stage", "other-source",
+                    "other-operation", "wrong-side", "wrong-stage-view", "wrong-target-view", "short", "wrong-algorithm", "wrong-size" })
+                    cases.Add(variant, variant is "valid" or "deep", reverse, fallback);
+                if (fallback)
+                    cases.Add("wrong-locator", false, reverse, true);
+            }
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TransferCases))]
+    public async Task ReceiverSuccessRequiresBoundProofAcrossPathNamespaces(string variant, bool valid,
+        bool reverse, bool fallback)
+    {
+        var client = BuildClient();
+        var request = DestinationBatchRequest();
+        if (reverse)
+            request = request with { SourceEndpointId = ManagedEndpointRoles.Right, DestinationEndpointId = ManagedEndpointRoles.Left };
+        var root = reverse ? FirebirdRoot : AegisRoot;
+        var source = EndpointCopyBatchOperations.SourceFor(request.RunId);
+        var original = request.Items[0];
+        var proofPath = client.GetSourceProofPath(request.SourceEndpointId, source, original.ActionId);
+        var deep = variant.StartsWith("deep", StringComparison.Ordinal);
+        var sourceView = new EndpointTransferPathView(@"\\server\staging\a.bin", @"\\server\right\a.bin");
+        var item = original with
+        {
+            SourceSide = reverse ? EndpointSide.Right : EndpointSide.Left,
+            DestinationSide = reverse ? EndpointSide.Left : EndpointSide.Right,
+            ExpectedChecksum = deep ? DigestA : null, SourcePathView = sourceView,
+            SourceProofPath = Path.Combine(@"Z:\jobs\working", Path.GetFileName(proofPath))
+        };
+        request = request with { OperationId = EndpointCopyBatchOperations.DestinationFor(request.RunId), Items = [item] };
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(request);
+        if (!deep && variant != "missing")
+        {
+            await _store.WriteSourceProofAsync(new EndpointSourceProof
+            {
+                OperationId = variant == "other-operation" ? request.OperationId : source,
+                RunId = request.RunId, ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+                SourceSide = variant == "wrong-side" ? item.DestinationSide : item.SourceSide,
+                DestinationSide = variant == "wrong-side" ? item.SourceSide : item.DestinationSide,
+                SourceEndpointId = request.SourceEndpointId, DestinationEndpointId = request.DestinationEndpointId,
+                StagedPayloadPath = variant == "wrong-stage-view" ? item.StagedPayloadPath : sourceView.StagedPayloadPath,
+                FinalDestinationPath = variant == "wrong-target-view" ? item.FinalDestinationPath : sourceView.DestinationPath,
+                FinalSizeBytes = item.ExpectedSizeBytes, ExpectedSourceSizeBytes = item.ExpectedSizeBytes,
+                ExpectedSourceLastModifiedUtc = item.ExpectedLastModifiedUtc!.Value, CreatedAt = Now,
+                FinalizationMode = item.FinalizationMode, ChecksumAlgorithm = "SHA-256",
+                Checksum = variant == "other-source" ? DigestB : DigestA
+            }, proofPath);
+        }
+        var row = new EndpointWorkResultItem
+        {
+            ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+            Status = EndpointOperationStatus.Succeeded, AttemptCount = 0,
+            StagedPayloadPath = variant is "stage" or "deep-stage" ? "unapproved" : item.StagedPayloadPath,
+            DestinationPath = item.FinalDestinationPath, FinalSizeBytes = variant == "wrong-size" ? 9 : item.ExpectedSizeBytes,
+            ExpectedChecksum = variant == "short" ? "abc" : DigestA, ActualChecksum = variant == "short" ? "abc" : DigestA,
+            ChecksumAlgorithm = variant == "wrong-algorithm" ? "MD5" : "SHA-256"
+        };
+        if (fallback)
+            await _store.WriteItemStateAsync(new EndpointWorkItemState
+            {
+                OperationId = request.OperationId, EndpointId = request.DestinationEndpointId, RunId = request.RunId,
+                ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+                SourceSide = item.SourceSide, DestinationSide = item.DestinationSide, Status = EndpointWorkItemStatus.Succeeded,
+                StagedPayloadPath = row.StagedPayloadPath, FinalDestinationPath = row.DestinationPath, FinalSizeBytes = row.FinalSizeBytes,
+                SourceProofPath = variant == "wrong-locator" ? "unapproved" : item.SourceProofPath,
+                ExpectedChecksum = row.ExpectedChecksum, ActualChecksum = row.ActualChecksum,
+                ChecksumAlgorithm = row.ChecksumAlgorithm, UpdatedAt = Now
+            }, EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId));
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId, EndpointId = request.DestinationEndpointId,
+            Status = EndpointOperationStatus.Succeeded, CompletedAt = Now, Items = fallback ? [] : [row]
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(root, request.OperationId.Value));
+
+        var status = await client.GetExecutionStatusAsync(request.OperationId);
+        Assert.NotNull(status);
+        Assert.Equal(valid, status.Status == EndpointExecutionStatus.Succeeded);
+        Assert.Equal(valid, status.Items?.Single().Status == EndpointExecutionStatus.Succeeded);
+    }
 
     private static EndpointDestinationVerifyFinalizeBatchRequest DestinationBatchRequest() => new(
         EndpointOperationId.Parse("op-destination-batch"),
@@ -1040,7 +1166,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\a.bin",
                 @"H:\Right\a.bin",
                 123,
-                "abc",
+                DigestA,
                 "SHA-256",
                 FinalizationMode.CreateNew,
                 ExpectedLastModifiedUtc: Now.AddMinutes(-1)),
@@ -1052,7 +1178,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\b.bin",
                 @"H:\Right\b.bin",
                 123,
-                "abc",
+                DigestA,
                 "SHA-256",
                 FinalizationMode.CreateNew,
                 ExpectedLastModifiedUtc: Now.AddMinutes(-1))

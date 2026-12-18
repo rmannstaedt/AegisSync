@@ -481,7 +481,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 if (item.SourceProofPath is not null)
                 {
                     var proof = await _artifacts.TryReadSourceProofAsync(item.SourceProofPath, cancellationToken);
-                    if (proof is null || !EndpointItemEvidence.SourceProofMatches(request, item, proof))
+                    if (proof is null || !EndpointCompletionEvidence.SourceProofMatches(request, item, proof))
                         return RejectedItem(item, "A pending rename could not be reconciled without its source proof.",
                             EndpointFailureKind.FinalizationAmbiguous);
                     item = BindSourceProof(item, proof);
@@ -512,7 +512,8 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
     private async Task<ProcessOutcome?> TrySettlePublishedResultAsync(
         string jobsRoot, string workingPath, EndpointOperationId operation, EndpointIdentity endpoint, CancellationToken cancellationToken)
     {
-        var result = await EndpointCessationEvidence.ReadAsync(_artifacts, jobsRoot, operation, endpoint, cancellationToken);
+        var result = await EndpointCessationEvidence.ReadAsync(_artifacts, jobsRoot, operation, endpoint, cancellationToken,
+            cessationOnly: true);
         if (result is null)
             return null;
         MoveRequestToTerminalFolder(jobsRoot, workingPath, operation, EndpointCessationEvidence.IsFailure(result));
@@ -996,7 +997,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         var proof = await _artifacts.TryReadSourceProofAsync(proofPath, ct);
         if (proof is null)
             return null;
-        if (!EndpointItemEvidence.SourceProofMatches(request, item, proof))
+        if (!EndpointCompletionEvidence.SourceProofMatches(request, item, proof))
             throw new InvalidDataException("A published source proof conflicts with this transfer.");
         return SucceededItemFromProof(item, proof, "Source payload already staged.")
             with { PerformedAt = proof.CreatedAt, AttemptCount = state?.AttemptCount ?? 0 };
@@ -1300,7 +1301,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 return null;
             }
 
-            if (!EndpointItemEvidence.SourceProofMatches(request, item, proof))
+            if (!EndpointCompletionEvidence.SourceProofMatches(request, item, proof))
             {
                 var rejected = RejectedItem(
                     item,

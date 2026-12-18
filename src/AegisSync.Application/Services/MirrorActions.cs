@@ -13,8 +13,7 @@ internal static class MirrorActions
         action.Type is SyncActionType.Delete or SyncActionType.RemoveEmptyDirectory;
 
     public static bool IsSha256(string? hash, string? algorithm) =>
-        hash is { Length: 64 } && hash.All(Uri.IsHexDigit) &&
-        string.Equals(algorithm, "SHA-256", StringComparison.OrdinalIgnoreCase);
+        EndpointCompletionEvidence.IsSha256(hash, algorithm);
 
     public static bool HasDestinationEvidence(SyncPlan plan, SyncAction action) =>
         action.ExpectedDestinationSizeBytes is >= 0 && action.ExpectedDestinationLastModifiedUtc is not null &&

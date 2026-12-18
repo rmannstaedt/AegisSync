@@ -40,8 +40,7 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             if (state.Status == EndpointWorkItemStatus.Rejected)
                 return Negative(item, EndpointOperationStatus.Rejected, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
-            if (state.Status == EndpointWorkItemStatus.Failed &&
-                (state.AttemptCount >= 3 || state.LastFailureKind == EndpointFailureKind.FileLocked))
+            if (EndpointItemEvidence.IsSettledFailure(state))
                 return Negative(item, EndpointOperationStatus.Failed, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
         }
@@ -98,7 +97,7 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             StagedPayloadPath = item.StagedPayloadPath,
             DestinationPath = item.DestinationPath,
             AttemptCount = status == EndpointOperationStatus.Failed && failure != EndpointFailureKind.FileLocked
-                ? Math.Max(3, attempts) : attempts
+                ? Math.Max(EndpointItemEvidence.MaxItemAttempts, attempts) : attempts
         };
 
     // Caches terminal source batch evidence for destination rows awaiting proof.

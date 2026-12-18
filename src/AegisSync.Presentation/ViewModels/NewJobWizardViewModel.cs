@@ -1375,6 +1375,10 @@ public partial class NewJobWizardViewModel : ObservableObject
             PlanReviewStep.ReconcileSuccessfulExecutionCompletion();
             SetSubmitMessage("Run succeeded.", SubmitMessagePresentation.Success);
         }
+        else if (status == JobStatus.Unverified)
+        {
+            SetSubmitMessage($"{JobEvidenceText.Unverified}. See the run report for details.", SubmitMessagePresentation.Failure);
+        }
         else if (status == JobStatus.Cancelled)
         {
             SetSubmitMessage("Run cancelled.");

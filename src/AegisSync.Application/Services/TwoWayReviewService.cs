@@ -32,7 +32,12 @@ public sealed class TwoWayReviewService(
                 { SelectiveComparison = true, ComparisonRules = ReviewComparisonRules.ModeSpecific },
             left, right);
         var usable = UsableBaseline(snapshot, head);
-        if (history is not null)
+        if (usable is not null && (history is null || !await history.IsVerifiedAsync(usable, ct)))
+        {
+            usable = null;
+            snapshot = snapshot with { Metadata = snapshot.Metadata with { RequiresFreshChoices = true } };
+        }
+        else if (history is not null)
         {
             var priorCopies = await history.ReadAsync(snapshot, head, ct);
             if (priorCopies.Length > 0)
@@ -40,7 +45,8 @@ public sealed class TwoWayReviewService(
         }
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
-        if (previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
+        if (!snapshot.Metadata.RequiresFreshChoices &&
+            previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
             previousReview.JobDefinitionId == definitionId && earlier.ExpectedGeneration == head?.Metadata.Id &&
             previousReview.CompareMode == pair.CompareMode && earlier.RootRevision == current.RootRevision &&
             await SameBindingAsync(earlier.SnapshotId, binding, ct))
@@ -159,7 +165,13 @@ public sealed class TwoWayReviewService(
             snapshot.Metadata.Binding.EndpointPathRevision != (endpointPaths.Revision ?? ""))
             throw new WizardEngineValidationException("two-way-review-stale", "The baseline or endpoint path configuration changed. Select Refresh in Review.");
 
-        var planner = new TwoWayPlanner(snapshot, UsableBaseline(snapshot, head));
+        var usable = UsableBaseline(snapshot, head);
+        if (snapshot.Metadata.RequiresFreshChoices)
+            usable = null;
+        else if (usable is not null && (history is null || !await history.IsVerifiedAsync(usable, ct)))
+            throw new WizardEngineValidationException("two-way-review-stale",
+                "The prior run cannot be verified. Select Refresh and review the affected files again.");
+        var planner = new TwoWayPlanner(snapshot, usable);
         var original = planner.Generate(review.Resolutions);
         if (PlanRevision.Compute(original) != PlanRevision.Compute(plan))
             throw new WizardEngineValidationException("two-way-review-changed", "The plan differs from its stored comparison and choices. Select Refresh in Review.");

@@ -106,7 +106,7 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
                 pending.Any(c => c.Launch != claim.Launch || c.OperationId == claim.OperationId))
                 throw new InvalidDataException("Invalid endpoint run ownership.");
             var operation = EndpointOperationId.Parse(claim.OperationId);
-            if (await EndpointCessationEvidence.ReadAsync(artifacts, root, operation, endpoint, ct) is not null)
+            if (await EndpointCessationEvidence.ReadAsync(artifacts, root, operation, endpoint, ct, cessationOnly: true) is not null)
                 continue;
             pending.Add(claim with { InterruptedAt = claim.InterruptedAt ?? claim.LastActive });
         }

@@ -171,6 +171,28 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public void VerificationAndEndpointDelaySurviveRefreshWithoutEnablingAnotherRun()
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var job = new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1",
+            EndpointObservation: new(true));
+        var row = new JobDefinitionRowViewModel(summary, null, [new(job)]);
+        Assert.False(row.IsReadyToRun);
+        Assert.Equal("Verifying...", row.StatusText);
+        Assert.Equal(row.StatusText, Assert.Single(row.Runs).StatusText);
+        row.Update(summary, null, [new(job with { EndpointObservation = new(true, "firebird", TimeSpan.FromMinutes(125)) })]);
+        Assert.Contains("FIREBIRD", row.StatusText);
+        Assert.Contains("125 min", row.StatusText);
+        Assert.False(row.IsReadyToRun);
+        row.Update(summary, null, [new(job with { Status = JobStatus.Unverified })]);
+        Assert.Equal("Finished (unverified)", row.StatusText);
+        Assert.Equal(row.StatusText, Assert.Single(row.Runs).StatusText);
+        Assert.True(row.IsReadyToRun);
+        row.Update(summary, null, [new(job with { Status = JobStatus.Completed })]);
+        Assert.Equal("Succeeded", row.StatusText);
+    }
+
+    [Fact]
     public void JobDefinitionRow_ActiveRunStatusIsRunning()
     {
         var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);

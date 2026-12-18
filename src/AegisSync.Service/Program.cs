@@ -374,7 +374,7 @@ static async Task<int> RunOrchestratorAsync(
     var setupWorkGate = new FileSetupWorkGate(submitFolder);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
-        clock, endpointJobRoots, endpointAvailability, endpointPaths);
+        clock, endpointJobRoots, endpointAvailability, endpointPaths, endpointWorkClient);
 
     var options = new OrchestratorServiceOptions
     {
@@ -510,6 +510,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(reconciliation);
     builder.Services.AddSingleton(reconciliation.FileWaits);
+    builder.Services.AddSingleton(reconciliation.Observations);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
     builder.Services.AddSingleton<OrchestratorHostedService>();

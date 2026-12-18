@@ -157,7 +157,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             var selection = ChoiceFor(path, isFolder: false, choices);
             var skipped = selection?.Choice == TwoWayChoice.Skip;
             var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
-            var useDefault = _metadata.Defaults is not null && direction is null;
+            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices;
             var source = direction is null or TwoWayChoice.TwoWay
                 ? resolution.AutomaticSource
                 : ResolveFileDirection(direction, left, right);
@@ -199,7 +199,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
             var defaultSource = DefaultDirectorySource(path, existing);
             var needed = (left ? rightNeeds : leftNeeds).Contains(path);
-            var useDefault = _metadata.Defaults is not null && direction is null;
+            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices;
             if (useDefault)
             {
                 if (_metadata.Defaults!.DeletePolicy != DeletePolicy.Delete && !needed)
@@ -218,11 +218,15 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                     KeepParents(path, keep);
                     continue;
                 }
-                source = existing;
+                // A retained child rules out removal. Only an approved child or an
+                // explicit choice can require creation after disputed settlement.
+                source = _metadata.RequiresFreshChoices && source != existing ? null : existing;
             }
 
             var creates = source == existing;
             skipped &= !needed;
+            if (creates && !skipped && _metadata.RequiresFreshChoices)
+                KeepParents(path, left ? rightNeeds : leftNeeds);
             if (creates || source is null || skipped)
                 KeepParents(path, keep);
             actions.Add(new SyncAction
@@ -233,7 +237,9 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                     creates ? SyncActionType.CreateDirectory : SyncActionType.RemoveEmptyDirectory,
                 Reason = existing.Opposite().MissingReason(),
                 Approval = skipped ? PlanActionApproval.Ignore : PlanActionApproval.Process,
-                Message = source is null ? "This folder was added inside a tree deleted on the other side. Choose a direction." :
+                Message = source is null && _metadata.RequiresFreshChoices ?
+                    "The previous settlement could not be verified. Choose how to resolve this folder." :
+                    source is null ? "This folder was added inside a tree deleted on the other side. Choose a direction." :
                     creates ? "The receiving side needs this folder." : "Remove this folder after its approved contents are settled.",
                 TwoWayReview = new(source, source is null, true, selection?.Choice, $"directory:{existing}:{defaultSource}")
             });
@@ -266,6 +272,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
 
     private FileResolution Classify(RelativeFilePath path, ManifestFileEntry? left, ManifestFileEntry? right)
     {
+        if (_metadata.RequiresFreshChoices)
+            return new(null, "The previous settlement could not be verified. Choose how to resolve this difference.");
         if (_priorOneWayCopies?.GetValueOrDefault(path) is { } prior &&
             ClassifyPriorCopy(left, right, prior) is { } known)
             return known;
@@ -329,6 +337,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
 
     private EndpointSide? DefaultDirectorySource(RelativeFilePath path, EndpointSide present)
     {
+        if (_metadata.RequiresFreshChoices)
+            return null;
         var previousMissing = present == EndpointSide.Left ? _previousRight : _previousLeft;
         var previousPresent = present == EndpointSide.Left ? _previousLeft : _previousRight;
         var missing = present == EndpointSide.Left ? _right : _left;

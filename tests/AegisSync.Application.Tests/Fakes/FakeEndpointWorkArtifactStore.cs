@@ -94,6 +94,9 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     public bool ResultExists(string path) => Results.ContainsKey(path);
 
+    public async Task<EndpointWorkResult> ReadResultEnvelopeAsync(string path, CancellationToken cancellationToken) =>
+        (await ReadResultAsync(path, cancellationToken)) with { Items = null };
+
     public Task<EndpointWorkResult> ReadResultAsync(
         string path,
         CancellationToken cancellationToken = default)

@@ -232,7 +232,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_FailedDestinationBatchWithoutItemsMarksOnlyUnfinishedActionsFailed()
+    public async Task ExecuteAsync_FailedBatchPreservesOnlyConfirmedItemResults()
     {
         var bytes = "payload"u8.ToArray();
         var client = new RecordingEndpointExecutionWorkClient
@@ -256,6 +256,9 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             completed.RelativePath,
                             EndpointExecutionStatus.Succeeded,
                             Now,
+                            StagedPayloadPath: completed.StagedPayloadPath,
+                            FinalDestinationPath: completed.FinalDestinationPath,
+                            ChecksumAlgorithm: completed.ExpectedChecksumAlgorithm,
                             ExpectedChecksum: completed.ExpectedChecksum,
                             ActualChecksum: completed.ExpectedChecksum,
                             FinalSizeBytes: completed.ExpectedSizeBytes)
@@ -269,8 +272,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         UpdatedAt = Now.AddSeconds(1),
                         Failure = new EndpointFailureClassification(
                             EndpointFailureKind.EndpointReturnedError,
-                            "Access to the path is denied."),
-                        Items = null
+                            "Access to the path is denied.")
                     }
                 ];
             }
@@ -326,7 +328,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -383,7 +385,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
-                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
                     ]),
@@ -404,7 +406,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -463,7 +465,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
-                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
                     ]),
@@ -484,7 +486,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -677,7 +679,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].StagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].ExpectedChecksum,
-                            ActualChecksum: request.Items[0].ExpectedChecksum ?? "destination-hash",
+                            ActualChecksum: request.Items[0].ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].ExpectedSizeBytes)
                     ]),
@@ -698,7 +700,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.StagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.ExpectedChecksum,
-                        ActualChecksum: item.ExpectedChecksum ?? "destination-hash",
+                        ActualChecksum: item.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.ExpectedSizeBytes)).ToArray())
             ]
@@ -964,7 +966,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
             else
                 _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
-                    SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
+                    SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? new string('a', 64));
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.SourceEndpointId,
@@ -1004,7 +1006,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray());
             }

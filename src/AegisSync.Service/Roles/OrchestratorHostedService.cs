@@ -183,7 +183,7 @@ public sealed class OrchestratorHostedService : BackgroundService
                     return false;
                 Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
                 return job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
-                    RecoveryOutcome.SkippedOwnership;
+                    RecoveryOutcome.Unverified or RecoveryOutcome.SkippedOwnership;
             }, ct, _options.Scheduler.ObservationPoll);
     }
 

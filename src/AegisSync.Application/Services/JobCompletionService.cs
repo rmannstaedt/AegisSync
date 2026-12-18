@@ -21,8 +21,8 @@ internal sealed class JobCompletionService(
             return true;
         if (operations is null || proof.EndpointOperationIds.Count == 0)
             throw new EndpointWorkStillRunningException("Endpoint lifetime inspection is unavailable. Reservations remain held.");
-        if (control?.CurrentIntent(job.RunId) is { Mode: JobControlMode.Cancel, Acknowledged: true })
-            return true;
+        if (control?.CurrentIntent(job.RunId) is { Mode: JobControlMode.Cancel, Acknowledged: false })
+            return false;
 
         foreach (var route in EndpointDispatchRoutes.For(job.RunId, proof))
         {
@@ -40,7 +40,9 @@ internal sealed class JobCompletionService(
     }
 
     // Write completion intent before the reports so recovery can finish a partially published outcome.
-    public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct)
+    public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct,
+        string? unverifiedReason = null,
+        Func<IReadOnlyList<ActionCurrentState>, CancellationToken, Task<ReconciliationOutcome>>? verifyPending = null)
     {
         if (!await WritersStoppedAsync(job, ct))
             return null;
@@ -51,9 +53,30 @@ internal sealed class JobCompletionService(
         if (intent is null && requestedStatus is null && states.Any(state => !ActionStates.IsTerminal(state.State)))
             return null;
 
+        var status = intent?.Status ?? requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
+        var proofFailure = status == JobStatus.Completed ? MissingTransferProof(job, report, ct) : null;
+        if (proofFailure is null && intent?.Status == JobStatus.Completed &&
+            job.Metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 })
+        {
+            // Validate the very same snapshot the report will publish. In Fast mode the
+            // approved plan alone cannot distinguish two internally consistent digests.
+            if (verifyPending is null)
+                throw new EndpointWorkStillRunningException("Pending completion needs endpoint confirmation.");
+            proofFailure = (await verifyPending(states, ct)).DisputedEvidence;
+        }
+        if (proofFailure is { } reason)
+        {
+            status = JobStatus.Unverified;
+            unverifiedReason = reason;
+            if (intent is not null)
+            {
+                intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, UnverifiedReason: reason,
+                    SupersedesRevision: intent.Revision);
+                await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
+            }
+        }
         if (intent is null)
         {
-            var status = requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
             string? generation = null;
             string? baselineFailure = null;
             if (job.Plan.SyncMode == SyncMode.TwoWay && status == JobStatus.Completed)
@@ -73,8 +96,12 @@ internal sealed class JobCompletionService(
                 }
                 if (control?.CurrentIntent(job.RunId) is { } finish && (finish.Mode != JobControlMode.Resume || !finish.Acknowledged))
                     return null;
+                // Root probes can publish new requests after the first cessation check.
+                // Even a failed probe may still be retiring its request.
+                if (!await WritersStoppedAsync(job, ct))
+                    return null;
             }
-            intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, generation, baselineFailure);
+            intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, generation, baselineFailure, unverifiedReason);
             await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
         }
 
@@ -91,13 +118,29 @@ internal sealed class JobCompletionService(
             TerminalStatus = intent.Status,
             GeneratedAt = intent.RecordedAt,
             BaselineGeneration = intent.BaselineGeneration,
-            BaselineFailure = intent.BaselineFailure
+            BaselineFailure = intent.BaselineFailure,
+            UnverifiedReason = intent.UnverifiedReason
         };
         await WriteArtifactsAsync(job, states, report, ct);
         await jobStore.WriteCompletionAsync(job, intent, JobActionFailureSummary.From(report.Summary), ct);
         operations?.ReleaseSettledRun(job.RunId);
         await TryRecordPerformanceObservationsAsync(job, intent.Status, observations, CancellationToken.None);
         return report;
+    }
+
+    private static string? MissingTransferProof(JobHandle job, RunReport report, CancellationToken ct)
+    {
+        if (job.Metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 })
+            return null;
+        for (var index = 0; index < job.Plan.Actions.Count; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var action = job.Plan.Actions[index];
+            if (PlanExecutionAdmission.IsApprovedCopy(action) &&
+                !EndpointCompletionEvidence.MatchesReport(job, action, report.Actions[index]))
+                return $"Finalization evidence is incomplete for {action.ActionId}.";
+        }
+        return null;
     }
 
     public async Task<RunReport> WriteInterimAsync(JobHandle job, CancellationToken ct)

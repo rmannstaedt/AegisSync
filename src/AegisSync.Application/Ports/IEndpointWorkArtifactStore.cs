@@ -35,6 +35,10 @@ public interface IEndpointWorkArtifactStore : IEndpointLockJournal, IEndpointRun
 
     bool ResultExists(string path);
 
+    /// <summary>Read terminal identity, status and time independently of individual item proof.
+    /// This can retire a request but cannot establish successful verification.</summary>
+    Task<EndpointWorkResult> ReadResultEnvelopeAsync(string path, CancellationToken cancellationToken);
+
     Task<EndpointWorkResult> ReadResultAsync(
         string path,
         CancellationToken cancellationToken = default);

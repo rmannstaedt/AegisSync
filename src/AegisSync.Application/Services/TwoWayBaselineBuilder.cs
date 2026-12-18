@@ -34,8 +34,7 @@ internal static class TwoWayBaselineBuilder
                 continue;
             }
             // With no comparison hash, the expected digest comes from the source's staging proof.
-            if (!MirrorActions.IsSha256(result.ExpectedChecksum, action.ExpectedChecksumAlgorithm ?? "SHA-256") ||
-                !EndpointCompletionEvidence.MatchesChecksum(action.ExpectedChecksum, result.ExpectedChecksum, result.ActualChecksum))
+            if (!EndpointCompletionEvidence.MatchesReport(job, action, result))
                 throw new InvalidDataException($"Missing or mismatched checksum proof for '{action.RelativePath}'.");
         }
     }

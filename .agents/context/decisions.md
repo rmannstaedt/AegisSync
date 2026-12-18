@@ -434,8 +434,12 @@ Windows CI repeats build and test checks without a reviewer credential.
 See [automated review](../standards/automated-review.md). Metrics prompt inspection.
 They do not authorize a boundary violation or justify automatic decomposition.
 
-Ruben selected a full first review followed by independent re-review of fixes and affected
-behavior, still blocking newly discovered serious regressions. Every pass needs fresh evidence.
+On 2026-12-18 Ruben selected focused review of each fix and the behavior it affects.
+Recheck corrections including added files. Review the entire solution at the end of the list.
+Ordinary test additions in isolation need deterministic checks only. Independently review
+changed tests for lost coverage and always review test infrastructure. Use focused local
+stage checks with full fallback, complete integration at Stage 14 and full Windows CI.
+Every acceptance needs fresh evidence.
 
 On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
 diff. Keep the clean export matched to the build. Include unchanged files and dependencies
@@ -458,6 +462,12 @@ checkpoint. Without reliable evidence, prevent automatic execution. A retry or r
 cannot renew the deadline. Closing the desktop after approval leaves the services running.
 Uninterrupted work and completed results have no age limit. ADR-028 continues to apply
 to each lock. Expired work can be reconciled from records only.
+
+Ruben confirmed that an endpoint with queued or working requests is still outstanding,
+even after a crash. Show elapsed wait after a quiet interval. Once all writers are confirmed
+stopped, missing or contradictory transfer evidence immediately means `Finished (unverified)`.
+Never wait through another recovery interval, retry files or advance a two-way baseline
+to resolve that outcome.
 
 An unsubmitted Review belongs to its desktop session. If the owner exits or crashes,
 discard that Review and require fresh preparation. Confirm abandonment and cessation

@@ -3,6 +3,7 @@ namespace AegisSync.Application.Tests;
 // Checks how endpoint evidence advances action state and settles deferred jobs.
 public sealed class OrchestratorJobReconciliationServiceTests
 {
+    private const string DigestA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Jobs = @"H:\AegisSyncJobs";
     private const string SourceEndpointJobs = @"F:\AegisSyncJobs";
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
@@ -12,7 +13,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
     {
         var log = new FakeActionEventLog();
         var artifacts = new FakeEndpointWorkArtifactStore();
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
@@ -28,7 +29,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, Jobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
@@ -52,7 +53,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         {
             OperationId = EndpointOperationId.Parse("run-1-act-9999-destination")
         };
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
@@ -67,7 +68,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, SourceEndpointJobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(
             Job("run-1", log, "act-0001"),
@@ -95,13 +96,13 @@ public sealed class OrchestratorJobReconciliationServiceTests
             EndpointOperationStatus.Failed,
             failed: true,
             actualChecksum: "zzz");
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
         Assert.Equal(ActionState.DestinationVerificationFailed, log.Events[^1].ToState);
         Assert.Equal("endpoint-work-destination-item-result", log.Events[^1].Details!["source"]);
-        Assert.Equal("abc", log.Events[^1].Details!["expectedHash"]);
+        Assert.Equal(DigestA, log.Events[^1].Details!["expectedHash"]);
         Assert.Equal("zzz", log.Events[^1].Details!["actualHash"]);
     }
 
@@ -112,7 +113,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.CopyingToStaging));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, Jobs, "run-1", "act-0001", "source", EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
@@ -128,7 +129,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.Finalized));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, Jobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
@@ -143,7 +144,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, Jobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
         var countAfterFirst = log.Events.Count;
@@ -163,7 +164,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-source",
             "act-0001",
             EndpointWorkItemStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -185,7 +186,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-destination",
             "act-0001",
             EndpointWorkItemStatus.WaitingForSourceProof);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -204,7 +205,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-destination",
             "act-0001",
             EndpointWorkItemStatus.DestinationVerifying);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -229,7 +230,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "act-0001",
             EndpointWorkItemStatus.Succeeded,
             completionMessage: endpointMessage);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -273,7 +274,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
             EndpointId = ManagedEndpointRoles.Left, SourceSide = evidenceSourceSide, DestinationSide = evidenceSourceSide.Opposite(),
             FinalDestinationPath = @"E:\Mirror\act-0001.bin"
         };
-        var service = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now), roots, endpointPaths: paths);
+        var service = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now), roots, endpointPaths: paths,
+            dispatches: new FixtureDispatchReader(paths));
 
         var result = await service.ReconcileAsync(job, [Jobs, SourceEndpointJobs]);
 
@@ -293,6 +295,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
     [InlineData("checksum")]
     [InlineData("algorithm")]
     [InlineData("size")]
+    [InlineData("stage")]
+    [InlineData("equal-malformed")]
     [InlineData("attempt")]
     public async Task Reconcile_DestinationSuccessWithMismatchedEvidence_IsIgnored(string mismatch)
     {
@@ -310,11 +314,13 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "destination" => state with { FinalDestinationPath = @"H:\right\other.bin" },
             "checksum" => state with { ActualChecksum = "changed" },
             "algorithm" => state with { ChecksumAlgorithm = "SHA-512" },
+            "stage" => state with { StagedPayloadPath = "bogus" },
+            "equal-malformed" => state with { ExpectedChecksum = "abc", ActualChecksum = "abc" },
             "size" => state with { FinalSizeBytes = 9 },
             "attempt" => state with { AttemptCount = 3 },
             _ => throw new ArgumentOutOfRangeException(nameof(mismatch))
         };
-        var service = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var service = Reconciler(artifacts);
 
         var outcome = await service.ReconcileAsync(BatchJob("run-1", log, action), Jobs);
 
@@ -333,7 +339,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-destination",
             "act-0001",
             EndpointOperationStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -354,7 +360,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "act-0001",
             EndpointWorkItemStatus.Failed,
             attemptCount: 3);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -375,7 +381,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "act-0001",
             EndpointWorkItemStatus.Failed,
             attemptCount: 1);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -394,7 +400,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-destination",
             "act-0001",
             EndpointWorkItemStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
         var countAfterFirst = log.Events.Count;
@@ -414,7 +420,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "run-1-copy-batch-destination",
             "act-0001",
             EndpointWorkItemStatus.Succeeded);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var first = svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
         await log.FirstReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -442,7 +448,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             "act-0001",
             EndpointWorkItemStatus.Failed,
             attemptCount: 3);
-        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+        var svc = Reconciler(artifacts);
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
@@ -450,6 +456,9 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Assert.Single(log.Events);
         Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
     }
+
+    private static OrchestratorJobReconciliationService Reconciler(FakeEndpointWorkArtifactStore artifacts) =>
+        new(artifacts, new FakeClock(Now), dispatches: new FixtureDispatchReader());
 
     private static void AddResult(
         FakeEndpointWorkArtifactStore artifacts,
@@ -459,7 +468,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         string suffix,
         EndpointOperationStatus status,
         bool failed = false,
-        string actualChecksum = "abc")
+        string actualChecksum = DigestA)
     {
         AddBatchResultItem(artifacts, root, $"{runId}-copy-batch-{suffix}", actionId, status, failed, actualChecksum);
     }
@@ -471,7 +480,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         string actionId,
         EndpointOperationStatus status,
         bool failed = false,
-        string actualChecksum = "abc")
+        string actualChecksum = DigestA)
     {
         var parsedOperationId = EndpointOperationId.Parse(operationId);
         var path = failed
@@ -491,8 +500,9 @@ public sealed class OrchestratorJobReconciliationServiceTests
                     RelativePath = $"{actionId}.bin",
                     Status = status,
                     AttemptCount = 0,
+                    StagedPayloadPath = FixtureDispatchReader.Stage(actionId),
                     DestinationPath = $@"H:\right\{actionId}.bin",
-                    ExpectedChecksum = "abc",
+                    ExpectedChecksum = DigestA,
                     ActualChecksum = actualChecksum,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 10
@@ -519,6 +529,9 @@ public sealed class OrchestratorJobReconciliationServiceTests
             RunId = "run-1",
             ActionId = actionId,
             RelativePath = $"{actionId}.bin",
+            StagedPayloadPath = FixtureDispatchReader.Stage(actionId),
+            SourceProofPath = operationId.EndsWith("source", StringComparison.Ordinal)
+                ? EndpointJobLayout.EndpointSourceProofPath(root, operationId, actionId) : null,
             FinalDestinationPath = $@"H:\right\{actionId}.bin",
             SourceSide = EndpointSide.Left,
             DestinationSide = EndpointSide.Right,
@@ -527,8 +540,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
             CompletionMessage = completionMessage,
             LastFailureKind = status == EndpointWorkItemStatus.Failed ? EndpointFailureKind.EndpointReturnedError : null,
             LastFailureMessage = status == EndpointWorkItemStatus.Failed ? "failed" : null,
-            ExpectedChecksum = "abc",
-            ActualChecksum = status == EndpointWorkItemStatus.DestinationVerificationFailed ? "zzz" : "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = status == EndpointWorkItemStatus.DestinationVerificationFailed ? "zzz" : DigestA,
             ChecksumAlgorithm = "SHA-256",
             FinalSizeBytes = 10,
             UpdatedAt = Now
@@ -577,7 +590,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
                 ActionId = id,
                 RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                 Type = SyncActionType.CopyNew,
-                ExpectedSizeBytes = 10,
+                ExpectedSizeBytes = 10, ExpectedChecksum = DigestA, ExpectedLastModifiedUtc = Now,
                 Reason = ActionReason.MissingRight
             }).ToArray()
         },

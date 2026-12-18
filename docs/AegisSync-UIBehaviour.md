@@ -467,6 +467,14 @@ Show **Automatic recovery** in Configuration. Accept nonnegative whole hours per
 The default is 24 and zero disables automatic recovery. Explain that changes apply to newly
 approved runs. Display completed outcomes in Jobs regardless of how long the desktop was closed.
 
+Use `Verifying...` in Jobs while the Orchestrator resolves missing or disputed evidence.
+Keep Run disabled. If no update has been observed from an active endpoint for two minutes,
+include its name and elapsed wait, in minutes. Clear the delay on new activity, pause or
+completion. Use `Finished (unverified)` in Jobs, run details and Reports once the writers
+have stopped and the transfer remains unproven. This is a terminal outcome.
+If that run already advanced a two-way baseline, the next Review requires fresh choices
+for affected differences. The disputed baseline cannot propose a deletion.
+
 The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
 save suspicious-plan thresholds and the destination free-space buffer through the orchestrator service,
 not through a separate UI-only settings file. Save failures and validation problems must be visible

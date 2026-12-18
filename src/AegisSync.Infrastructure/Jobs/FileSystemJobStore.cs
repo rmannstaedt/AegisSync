@@ -89,6 +89,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
             FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
             RecoveryHours = AutomaticRecovery.ValidateHours(recovery?.Hours ?? AutomaticRecovery.DefaultHours),
+            RejectedBeforeDispatch = recovery?.RejectedBeforeDispatch == true,
             InterruptedAt = recovery?.InterruptedAt,
             OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
             Owner = _owner,
@@ -307,13 +308,23 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
         var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
         if (current.CompletionRevision == completion.Revision)
             return;
+        // Only a new diagnostic revision may supersede this writer's exact pending intent.
+        var superseding = publishedOutcome is null && current.PendingCompletion is { } original &&
+            job.Metadata.PendingCompletion == original && completion.SupersedesRevision == original.Revision &&
+            completion.Revision != original.Revision && completion.Status == JobStatus.Unverified &&
+            completion.BaselineGeneration is null && !string.IsNullOrWhiteSpace(completion.UnverifiedReason);
         if (JobStatuses.IsTerminal(current.Status) ||
-            (current.PendingCompletion is { } pending && pending != completion) ||
+            (current.PendingCompletion is { } pending && pending != completion && !superseding) ||
+            (current.PendingCompletion is null && completion.SupersedesRevision is not null) ||
             (publishedOutcome is not null && current.PendingCompletion is null))
             throw new InvalidDataException($"Run '{job.RunId}' has a different completion revision.");
 
         var updated = publishedOutcome is null
-            ? current with { PendingCompletion = completion }
+            ? current with
+            {
+                PendingCompletion = completion,
+                DisputedCompletion = superseding ? current.PendingCompletion : current.DisputedCompletion
+            }
             : current with
             {
                 Status = completion.Status,
@@ -623,7 +634,9 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
             orchestratorExecutionInterrupted = metadata.OrchestratorExecutionInterrupted,
             interruptedAt = metadata.InterruptedAt,
             recoveryHours = metadata.RecoveryHours,
+            rejectedBeforeDispatch = metadata.RejectedBeforeDispatch,
             pendingCompletion = metadata.PendingCompletion,
+            disputedCompletion = metadata.DisputedCompletion,
             completionRevision = metadata.CompletionRevision,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
                 ? null
@@ -751,9 +764,12 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
                 ? interruptedAt.GetDateTimeOffset() : null,
             RecoveryHours = root.TryGetProperty("recoveryHours", out var recoveryHours)
                 ? AutomaticRecovery.ValidateHours(recoveryHours.GetInt32()) : AutomaticRecovery.DefaultHours,
+            RejectedBeforeDispatch = root.TryGetProperty("rejectedBeforeDispatch", out var rejected) && rejected.GetBoolean(),
             ExecutionDispatchProof = ReadExecutionDispatchProof(root),
             PendingCompletion = root.TryGetProperty("pendingCompletion", out var pending) && pending.ValueKind != JsonValueKind.Null
                 ? pending.Deserialize<JobCompletion>(Options) : null,
+            DisputedCompletion = root.TryGetProperty("disputedCompletion", out var disputed) && disputed.ValueKind != JsonValueKind.Null
+                ? disputed.Deserialize<JobCompletion>(Options) : null,
             CompletionRevision = root.TryGetProperty("completionRevision", out var revision) && revision.ValueKind != JsonValueKind.Null
                 ? revision.GetGuid() : null
         };

@@ -49,6 +49,7 @@ public sealed record TwoWaySnapshotMetadata(
     // Older snapshots used full checksum inventories and content-bound file removals.
     public bool SelectiveComparison { get; init; }
     public ReviewComparisonRules ComparisonRules { get; init; }
+    public bool RequiresFreshChoices { get; init; }
 }
 
 // The operator's resolution of a difference in the two-way inventory.

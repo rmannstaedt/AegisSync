@@ -181,6 +181,15 @@ schema 3 for this workflow. Existing one-way plans and work continue to use sche
    result evidence.
 10. Orchestrator writes job events and reports.
 
+Application owns the acceptance rule in `EndpointCompletionEvidence`. Infrastructure supplies
+the signed local dispatch, observed endpoint state, results and source proof. The Orchestrator
+uses the source spool mapping to find a handoff. The signed receiver-side locator belongs to
+the receiver's namespace. The source and receiver can legitimately have different views of
+the same stage and destination. The finalization event carries the accepted source digest,
+receiver operation, size and algorithm into the report's `transferProof` for settlement.
+An unverified run includes `unverifiedReason`, has no settled baseline and releases its
+reservation only after writer cessation is established.
+
 ## Staging and verification
 
 Destination payloads stage on the destination volume where practical. Staged names are

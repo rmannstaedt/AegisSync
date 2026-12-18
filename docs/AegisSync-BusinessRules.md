@@ -87,6 +87,17 @@ reuses an approved preparation checksum when one exists for that source file, ot
 endpoint hashes while staging. The destination endpoint always verifies the staged payload locally
 before finalization.
 
+An accepted result must identify the approved operation, endpoints, direction, action, relative
+path, translated staging and final paths, file size and SHA-256 algorithm. Require 64 hexadecimal
+digits and compare the verified destination digest with the approved source digest or the
+matching source handoff. Matching values supplied solely by a receiver are insufficient.
+Use these rules for live results, saved items, restart and two-way settlement. Proof checks
+never require opening the old overwrite target, a deletion candidate or a file in Fast Review.
+
+Only a settled, verified result can advance a two-way baseline. If transfer evidence is incomplete
+or contradictory after every writer has stopped, publish `Unverified` immediately. Preserve the
+reason and the last known baseline. Do not retry file operations to reconstruct proof.
+
 ## Plan rules
 
 ### BR-PLAN-001 - Sync plans are first-class artifacts

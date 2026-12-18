@@ -409,6 +409,43 @@ belong in the failed folder. Contradictory or misfiled results leave the claim p
 for diagnosis. A signed cancellation requires acknowledgement. Evidence that an operation
 has stopped says nothing by itself about whether a particular transfer was verified.
 
+An incoming or working request still blocks release, even if a terminal result is already
+visible. A crash, inaccessible share or stalled worker cannot prove cessation. While waiting,
+show `Verifying...` for a disputed outcome. After two minutes without an observed update,
+show the endpoint and elapsed wait. This timer begins with observation by the current
+Orchestrator process. It authorizes no retry or timeout.
+
+Distinguish conflicting terminal envelopes from incomplete or contradictory rows within a
+single matching envelope. The former leave cessation uncertain. For the latter, once no
+endpoint has any remaining work, immediately record `Unverified` and preserve the reason in
+both reports. Show `Finished (unverified)` after reconnect and restart. No further recovery
+interval applies. Missing historical proof cannot become success or authorize a baseline.
+
+Check even a pending successful completion before publication. If the finalized action
+lacks transfer proof, retain the original intent in `disputedCompletion` and write a fresh
+unverified revision referencing it through `supersedesRevision` while publication is pending.
+Once published, metadata retains the original disputed intent alongside the new revision ID.
+Compare even a self-consistent Fast journal against the signed dispatch and both endpoint
+outcomes before publishing pending success. Publish no new generation on disagreement.
+A receiver success requires its own confirmed sender outcome when the sender has stopped.
+Keep monitoring a silent request until it leaves the incoming and working queues, even
+when its result is already visible. Monitor only operations in the approved dispatch.
+An unreachable spool preserves an existing wait. Only a request or observed progress starts
+a new wait. Missing or incomplete endpoint assignments cannot establish cessation.
+
+A submission rejected before dispatch records `rejectedBeforeDispatch` at job creation.
+Only that explicit marker on a Created job with no dispatch proof permits publication of
+a pending failure without assignments. A missing marker or a pending baseline publication
+keeps the normal assignment checks in force.
+
+If publication of a two-way generation preceded a disputed completion, preserve the
+generation and its predecessors. Verify physical root continuity and the settling run
+before using the current generation. Require a fresh comparison and explicit choices on
+differences when that run is unverified. Recheck the settling run when opening a saved
+comparison. Do not recover an old deletion choice from the disputed generation.
+This includes empty folders and missing configured roots. An approved child creation
+or copy may create its required parents without resolving unrelated folders.
+
 For a checksum mismatch, the endpoint records the cause before attempting preservation.
 Only the settled item state (`failedPayloadSettled`) or matching terminal result supplies
 the final disposition to reports. On restart, an older or interrupted item without this

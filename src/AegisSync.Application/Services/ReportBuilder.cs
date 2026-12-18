@@ -38,7 +38,8 @@ public sealed class ReportBuilder
             var current = new ActionCurrentState
             {
                 ActionId = action.ActionId, State = row.State,
-                LastMessage = row.Message, LastTransitionAt = row.Timestamp
+                LastMessage = row.Message, LastTransitionAt = row.Timestamp,
+                TransferProof = row.State == ActionState.Finalized ? row.TransferProof : null
             };
             states.Add(current);
             entries.Add(new ActionReportEntry
@@ -55,6 +56,7 @@ public sealed class ReportBuilder
                 ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum :
                     action.ExpectedChecksum ?? row.Expected,
                 ActualChecksum = row.Actual,
+                TransferProof = current.TransferProof,
                 VerifiedCopyRoots = current.State == ActionState.Finalized ? row.CopyRoots : null,
                 FailedPayloadPath = row.FailedPath,
                 MirrorHoldingPath = row.HoldingPath,
@@ -108,6 +110,7 @@ public sealed class ReportBuilder
         public string? Source { get; private set; }
         public string? Destination { get; private set; }
         public VerifiedCopyRoots? CopyRoots { get; private set; }
+        public TransferProof? TransferProof { get; private set; }
 
         public void Observe(ActionEvent ev)
         {
@@ -115,7 +118,10 @@ public sealed class ReportBuilder
             Timestamp = ev.Timestamp;
             Message = ev.Message;
             if (State == ActionState.Finalized)
+            {
                 CopyRoots = ev.Details is { } finalized ? VerifiedCopyRootDetails.Read(finalized) : null;
+                TransferProof = EndpointCompletionEvidence.ReadFinalization(ev);
+            }
             if (ev.Details is not { } details)
                 return;
             foreach (var (key, value) in details)

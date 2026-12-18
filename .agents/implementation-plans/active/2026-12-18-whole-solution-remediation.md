@@ -64,7 +64,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 
 | Stage | Original findings | Additional regression | Scope |
 | --- | --- | --- | --- |
-| 1 | H1 | R2 | Active writers and failure disposition |
+| 1 | H1 closed | R2 closed | Active writers and failure disposition |
 | 2 | H2 | | Consistent transfer evidence |
 | 3 | H3 | | Stable completion and replay |
 | 4 | H10 | | History safe for deletion decisions |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 1 in progress** as of 2026-12-18. No stage is accepted yet. Review the [recorded decisions](#recorded-decisions) and [open questions](#open-questions) before implementation.
+**Stage 1 accepted, Stage 2 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -99,7 +99,7 @@ The implementing agent collects outstanding material decisions before implementa
 
 ### Stage 1 — Protect live work and preserve the true failure location
 
-**In progress · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
+**Accepted · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
 
 * Separate pre-publication rejection from uncertain dispatch in `EndpointCoordinatedStagedExecutor`, `FileEndpointExecutionWorkClient`, `OrchestratorPlanSubmissionService` and recovery. Preserve run ownership, action identity, diagnostic and reservation until validated evidence or acknowledged cessation covers every possible writer. Keep healthy file operations within the active job moving. Do not mask failures with a success terminal state.
 * Enforce the single-job rule at Orchestrator admission and dispatch and at endpoint claim and recovery, including after process restart. Exercise two clients racing to start, disjoint paths on the same endpoint, disjoint endpoints on one Orchestrator, and competing jobs arriving at one endpoint. A second job must not start. Do not treat retries, same-job pair work or status and cancellation requests as new jobs. Test a multi-pair launch and preserve independent file progress. Maintain path reservations as an additional safeguard.
@@ -109,7 +109,7 @@ The implementing agent collects outstanding material decisions before implementa
 
 ### Stage 2 — Require one transfer acceptance rule
 
-**Pending · Contract and verification · H2 · Decision D1.** Put semantic validation in Application's `EndpointCompletionEvidence`. Bind operation, action, side, translated paths, stage, size, algorithm and canonical SHA-256 to the approved digest or corresponding source proof. Let Infrastructure and endpoint stores supply typed observations. Use the same rule in live mapping, `EndpointItemEvidence`, reconciliation, executor and `TwoWayBaselineBuilder`.
+**In progress · Contract and verification · H2 · Decision D1.** Put semantic validation in Application's `EndpointCompletionEvidence`. Bind operation, action, side, translated paths, stage, size, algorithm and canonical SHA-256 to the approved digest or corresponding source proof. Let Infrastructure and endpoint stores supply typed observations. Use the same rule in live mapping, `EndpointItemEvidence`, reconciliation, executor and `TwoWayBaselineBuilder`.
 
 Use a common fixture suite for Fast and Deep, both directions, item fallback, signed results, restart and baseline construction. Change one field at a time, including equal short digests, unequal valid digests, wrong route, missing proof and valid namespace translation. Require identical outcomes across readers, no premature success and unchanged scan/hash counters. Verify both D1 labels in Jobs before and after restart, including an offline endpoint. Update business rules, UI, artifact and recovery contracts.
 
@@ -192,16 +192,18 @@ Eliminate the permissive unpaired runtime substitute from `EndpointWorkTrust`. V
 
 ## Overall Verification Strategy
 
-From the repository root in PowerShell, run preflight before each change. Execute the narrowest affected suites first, then the entire gate. The fixture matrix in each stage is required, even when the ordinary suite already passes.
+From the repository root in PowerShell, run preflight before each change. Reproduce the defect,
+then verify the affected paths. Use the local commit hook for stage acceptance. Keep the fixture
+matrix in each stage and apply the [focused verification rules](../../standards/automated-review.md#whole-solution-remediation).
+Use the full suite if scope is uncertain, for tooling changes, at Stage 14 and in Windows CI.
 
 ```powershell
 pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
 dotnet build AegisSync.slnx -nodeReuse:false
 dotnet test tests/AegisSync.Service.Tests -nodeReuse:false --filter "FullyQualifiedName~ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus|FullyQualifiedName~FastOverwritePreservesOldFileOnStagedChecksumMismatch"
-pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
 ```
 
-For each stage record its scope, owner, files, tests, before/after outcomes, accepted proposal ID, remaining limitations, docs, deviations and next stage in the completion log. The implementing agent owns fixes and automatic re-review. The hook separately checks each authorized commit. Use the Windows workflow for deterministic CI. Keep timing, logs, artifacts and private diffs local. Repeat UI tests on a free desktop for UI changes.
+For each stage record its scope, owner, files, tests, before/after outcomes, accepted proposal ID, remaining limitations, docs, deviations and next stage in the completion log. The implementing agent owns fixes and automatic re-review. Use the Windows workflow for deterministic CI. Keep timing, logs, artifacts and private diffs local. Repeat UI tests on a free desktop for UI changes.
 
 ## Follow-on Reviews and Documentation
 
@@ -244,10 +246,79 @@ These are approved targets awaiting implementation, not descriptions of the curr
 
 ## Open Questions
 
-The initial decisions are recorded. Ruben chose direct read-only review of the full proposed
-repository and Git diff. Keep all stages uncommitted unless explicitly authorized.
+Ruben authorized local commits through the hook. Focus independent review on the fix, its tests
+and affected behavior, with the entire repository and Git diff available for inspection.
+Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 2 gate `f382a3e656304a53955e58a027b2212c` passed 1,671 tests with
+  15 opt-in skips. Reproduced both independent findings. Interrupted rejection publication
+  kept a job Running, and a disputed baseline automatically created an empty folder and root.
+  Submission now records rejection before dispatch at creation. Recovery requires that
+  evidence for a failed intent with no assignments. Review leaves independent folders
+  unresolved and creates parents for approved copies. All 33 focused Service cases passed.
+  Rechecked the negative case by withholding and restoring the rejection marker on restart.
+
+* 2026-12-18 · Stage 2 full fallback `e7db28c11ed6455e9ca993d1a269603d` passed all 267 Service
+  cases but exposed eight Infrastructure fixtures with a generation and no settling job.
+  Published the matching run through FileSystemJobStore in TwoWayBaselineTests and reran
+  all 22 baseline cases successfully. Existing behavioral assertions retained.
+
+* 2026-12-18 · Stage 2 gate `0147890d3bec4178b40fc3f0bfaf9262` passed 1,666 tests and
+  skipped 15 opt-in cases. Reproduced four failures from the review. Missing and empty
+  dispatch proofs released a pending endpoint copy, an unreachable uncontacted destination
+  acquired a wait timer and an already-published generation from a disputed job proposed a
+  deletion. Validate dispatch shape before pending recovery and distinguish an unknown
+  request from observed work. Brought the Stage 3 baseline-consumption safeguard forward
+  because it protects Stage 2's new diagnostic outcome. Compared the exact same interruption
+  with an intact and a truncated journal through restart, reports and a fresh Review.
+  The disputed generation remains for diagnosis and requires fresh choices. All 29 targeted
+  Service cases and 58 Application cases passed. Stage 3 still owns immutable publication.
+
+* 2026-12-18 · Stage 2 gate `42ef221b70204905994ab5f4d54ddfe8` passed 1,664 tests, 15 optional
+  skips. Reproduced both independent findings. A consistent but conflicting pending Fast digest
+  published as Completed and an undelivered destination showed an elapsed wait. Use the same
+  report snapshot for read-only endpoint reconciliation after cessation and start waits on a
+  request or real progress. The two counterexamples now pass, together with all 23 targeted
+  Service cases and 55 Application recovery cases. No new file operation during publication.
+
+* 2026-12-18 · Verification policy preflight `aee2ae049ddb4a328c157046518e7377`.
+  Local tooling commit `d79df1d6` passed the full gate `d84efd46f13e473d869ab03637e66254`,
+  including 1,573 cases, 15 WPF opt-in skips and independent review. Earlier reviews identified
+  aliasing and named theory-row controls. Added syntax checks and negative fixtures for both.
+  A local Release trial selected and matched five Service cases across two classes, including
+  all theory rows. Keep independent review for changes to coverage. Use one acceptance pass
+  through the commit hook. No remote action.
+
+* 2026-12-18 · Stage 2 review `7395ed5567884b42a6ced785a88064f3` passed 1,659 tests
+  with 15 optional skips. Review identified missing sender outcomes, old pending intents without
+  proof and premature retirement of wait indicators. Reproduced 16 failures in the 17 queued,
+  silent and restart Service cases. Bound observations to routed work and retained them until
+  request retirement. Required sender evidence for completed batches, rechecked pending success,
+  and retained an invalid intent as disputed under a new diagnostic revision. All 17 passed.
+  Three Application success fixtures supplied only a receiver. Added the sender proof and
+  verified all 55 reconciliation and recovery tests. Stage 2 changes the shared HTTP fixture
+  and therefore requires full fallback. The immutable snapshot binding remains in Stage 3.
+
+* 2026-12-18 · Stage 1 accepted again through the full pre-commit gate. Commit `02cf92f1`
+  and receipt `1f1892eff0b240af8b0a9c6c5a284326` cover the isolated Stage 1 tree with the additional restart,
+  cancellation and lock regressions. 1,573 passed and 15 opt-in tests skipped across eight
+  Release suites. The earlier opt-in WPF run passed 42/42. The full commit hook performs
+  acceptance on the exact staged proposal. Use it at the authorized local stage boundaries.
+  Stage 2 now has its own independent review.
+
+* 2026-12-18 · Further Stage 1 pre-commit corrections. Reviews `db80810d9f824d1eb49d4a62ed3918b9`,
+  `026ae16041944a86a9c385fd4605b5a2` and `80d7ce1df2ff43ab93199dd90b6131c6`
+  respectively found rowless Mirror and operator cancellation gaps, incoming dispatch
+  cancellation, and a resolved lock outliving its successful handoff. Reproduced each case.
+  Require the successful Mirror source batch and source row before projecting receiver
+  success. Cover an explicit two-way folder creation with a dependent child copy. Route both
+  cancellation forms through the same settlement and inspect the durable proof before parking
+  or expiring a prior lock. Test receiver rename, unchanged proof time, no new payload access,
+  no renewed recovery, Orchestrator reconciliation and signed order of mixed rows.
+  The combined working tree passed 589 Application tests and the prior focused service
+  rerun passed 33 tests.
 
 * 2026-12-18 · Ruben authorized local commits at accepted stage boundaries with the full
   pre-commit gate. No push. Pre-commit review `f6790cc5c3b4463fbfa547e201e7915c` reopened
@@ -257,6 +328,76 @@ repository and Git diff. Keep all stages uncommitted unless explicitly authorize
   proof at expiry without payload access. Orchestrator reconciliation now disputes contradictory
   Mirror rows before recording progress or dispatching dependent work. Recheck the staged
   proposal separately from the active Stage 2 changes.
+
+* 2026-12-18 · Stage 2 gate `f4f1fb197f2a4fea89eb6de79f8d3494` passed 1,644 tests with
+  15 opt-in skips. Full independent review found a late settlement request, invalid JSON row
+  handling and contradictory but individually plausible Fast digests. It could not cover
+  the entire cumulative proposal. Ruben authorized local commits of accepted stages through
+  the full hook. Do not push. Four new tests failed before correction. Recheck all writers
+  after settlement preparation, read terminal envelopes independently and match the journal
+  proof to the validated receiver on both incremental and complete replay. Application passed
+  582 tests and the focused service rerun passed 11. Verify real endpoint startup as well.
+
+* 2026-12-18 · Stage 2 corrections after independent review. Supersede older history before
+  excluding disputed runs and require verified transfer evidence for each usable copy.
+  Cancellation still checks every routed queue. Distinguish invalid item records from an
+  unreachable store. After expiry, report invalid evidence without touching payloads.
+  Retire requests on one matching terminal envelope even if its item rows conflict. Preserve
+  that dispute for the Orchestrator. Exercise silent Mirror and two-way queues over HTTP.
+  Solution build clean, 582 Application, 105 targeted Infrastructure and 63 targeted Service
+  tests passed. The first restart fixture polled metadata before admission and now waits for
+  the published job. Carry the reviewer suggestion about segregating journal capabilities
+  into Stage 13. Independent re-review remains required.
+
+* 2026-12-18 · Stage 2 gate `29d44a9b37194d1389516eb2615750a6` passed the Release build and
+  1,634 tests with 15 opt-in skips. WPF passed 42/42 separately. Independent review blocked
+  acceptance on history reuse, cancellation while a request remains outstanding, malformed
+  evidence, expired item processing and recovery between result publication and claim retirement.
+  Correct these before advancing.
+
+* 2026-12-18 · D1 clarification for Stages 3 and 4. If a two-way settlement was published
+  before a crash and a damaged journal prevents proof of completion, preserve the baseline
+  for diagnosis and show `Finished (unverified)` after all writers stop. Require a fresh
+  comparison and explicit choices for affected deletions. Never roll back a published generation.
+
+* 2026-12-18 · Stage 2 implementation under verification. Application checks signed dispatch,
+  route, translated stage and final path, source handoff, length and SHA-256. A verified
+  finalization carries transfer proof into the action report. Jobs, run details and reports
+  distinguish `Verifying...` from the terminal `Finished (unverified)`. Show elapsed minutes
+  after two minutes without an observed update. This display threshold is an implementation
+  choice and does not change any timeout. Settings, Review, deletion and hashing costs are unchanged.
+  The first ten live fixtures reproduced eight false successes. The expanded
+  `FileEndpointExecutionWorkClientTests` passed 90/90, including 54 variants with reversed routes,
+  translated views and item fallback. Application passed 580/580 after updating test executors
+  to provide real finalization fields. The focused service run covering `TwoWayServiceTests`,
+  restarts and the new `QueuedWorkWaitsButStoppedWritersWithBadProofFinishUnverified` matrix
+  passed 88/88. Reconnect after two injected source outages now tests the contradictory state.
+  The first full run exposed an unrelated saved row masking a known failure plus two obsolete
+  fixtures. Corrected the reader to preserve a failed batch in that case, moved the simulated
+  endpoint request out of the queue before asserting cessation, and supplied actual per-item
+  results. Focused reruns passed. Pending independent acceptance.
+
+* 2026-12-18 · D1 clarification from Ruben for Stage 2. Once every endpoint confirms it has
+  no work left, missing or contradictory transfer evidence immediately means
+  `Finished (unverified)`. Do not start a second waiting interval, issue more work or
+  publish a baseline. Queued work, a crash, silence and a deadlock do not establish
+  cessation. Continue waiting and show the duration of a prolonged wait for an endpoint.
+* 2026-12-18 · Stage 2 preflight `5946c8c8071142fc97a91607704da91d`. Seven of 11 initial
+  `EndpointCompletionEvidenceTests` cases reproduced H2. Short, nonhex, overlong and
+  space-padded equal values were accepted. Matching MD5, SHA-512 and empty algorithm labels
+  were also accepted. Application owns semantic proof validation. The endpoints supply
+  durable results and proof files and Infrastructure reads them. Preserve Fast and Deep
+  comparison costs and all transfer and finalization safeguards.
+
+* 2026-12-18 · **Stage 1 accepted, H1 and R2 closed.** `pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept`
+  exited 0 on `d32b1f12066d7c2a2f43d3777cc3e486a5802f06-30dacc73cceeabb57a8079bfe2c3505ef69699e2`.
+  Local run `artifacts/architecture/runs/c3519ca0b33e43d797453427f9cd0955` contains the exact
+  receipt, Git proposal, reviewer verdict, architecture checks, inventory and eight Release
+  suites. 1,562 passed, 15 opt-in skips. The separate WPF run passed 42/42. Debug build
+  passed with zero warnings. All 24 focused restart cases passed. The independent reviewer
+  verified the last two injected outages and suggested also testing reconnection in Stage 2.
+  Keep matched builds. No installed-service or live two-machine test and no commit.
+  Stage 2 begins with common proof validation and the D1 job display.
 
 * 2026-12-18 · Stage 1 focused review `8a2ce143ef47452b8a2ce797ab6cc4f7` passed 1,560
   Release tests with 15 optional skips. The source could go offline after checking terminal

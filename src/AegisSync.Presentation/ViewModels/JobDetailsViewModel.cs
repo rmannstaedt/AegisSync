@@ -433,6 +433,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool IsTerminalSuccess => Status is { } status && status.Status == JobStatus.Completed && !HasFailureCounts(status);
     public string TerminalStatusText => Status is not { } status || !JobStatuses.IsTerminal(status.Status)
         ? ""
+        : status.Status == JobStatus.Unverified ? JobEvidenceText.Unverified
         : IsFailedOutcome(status)
             ? FormatFailedTerminalStatus(status)
             : status.Status == JobStatus.Completed
@@ -904,7 +905,8 @@ public partial class JobDetailsViewModel : ObservableObject
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
             ExecutionProgress: group.ExecutionProgress,
-            Finalizing: 0);
+            Finalizing: 0,
+            EndpointObservation: group.EndpointObservation);
 
     private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
         JobGroupSummaryDto group,
@@ -1015,7 +1017,8 @@ public partial class JobDetailsViewModel : ObservableObject
             ExecutionProgress: executionProgress,
             DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses),
             Finalizing: childStatuses.Sum(s => s.Finalizing),
-            ControlPhase: group.ControlPhase);
+            ControlPhase: group.ControlPhase,
+            EndpointObservation: group.EndpointObservation);
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
@@ -1258,6 +1261,8 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         if (!JobStatuses.IsTerminal(status.Status) && status.ControlPhase is { } phase)
             return phase;
+        if (JobEvidenceText.Describe(status.Status, status.EndpointObservation) is { } evidence)
+            return evidence;
         if (status.Status == JobStatus.Cancelled)
             return "Cancelled";
         if (HasFailureCounts(status))

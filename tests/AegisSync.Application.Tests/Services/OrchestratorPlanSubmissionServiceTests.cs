@@ -754,6 +754,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     Timestamp = Now,
                     FromState = ActionState.Approved,
                     ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action),
                     Message = "Done."
                 }, cancellationToken);
             }
@@ -819,7 +820,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     ActionId = action.ActionId,
                     Timestamp = startedAt.AddSeconds(18),
                     FromState = ActionState.Finalizing,
-                    ToState = ActionState.Finalized
+                    ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action)
                 }, cancellationToken);
             }
         }
@@ -908,6 +910,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     Timestamp = Now,
                     FromState = ActionState.Approved,
                     ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action),
                     Message = "Endpoint proof accepted."
                 }, cancellationToken);
             }

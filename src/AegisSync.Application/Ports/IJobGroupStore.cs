@@ -84,6 +84,8 @@ public static class JobGroupStatus
             return statuses.Any(s => s == JobStatus.Running) ? JobStatus.Running : JobStatus.Created;
         if (statuses.Any(s => s == JobStatus.Failed))
             return JobStatus.Failed;
+        if (statuses.Contains(JobStatus.Unverified))
+            return JobStatus.Unverified;
         return statuses.Any(s => s == JobStatus.Cancelled) ? JobStatus.Cancelled : JobStatus.Completed;
     }
 }
