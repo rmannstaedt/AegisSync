@@ -69,7 +69,7 @@ try {
     $work = Join-Path $scratch.FullName 'work'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
-    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence $change.Files }
+    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence $change.Files $change.Scope }
 
     # Never read sources or the response schema from a directory in which the build ran.
     $review = New-Item -ItemType Directory -Path "$($scratch.FullName)/review"
@@ -81,6 +81,8 @@ try {
     Copy-Item -LiteralPath "$evidence/signals.json" -Destination $review.FullName
     Copy-Item -LiteralPath "$evidence/selection.json","$evidence/suites.json" -Destination $review.FullName
     Copy-Item -LiteralPath "$($review.FullName)/change.diff" -Destination "$evidence/proposal.diff"
+    $selection = Get-Content -Raw -LiteralPath "$evidence/selection.json" | ConvertFrom-Json
+    $hostCoverage = if ($selection.SharedHost -and $selection.Stage) { Get-HostEvidenceHash $evidence }
     $scopeKind = Get-TestReviewScope $change.Files $change.Parent $source
     Invoke-ExclusiveReview $evidence $change.Scope $change.Files "$source/tools/architecture/review.schema.json" {
         param($focus)
@@ -93,7 +95,7 @@ try {
         if ($scopeKind -ne 'Additions') {
             Invoke-OutsideGateCheckout {
                 New-ReviewRepository $review.FullName $objects $fresh
-                Invoke-IndependentReview $source $change.Scope $evidence $focus
+                Invoke-IndependentReview $source $change.Scope $evidence $focus -HostCoverage $hostCoverage
             }
         }
         Assert-SameExport $fingerprint $source

@@ -85,6 +85,14 @@ independent reviewer to assess. Missing coverage blocks acceptance. Omit the lin
 
 The full suite runs for unmatched names, unrecognized paths, unmapped Service test files,
 tooling, architecture checks, shared project configuration, Stage 14 and Windows CI.
+
+A change to `OrchestratorHttpHostFixture.cs` requires a full run. During a correction after a
+blocking independent review, the same parent and stage can use focused checks if the shared
+host bytes are unchanged. The gate checks the complete history of consecutive rejected
+attempts back to the full pass, including each verdict, proposal diff, input fingerprint, discovery, selection,
+required cases, suite totals and TRX files. Missing or changed evidence requires a full run.
+All other path and case rules still apply. The selected cases, build, discovery, review and
+acceptance receipt are always fresh. `selection.json` identifies the original full run.
 Never use a focused receipt for final verification or release. Check `selection.json`,
 `required.txt`, `discovered.txt` and the results in the same evidence directory.
 

@@ -11,6 +11,84 @@ function Assert-Blocked {
     throw 'The gate accepted invalid review evidence.'
 }
 
+# Model two successive review corrections. No previous verdict or TRX is counted
+# toward the new proposal, only evidence that this exact shared host ran in full.
+function Test-HostRetry {
+    param([string] $Root, [string] $Schema, [hashtable] $Decision, [string[]] $Paths,
+        [string[]] $Plan, [string[]] $Cases)
+    $files = $Paths + $script:SharedServiceFixture
+    $hash = 'A' * 64
+    $first = (New-Item -ItemType Directory -Path "$Root/initial").FullName
+    $retry = (New-Item -ItemType Directory -Path "$Root/correction").FullName
+    $next = (New-Item -ItemType Directory -Path "$Root/again").FullName
+    function Save-TestRunEvidence([string] $Directory, [string] $Id, $Pick) {
+        @{ Parent='parent'; Tree=$Id; Scope="parent-$Id"; Files=$files } |
+            ConvertTo-Json | Set-Content -LiteralPath "$Directory/proposal.json"
+        $rejection = $Decision.Clone()
+        $rejection.scope = "parent-$Id"
+        $rejection.verdict = 'block'
+        $rejection.blockers = @('Fix handling')
+        $session = (New-Item -ItemType Directory -Path "$Directory/private").FullName
+        $Pick.Selection | ConvertTo-Json | Set-Content -LiteralPath "$Directory/selection.json"
+        $null = New-Item -ItemType Directory -Path "$Directory/tests"
+        foreach ($file in 'inputs.sha256','required.txt','discovered.txt','suites.json','tests/report.trx','proposal.diff') {
+            Set-Content -LiteralPath "$Directory/$file" -Value $Id
+        }
+        Assert-Blocked {
+            Invoke-CheckedVerdict $session "parent-$Id" $Schema $Directory {
+                param($destination)
+                $rejection | ConvertTo-Json | Set-Content -LiteralPath $destination
+            } -HostCoverage (Get-HostEvidenceHash $Directory)
+        }
+    }
+    $initial = Get-LocalSelection $files $Plan $Cases $first 'parent-one' $hash $Schema
+    if (!$initial.Selection.Full) { throw 'A new shared host needs full coverage.' }
+    Save-TestRunEvidence $first 'one' $initial
+    $focused = Get-LocalSelection $files $Plan $Cases $retry 'parent-two' $hash $Schema
+    if ($focused.Selection.Full -or $focused.Selection.FullHostRun -cne 'initial') {
+        throw 'A verified, unchanged host should permit focused retries.'
+    }
+    Assert-Discovery $Cases[0..3] $focused.Cases
+    Save-TestRunEvidence $retry 'two' $focused
+    $third = Get-LocalSelection $files $Plan $Cases $next 'parent-three' $hash $Schema
+    if ($third.Selection.FullHostRun -cne 'initial') { throw 'The original full run must remain identifiable.' }
+    foreach ($case in 'changed','unknown','parent','stage','closing','unmapped','ci','exact','modified-diff','lost-rejection','modified-rejection','broken','missing') {
+        $scope = 'parent-three'
+        $actual = $hash
+        $lines = $Plan.Clone()
+        $changed = $files
+        switch ($case) {
+            'changed' { $actual = 'B' * 64 }
+            'unknown' { $actual = '' }
+            'parent' { $scope = 'different-three' }
+            'stage' { $lines[0] = '### Stage 6 — Different' }
+            'closing' { $lines[0] = '### Stage 14 — Close' }
+            'unmapped' { $changed += 'tests/AegisSync.Service.Tests/OtherHost.cs' }
+            'ci' { $changed = @() }
+            'exact' { $scope = 'parent-two' }
+            'modified-diff' { Add-Content -LiteralPath "$first/proposal.diff" -Value 'changed' }
+            'lost-rejection' {
+                $saved = [IO.File]::ReadAllText("$retry/rejected-review.json")
+                [IO.File]::Delete("$retry/rejected-review.json")
+            }
+            'modified-rejection' {
+                $saved = [IO.File]::ReadAllText("$retry/rejected-review.json")
+                [IO.File]::WriteAllText("$retry/rejected-review.json", $saved.Replace('Fix handling', 'Changed blocker'))
+                if (!(Get-RecordedRejection $retry 'parent-two' $Schema)) { throw 'Expected a well-formed rejection.' }
+            }
+            'broken' { Add-Content -LiteralPath "$first/tests/report.trx" -Value 'changed' }
+            'missing' {
+                Set-Content -LiteralPath "$first/tests/report.trx" -Value 'one'
+                [IO.File]::Delete("$retry/host-check.sha256")
+            }
+        }
+        $pick = Get-LocalSelection $changed $lines $Cases $next $scope $actual $Schema
+        if (!$pick.Selection.Full) { throw "Expected full verification for $case." }
+        if ($case -eq 'modified-diff') { Set-Content -LiteralPath "$first/proposal.diff" -Value 'one' }
+        if ($case -in 'lost-rejection','modified-rejection') { [IO.File]::WriteAllText("$retry/rejected-review.json", $saved) }
+    }
+}
+
 function Test-ExclusiveReview {
     param([string] $Root, [string] $Schema, [hashtable] $Passed)
     $first = (New-Item -ItemType Directory -Path "$Root/first").FullName
@@ -245,6 +323,7 @@ try {
     Assert-ReviewResult $path 'expected' $schema
     $output = [IO.Directory]::CreateTempSubdirectory('AegisOutput-')
     try {
+        Test-HostRetry "$($output.FullName)/host" $schema $ok $inputs $planText $inventory
         Test-ReviewerProcess $output.FullName
         # Even a multi-megabyte correction must stay on disk and outside the CLI message.
         $prompt = Get-ReviewPrompt

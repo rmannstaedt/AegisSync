@@ -139,14 +139,96 @@ function Get-StageSelection {
     }
 }
 
+$script:SharedServiceFixture = 'tests/AegisSync.Service.Tests/OrchestratorHttpHostFixture.cs'
+
+# Only the shared host can inherit full coverage. Every proposal still builds,
+# discovers cases, verifies fresh results and receives a new independent verdict.
+function Get-HostEvidenceHash {
+    param([string] $Run)
+    $hashes = foreach ($name in 'proposal.json','proposal.diff','inputs.sha256','selection.json','suites.json','required.txt','discovered.txt') {
+        (Get-FileHash -LiteralPath "$Run/$name" -Algorithm SHA256 -ErrorAction Stop).Hash
+    }
+    $reports = Get-ExportFingerprint "$Run/tests"
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+        [Text.Encoding]::ASCII.GetBytes(($hashes -join '') + $reports)))
+}
+
+function Test-HostEvidence {
+    param([string] $Run)
+    $stamp = [IO.File]::ReadAllText("$Run/host-check.sha256").Trim()
+    $verdict = (Get-FileHash -LiteralPath "$Run/rejected-review.json" -Algorithm SHA256 -ErrorAction Stop).Hash
+    return $stamp -ceq "$(Get-HostEvidenceHash $Run)/$verdict"
+}
+
+function Find-HostCoverage {
+    param([string] $Evidence, [string] $Scope, [int] $Stage, [string] $HostHash, [string] $Schema)
+    try {
+        # Walk only consecutive, verified review rejections, never a stale success
+        # or a different stage. A focused retry cannot itself supply full coverage.
+        foreach ($entry in Get-ReviewHistory $Evidence -IncludeAttempts) {
+            $run = $entry.FullName
+            if ((Test-Path -LiteralPath "$run/accepted.txt") -or
+                !(Test-Path -LiteralPath "$run/proposal.diff" -PathType Leaf)) { return }
+            $previous = Get-Content -Raw -LiteralPath "$run/proposal.json" | ConvertFrom-Json
+            if ($previous.Parent -cne $Scope.Split('-')[0] -or $previous.Scope -ceq $Scope -or
+                !(Get-RecordedRejection $run $previous.Scope $Schema)) { return }
+            if (!(Test-HostEvidence $run)) { return }
+            $selection = Get-Content -Raw -LiteralPath "$run/selection.json" | ConvertFrom-Json
+            if ($selection.SharedHost -cne $HostHash -or $selection.Stage -ne $Stage) { return }
+            if ($selection.Full -eq $true -and $selection.Filter -ceq '') {
+                return $entry.Name
+            }
+        }
+    } catch { return } # Unreadable or incomplete history requires a full run.
+}
+
+function Get-LocalSelection {
+    param([string[]] $Paths, [string[]] $Lines, [string[]] $Inventory,
+        [string] $Evidence, [string] $Scope, [string] $HostHash, [string] $Schema)
+    $shared = $script:SharedServiceFixture
+    $target = $null
+    $baseline = $null
+    $stage = $null
+    if ($Paths -ccontains $shared) {
+        # Validate all other paths and selectors exactly as for any focused stage.
+        # Without a mapped test file or a present host, fail back to full.
+        if ($HostHash -cmatch '^[A-F0-9]{64}$' -and $Scope) {
+            $other = @($Paths | Where-Object { $_ -cne $shared })
+            $candidate = Get-StageSelection $other $Lines $Inventory
+            if ($candidate) {
+                $stage = $candidate.Stage
+                $baseline = Find-HostCoverage $Evidence $Scope $stage $HostHash $Schema
+                if ($baseline) { $target = $candidate }
+            }
+        }
+    } else {
+        $target = Get-StageSelection $Paths $Lines $Inventory
+        if ($target) { $stage = $target.Stage }
+    }
+    $cases = if ($target) { $target.Cases } else { $Inventory }
+    $selection = @{
+        Full = (!$target)
+        Filter = $(if ($target) { $target.Filter } else { '' })
+        Required = @($cases).Count
+        Stage = $stage
+        SharedHost = $HostHash
+        FullHostRun = $baseline
+    }
+    return [pscustomobject]@{ Selection = $selection; Cases = @($cases) }
+}
+
 # CI never passes proposal paths and always requires the complete inventory.
 function Invoke-Verification {
-    param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @())
+    param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @(), [string] $Scope = '')
     Push-Location -LiteralPath $Tree
     try {
         $planPath = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
         $planLines = if ($LocalPaths -ccontains $planPath -and (Test-Path -LiteralPath $planPath)) {
             Get-Content -LiteralPath $planPath
+        }
+        $shared = $script:SharedServiceFixture
+        $hostHash = if ($LocalPaths -ccontains $shared -and (Test-Path -LiteralPath $shared -PathType Leaf)) {
+            (Get-FileHash -LiteralPath $shared -Algorithm SHA256).Hash
         }
         $env:AEGISSYNC_RUN_UI_TESTS = '0'
         $env:AEGISSYNC_RUN_PERF_TESTS = '1'
@@ -157,18 +239,15 @@ function Invoke-Verification {
         Assert-AnalysisReceipts $Tree $analysis.FullName
         $expected = @(Get-UnfilteredCases)
         $expected | Set-Content -LiteralPath "$Evidence/discovered.txt"
-        $target = $null
-        if ($LocalPaths -ccontains $planPath) {
-            $target = Get-StageSelection $LocalPaths $planLines $expected
-        }
-        $filter = ''
-        if ($target) {
-            $expected = $target.Cases
-            $filter = $target.Filter
-            Write-Host "Focused Service checks for Stage $($target.Stage). Seven other suites in full."
+        $pick = Get-LocalSelection $LocalPaths $planLines $expected $Evidence $Scope $hostHash "$PSScriptRoot/review.schema.json"
+        $selection = $pick.Selection
+        $expected = $pick.Cases
+        $filter = $selection.Filter
+        if (!$selection.Full) {
+            Write-Host "Focused Service checks for Stage $($selection.Stage). Seven other suites in full."
+            if ($selection.FullHostRun) { Write-Host "Unchanged shared test host verified in $($selection.FullHostRun)." }
         }
         $expected | Set-Content -LiteralPath "$Evidence/required.txt"
-        $selection = @{ Filter=$filter; Required=$expected.Count; Full=(!$target) }
         $selection | ConvertTo-Json | Set-Content -LiteralPath "$Evidence/selection.json"
         $settings = "-p:VSTestTestCaseFilter=$filter", '-p:VSTestSetting=', '-p:RunSettingsFilePath=', '-p:VSTestCLIRunSettings='
         & dotnet test AegisSync.slnx -c Release --no-build --no-restore -nodeReuse:false -m:1 @settings --logger trx --results-directory $results
@@ -198,5 +277,6 @@ function Invoke-Verification {
         }
         & pwsh -NoProfile -File ./tools/architecture/Test-Gate.ps1
         if ($LASTEXITCODE -ne 0) { throw 'Architecture gate self-checks failed.' }
+
     } finally { Pop-Location }
 }

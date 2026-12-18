@@ -160,7 +160,7 @@ function New-ReviewSession {
 # The result must originate in the empty private session created after the build. Never read a
 # verdict from the public run directory, which the build could already have populated.
 function Invoke-CheckedVerdict {
-    param([string] $Session, [string] $Scope, [string] $Schema, [string] $Evidence, [scriptblock] $Run)
+    param([string] $Session, [string] $Scope, [string] $Schema, [string] $Evidence, [scriptblock] $Run, [string] $HostCoverage)
     $result = Join-Path $Session 'review.json'
     if (Test-Path -LiteralPath $result) { throw 'Reviewer output already exists.' }
     & $Run $result
@@ -174,6 +174,11 @@ function Invoke-CheckedVerdict {
     }
     if ($decision.verdict -ceq 'block') {
         [IO.File]::Copy($result, (Join-Path $Evidence 'rejected-review.json'))
+        if ($HostCoverage) {
+            # Bind the original validated verdict from the private session to the pre-review results.
+            $rejection = (Get-FileHash -LiteralPath $result -Algorithm SHA256).Hash
+            "$HostCoverage/$rejection" | Set-Content -LiteralPath "$Evidence/host-check.sha256"
+        }
         throw "Independent review blocked acceptance. $($decision.blockers -join [Environment]::NewLine)"
     }
     [IO.File]::Copy($result, (Join-Path $Evidence 'review.json'))
@@ -194,14 +199,22 @@ function Get-RecordedRejection {
       catch { return } # Invalid or misattributed evidence cannot decide a different proposal.
 }
 
+function Get-ReviewHistory {
+    param([string] $Evidence, [switch] $IncludeAttempts)
+    Get-ChildItem -LiteralPath (Split-Path -Parent $Evidence) -Directory |
+        Where-Object { $_.FullName -ne $Evidence -and
+            ((Test-Path -LiteralPath "$($_.FullName)/rejected-review.json") -or
+             (Test-Path -LiteralPath "$($_.FullName)/accepted.txt") -or
+             # A preflight has only proposal.json. Verification can lose its verdict.
+             ($IncludeAttempts -and @($_.EnumerateFileSystemInfos() |
+                Where-Object Name -ne 'proposal.json' | Select-Object -First 1).Count)) } |
+        Sort-Object CreationTimeUtc -Descending
+}
+
 # Keep the full current evidence. Only a related, previously reviewed proposal can narrow reinspection.
 function Get-ReviewFocus {
     param([string] $Evidence, [string] $Scope, [string[]] $Paths, [string] $Schema)
-    $history = @(Get-ChildItem -LiteralPath (Split-Path -Parent $Evidence) -Directory |
-        Where-Object { $_.FullName -ne $Evidence -and
-            ((Test-Path -LiteralPath "$($_.FullName)/rejected-review.json") -or
-             (Test-Path -LiteralPath "$($_.FullName)/accepted.txt")) } |
-        Sort-Object CreationTimeUtc -Descending)
+    $history = @(Get-ReviewHistory $Evidence)
     if (!$history) { return }
     # An intervening proposal cannot clear an exact rejection, even if it touched different files.
     foreach ($entry in $history) {
@@ -222,6 +235,7 @@ function Get-ReviewFocus {
             Assert-ReviewResult "$prior/review.json" $Scope $Schema
             return 'Independent confirmation of the already reviewed, byte-identical proposal. Recheck evidence, safety and serious regressions.'
         }
+        if ((Test-Path -LiteralPath "$prior/host-check.sha256") -and !(Test-HostEvidence $prior)) { return }
         $review = Get-RecordedRejection $prior $proposal.Scope $Schema
         if (!$review -or !$review.blockers.Count -or !(Test-Path -LiteralPath "$prior/proposal.diff")) { return }
     } catch { return } # Unusable history can only select the full review.
@@ -313,7 +327,7 @@ function Invoke-ReviewerProcess {
 
 # The CLI runs independently of the author with a fresh context and a read-only filesystem sandbox.
 function Invoke-IndependentReview {
-    param([string] $Tree, [string] $Scope, [string] $Evidence, [string] $Focus)
+    param([string] $Tree, [string] $Scope, [string] $Evidence, [string] $Focus, [string] $HostCoverage)
     $schema = Join-Path $Tree 'tools/architecture/review.schema.json'
     $log = Join-Path $Evidence 'review.log'
     if (!$focus) { $focus = 'Review the proposed fix and its affected behavior, including the regression tests.' }
@@ -346,6 +360,6 @@ function Invoke-IndependentReview {
                 $executable = (Get-Process -Id $PID).Path
             }
             Invoke-ReviewerProcess $executable $arguments $prompt $log
-        }
+        } -HostCoverage $HostCoverage
     } finally { Pop-Location }
 }
