@@ -208,13 +208,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             orchestratorId: pr.GetValue(orchestratorIdOption) ?? config?.OrchestratorId ?? "orchestrator",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
-            runtimeConfiguration: new RuntimeConfigurationDto
-            {
-                RecoveryHours = config?.RecoveryHours ?? AutomaticRecovery.DefaultHours,
-                Waits = config?.Waits ?? WaitLimits.Defaults,
-                PlanSafety = config?.PlanSafety ?? new PlanSafetyGuardOptions(),
-                DestinationSpace = config?.DestinationSpace ?? new DestinationSpaceSchedulerOptions()
-            },
+            runtimeConfiguration: (config ?? new ServiceHostConfig()).RuntimeSettings(),
             serviceConfigPath: configPath,
             serviceCommandLine: BuildSanitizedCommandLine(),
             windowsServiceName: fromServiceManager ? serviceName : null,
@@ -824,6 +818,17 @@ public sealed class ServiceHostConfig
     public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
     public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public DestinationSpaceSchedulerOptions? DestinationSpace { get; init; }
+    public UserInterfaceOptions? UserInterface { get; init; }
+
+    // Keep service startup in step with the settings sections written by RuntimeConfigurationStore.
+    public RuntimeConfigurationDto RuntimeSettings() => new()
+    {
+        RecoveryHours = RecoveryHours,
+        Waits = Waits ?? WaitLimits.Defaults,
+        PlanSafety = PlanSafety ?? new(),
+        DestinationSpace = DestinationSpace ?? new(),
+        UserInterface = UserInterface ?? new()
+    };
 
     public static ServiceHostConfig? LoadIfExists(string path)
     {

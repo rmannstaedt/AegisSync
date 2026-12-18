@@ -74,7 +74,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 8 | M9, M14 closed | | Profile contention and schema validation |
 | 9 | H5, M13 closed | | Independent editors and lossless saves |
 | 10 | H7, H8, M6 closed | | Preparation ownership, recovery and inventory lifetime |
-| 11 | H9, M10, L1 | | Submission identity, rejection and claim handling |
+| 11 | H9, M10, L1 closed | | Submission identity, rejection and claim handling |
 | 12 | M5, M7 | | Restart settings and diagnostic scan outcomes |
 | 13 | M11, M12, L2 | | Required capabilities, trust and contract documentation |
 | 14 | All 26 | Both | Integrated proof, documentation and closeout |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 10 accepted, Stage 11 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 11 accepted, Stage 12 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -186,15 +186,17 @@ Track `RunPreparationDirector` and `FileReviewInventoryStore` references through
 
 ### Stage 11 — Preserve submission identity and separate claim outcomes
 
-**In progress · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
+**Accepted · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
 
-Service regressions: OrchestratorHttpContractTests.SubmitGroup_PublicationCanRetryWithoutExposingAPartialGroup OrchestratorHttpContractTests.SubmitGroup_LostResponseCanRetryFromTheReceiptAndRejectsChangedContent OrchestratorHttpContractTests.Submit_WhenReviewedPlanChanges_RejectsInsteadOfQueuingCurrentFile OrchestratorHttpContractTests.SubmitGroup_StaleReviewRejectsTheWholeRequest OrchestratorHttpContractTests.SingleSubmission_ConcurrentDifferentContentCommitsOnlyOneRun OrchestratorHttpContractTests.SingleSubmission_CanRetryAfterTheReviewedFileIsGone OrchestratorHttpContractTests.Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately OrchestratorHttpContractTests.SeparateSubmissions_RespectDurablePathAndVolumeReservations OrchestratorEngineHttpContractTests.MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata TwoWayServiceTests.DriftAfterReviewCannotAuthorizeADifferentWrite OrchestratorEngineHttpContractTests.WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest OrchestratorHttpContractTests.Submit_OverlappingIdenticalRequestsShareTheFirstRefusal OrchestratorDeferredCompletionTests.RejectedSubmissionFinishesAfterReportInterruption OrchestratorDeferredCompletionTests.OrphanedSubmissionKeepsOriginalDeadlineAcrossRestarts OrchestratorHttpContractTests.FailedSingleAdmissionSurvivesQueueCleanupAndDuplicateSubmission OrchestratorHttpContractTests.Group_ChildWithRecordedSubmissionFailureIsFailed
+
 
 Separate claim disposition from terminal job result in `OrchestratorPlanSubmissionService` and `OrchestratorHostedService`. Exercise single and group stale reviews, threshold change, Skip then direction edit, committed request with lost reply, one-way and two-way admitted failures. Require no job on definite rejection, one run on retry with the same ID and no admitted job archived as a failed submission. Update API, CLI and Review docs.
 
 ### Stage 12 — Restore settings and report partial scans
 
-**Pending · Configuration and CLI · M5, M7 · Decision D4 for scan behavior.** Use one startup mapping from `RuntimeConfigurationStore` to both completion-sound observers. Through HTTP save false, recreate the service and desktop, verify both stay silent and test the old default. Preserve all unrelated settings.
+**In progress · Configuration and CLI · M5, M7 · Decision D4 for scan behavior.** Use one startup mapping from `RuntimeConfigurationStore` to both completion-sound observers. Through HTTP save false, recreate the service and desktop, verify both stay silent and test the old default. Preserve all unrelated settings.
+
+Service regressions: OrchestratorHttpContractTests.Configuration_PreservesSilenceAndUnrelatedSettingsAcrossRestart OrchestratorHttpContractTests.Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately
 
 In `ScanCommand`, consume `ScanService` error and completeness evidence. Display counts and return exit code `2` for incomplete scans. Test inaccessible entries, zero files, cancellation and a complete manifest. Inspect stdout, stderr, footer and refusal by compare and plan. Stop on a misleading success message or loss of the request/exit contract. Update CLI reference, settings docs and user manual.
 
@@ -277,6 +279,13 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* Stage 12 · The independent reviewer found an older health response could overwrite a later save. Both delayed-response cases failed before the fix. Shell health and profile refresh now share the ordering of applied configuration changes with Settings. They retain the saved silence preference and the safety warning for a single new extension after releasing either old response. The solution build and all 347 Presentation tests passed. The first full gate passed 1,832 tests before review, including 313 service tests.
+
+* 2026-12-18 · Stage 12 reproduced the lost sound preference in both service and desktop tests. Scan returned zero for denied entries and omitted counts. Both hosts now load the same runtime sections at startup. The shell holds both sound observers silent until it receives settings. The CLI reports file, byte and error totals and exits 2 on partial scans. The diagnostic manifest remains available. All 115 selected Presentation, five CLI and two service tests passed, including legacy defaults, retained unrelated settings, cancellation and downstream refusal to compare or plan. The shared service host changed to model actual restart, requiring a full gate.
+
+* 2026-12-18 · Stage 11 accepted in local commit `460e40f5`, gate `997b55e4f2be4930a7b91b05e57a69e6`. H9, M10, L1 closed. Release gate passed 1,555 tests with 16 skips. Accepted tree `42357b767558a5ec2b8eec146c0186fe75648d28`.
+* 2026-12-18 · Stage 12 preflight `4501701b30c746ee976550e8f76fe4e0`. Service configuration supplies the same startup preferences to both desktop observers. The CLI reports scan error totals, keeps partial manifests diagnostic and preserves cancellation. No sync or checksum rules change.
 
 * Stage 11 · Gate `1f8bb01283a74a6abd40edab2e53b004` identified a test that stopped at the new strict lookup before reaching the intended write fault. The test now inserts both receipt obstructions after lookup, confirms the injected fault and verifies the exact staged counts and successful retry in all four cases.
 

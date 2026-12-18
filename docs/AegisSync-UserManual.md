@@ -209,6 +209,8 @@ Existing jobs in progress keep the value they started with.
 
 Expand progress details to see copying and verification separately. The time estimate can change as different drives and file sizes come into play. A completion sound can also signal failure or cancellation. Read the final status.
 
+Settings lets you turn completion sounds off for both Jobs and Review. The choice remains in effect when you restart the desktop or the Orchestrator.
+
 ### When a file is temporarily locked
 
 AegisSync shows the waiting file while other files continue. If an application is listed,

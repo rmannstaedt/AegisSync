@@ -97,6 +97,10 @@ should behave as "return to Jobs" rather than closing the application. This clos
 rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
 and the older folder-pair entry step is not intercepted.
 
+The Jobs and Review completion sounds use the same saved preference. Load the preference
+from the Orchestrator before playing a sound, including on the first opening after a restart.
+A legacy configuration without this option enables sounds by default.
+
 When preparation produces proposed actions, the UI may automatically reveal the combined Plan
 review instead of requiring a separate "Review plan" click. Preflight, scan, and plan-generation
 results must remain readable on Plan review through a compact preparation summary with expandable

@@ -19,6 +19,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             ["aegis"] = @"C:\Tmp\AegisSync\AegisEndpointJobs"
         });
     public bool ThrowOnHealth { get; set; }
+    public Func<Task<OrchestratorHealth>>? ReadHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];
     public List<JobGroupSummaryDto> JobGroups { get; } = [];
@@ -76,7 +77,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         if (ThrowOnHealth) throw new HttpRequestException("unreachable");
-        return Task.FromResult(Health);
+        return ReadHealth?.Invoke() ?? Task.FromResult(Health);
     }
 
     public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)

@@ -18,11 +18,14 @@ public partial class ServiceStatusViewModel : ObservableObject
 
     public ServiceStatusViewModel(IOrchestratorControlClient client) => _client = client;
 
+    internal RuntimeConfigurationUpdates? ConfigurationUpdates { get; set; }
+
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         try
         {
+            var publish = ConfigurationUpdates?.BeginRead();
             var health = await _client.GetHealthAsync(ct);
             OrchestratorState = string.Equals(health.RecoveryStatus, "recovering", StringComparison.OrdinalIgnoreCase)
                 ? OrchestratorConnectionState.Recovering
@@ -41,6 +44,7 @@ public partial class ServiceStatusViewModel : ObservableObject
                 : $" · {health.RecoveryMessage}";
             OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {spools}";
             LastSuccessAt = DateTimeOffset.UtcNow;
+            publish?.Invoke(health.Configuration ?? new());
         }
         catch (OperationCanceledException)
         {

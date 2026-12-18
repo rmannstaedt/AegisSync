@@ -793,6 +793,38 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task Configuration_PreservesSilenceAndUnrelatedSettingsAcrossRestart()
+    {
+        using var root = new TempDirectory();
+        var path = Path.Combine(root.Root, "service.json");
+        await File.WriteAllTextAsync(path, """{"role":"orchestrator","operatorGroup":"existing"}""");
+        RuntimeConfigurationDto saved;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(retainedState: root))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            var initial = await client.GetConfigurationAsync();
+            Assert.True(initial.UserInterface.PlayCompletionSounds);
+            saved = await client.UpdateConfigurationAsync(initial with
+            {
+                UserInterface = new() { PlayCompletionSounds = false },
+                PlanSafety = initial.PlanSafety with { MinimumActionCountForNewExtensionWave = 101 },
+                Waits = initial.Waits with { FileLockMinutes = 11 },
+                RecoveryHours = 38,
+                DestinationSpace = initial.DestinationSpace with { MinimumFreeBytes = 8388608 }
+            });
+            Assert.False(saved.UserInterface.PlayCompletionSounds);
+        }
+        Assert.Equal("existing", global::ServiceHostConfig.LoadIfExists(path)!.OperatorGroup);
+        await using var reopened = await OrchestratorHttpHostFixture.StartAsync(retainedState: root);
+        using var returning = new HttpOrchestratorControlClient(reopened.BaseAddress);
+        var loaded = await returning.GetConfigurationAsync();
+        Assert.False(loaded.UserInterface.PlayCompletionSounds);
+        Assert.NotEqual(saved.Revision, loaded.Revision);
+        Assert.Equal(saved with { Revision = loaded.Revision }, loaded);
+        Assert.Equal(loaded, (await returning.GetHealthAsync()).Configuration);
+    }
+
+    [Fact]
     public async Task Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

@@ -83,6 +83,12 @@ aegissync scan <folder> --out <manifest.jsonl> [--hash]
 | `--out` | yes | Output manifest file path. |
 | `--hash` | no | Compute SHA-256 for each file. |
 
+A complete scan reports the file, byte and error counts and returns `0`, including for an
+empty folder. If any entries could not be read, `scan` writes the diagnostic manifest,
+reports **Scan incomplete** and the counts on standard error, and returns `2`. Inspect the
+error records and rescan before comparing or planning. Both commands refuse a manifest
+that contains errors. Cancelling an unfinished scan follows the normal cancellation path.
+
 ## `inspect-file`
 
 Inspect one file and print metadata plus hash.

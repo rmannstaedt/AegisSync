@@ -87,6 +87,28 @@ public sealed class MainWindowViewModelTests
         Assert.Equal("Run preparation was cancelled.", vm.NewJob.WizardStatusText);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupAppliesOneSavedSoundPreferenceBeforeProfileDefaults(bool legacy)
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            FirstProfileListDelayGate = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        client.Health = client.Health with
+        {
+            Configuration = legacy ? null : new() { UserInterface = new() { PlayCompletionSounds = false } }
+        };
+        var vm = CreateViewModel(client);
+        await vm.InitializeStartupAsync();
+        Assert.Equal(legacy, vm.JobsList.PlayCompletionSounds);
+        Assert.Equal(legacy, vm.JobDetails.PlayCompletionSounds);
+        Assert.Equal(legacy, vm.NewJob.PlayCompletionSounds);
+        Assert.Equal(legacy, vm.NewJob.RunDetails.PlayCompletionSounds);
+        client.FirstProfileListDelayGate.SetResult();
+    }
+
     [Fact]
     public async Task InitializeStartup_LoadsJobsBeforeNewJobDefaultsCompletes()
     {
@@ -170,6 +192,38 @@ public sealed class MainWindowViewModelTests
         client.ListJobsDelayGate.SetResult();
         await startupTask;
         await runTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EarlierHealthResponseCannotUndoSavedSoundAndSafetySettings(bool refreshProfiles)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var previous = client.Health with { Configuration = new() };
+        var delayed = new TaskCompletionSource<OrchestratorHealth>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ReadHealth = () => delayed.Task;
+        var vm = CreateViewModel(client);
+        await vm.Settings.LoadConfigurationAsync();
+        vm.NewJob.PlanReviewStep.Load(new("draft", "L", "R", "OneWayLeftToRight", "Fast", 1, 1, 0, 0, 10,
+            [new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)]));
+        Assert.False(vm.NewJob.PlanReviewStep.HasSafetyWarning);
+
+        var refresh = refreshProfiles ? vm.NewJob.RefreshProfilesAsync() : vm.ServiceStatus.RefreshAsync();
+        Assert.False(refresh.IsCompleted);
+        vm.Settings.PlayCompletionSounds = false;
+        vm.Settings.MinimumActionCountForNewExtensionWave = 1;
+        await vm.Settings.SaveConfigurationAsync();
+        Assert.Null(vm.Settings.ConfigurationErrorMessage);
+        Assert.True(vm.NewJob.PlanReviewStep.HasSafetyWarning);
+        delayed.SetResult(previous);
+        await refresh;
+
+        Assert.False(vm.JobsList.PlayCompletionSounds);
+        Assert.False(vm.JobDetails.PlayCompletionSounds);
+        Assert.False(vm.NewJob.PlayCompletionSounds);
+        Assert.False(vm.NewJob.RunDetails.PlayCompletionSounds);
+        Assert.True(vm.NewJob.PlanReviewStep.HasSafetyWarning);
     }
 
     private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)

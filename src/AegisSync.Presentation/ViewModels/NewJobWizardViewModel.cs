@@ -177,11 +177,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     public event EventHandler<SubmittedRunEventArgs>? RunSubmitted;
     public event EventHandler? PreparationCompleted;
 
+    internal RuntimeConfigurationUpdates? ConfigurationUpdates { get; set; }
+
     public void ApplyRuntimeConfiguration(RuntimeConfigurationDto configuration)
     {
         var normalized = configuration.Validate();
         PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
-        RunDetails.PlayCompletionSounds = PlayCompletionSounds;
         PlanReviewStep.ConfigurePlanSafety(normalized.PlanSafety);
     }
 
@@ -1012,7 +1013,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
 
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
-    public async Task RefreshProfilesAsync(CancellationToken ct = default)
+    public Task RefreshProfilesAsync(CancellationToken ct = default) => RefreshProfilesAsync(true, ct);
+
+    private async Task RefreshProfilesAsync(bool refreshSettings, CancellationToken ct)
     {
         var revision = _draftRevision;
         try
@@ -1028,11 +1031,17 @@ public partial class NewJobWizardViewModel : ObservableObject
             // The wizard can still finish loading runtime defaults while profile listing recovers.
         }
 
+        // The shell already requests health at startup. Manual refreshes also feed the same observers.
+        if (!refreshSettings) return;
         try
         {
+            var publish = ConfigurationUpdates?.BeginRead();
             var health = await _client.GetHealthAsync(ct);
-            if (revision == _draftRevision && !ct.IsCancellationRequested && health.Configuration is not null)
-                ApplyRuntimeConfiguration(health.Configuration);
+            if (revision == _draftRevision && !ct.IsCancellationRequested && health.Configuration is { } configuration)
+            {
+                if (publish is not null) publish(configuration);
+                else ApplyRuntimeConfiguration(configuration);
+            }
         }
         catch
         {
@@ -1043,7 +1052,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task InitializeFreshDefinitionAsync(CancellationToken ct = default)
     {
         BeginFreshDefinition();
-        await RefreshProfilesAsync(ct);
+        await RefreshProfilesAsync(false, ct);
     }
 
     public async Task StartRunFromProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)

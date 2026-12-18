@@ -152,7 +152,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         };
         var runtimeConfigurationStore = new RuntimeConfigurationStore(
             options.ServiceConfigPath,
-            new RuntimeConfigurationDto());
+            (global::ServiceHostConfig.LoadIfExists(options.ServiceConfigPath) ?? new()).RuntimeSettings());
         var wizardWorkspace = new WizardWorkspaceOptions(
             jobsRoot,
             scratchFolder,
