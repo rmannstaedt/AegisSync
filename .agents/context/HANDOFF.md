@@ -4,12 +4,12 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 13](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-13--require-the-contracts-consumers-actually-use)
-with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
+The [14-stage remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
+has reopened Stage 4 for H10. Stage 14 and live acceptance are pending. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
 as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
-Stage 3 closed H3 in `7762b67a`. Stage 4 closed H10 in `73d1f900`.
+Stage 3 closed H3 in `7762b67a`. Stage 4 initially closed H10 in `73d1f900`.
 Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
 Stage 7 closed H6, M8 in `cbb6846b`.
 Stage 8 closed M9, M14 in `4c95753f`.
@@ -17,7 +17,8 @@ Stage 9 closed H5, M13 in `0dd6d29b`.
 Stage 10 closed H7, H8, M6 in `0686c603`.
 Stage 11 closed H9, M10, L1 in `460e40f5`.
 Stage 12 closed M5, M7 in `f14942c0`.
-Verify the narrowed contracts, all three host roles, byte cursors and restart behavior. Preserve the
+Stage 13 closed M11, M12, L2 in `574f9872`.
+Use the [final operator checks](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#final-user-test-instructions) for matched two-machine acceptance. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
@@ -25,8 +26,8 @@ for exact evidence. Ruben chose direct inspection of the entire proposed codebas
 The read-only Windows MXC probe succeeded with the installed desktop CLI. Snapshot.ps1 supplies
 private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. The Stage 1
 receipt is in `artifacts/architecture/runs/1f1892eff0b240af8b0a9c6c5a284326`. The plan records
-later acceptance receipts, affected tests and remaining findings. Preserve read-only recovery
-of a pending publication. Commit accepted stages locally through the pre-commit gate. Do not push.
+later acceptance receipts, affected tests and release checks. Preserve read-only recovery
+of a pending publication. Committed stages passed the pre-commit gate. Nothing was pushed.
 
 ### 2026-12-18 · Engineering acceptance
 

@@ -39,7 +39,7 @@ public sealed class TwoWayReviewService(
         }
         else if (history is not null)
         {
-            snapshot = await history.WithEvidenceAsync(snapshot, head, ct);
+            snapshot = await history.WithEvidenceAsync(snapshot, head, endpointPaths, ct);
         }
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);

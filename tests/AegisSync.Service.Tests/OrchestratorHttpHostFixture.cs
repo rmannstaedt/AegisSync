@@ -89,8 +89,10 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         IClock? serviceClock = null,
         EndpointSpoolAvailability? observationAvailability = null,
         Func<ISetupWorkGate, ISetupWorkGate>? wrapSetupGate = null,
-        IAdmissionPlanReader? admissionPlans = null)
+        IAdmissionPlanReader? admissionPlans = null,
+        EndpointPathNamespaces? endpointPaths = null)
     {
+        endpointPaths ??= EndpointPathNamespaces.Shared;
         var tmp = retainedState ?? new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
         var jobsRoot = Path.Combine(tmp.Root, "jobs");
@@ -185,6 +187,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IFileSystem>(fs);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
         builder.Services.AddSingleton<IAdmissionPlanReader>(admissionPlans ?? new JsonSyncPlanReader());
+        builder.Services.AddSingleton(endpointPaths);
         builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
@@ -226,18 +229,18 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             OrchestratorIdentity.Parse(options.OrchestratorId),
             pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(10),
-            preparationControl: preparationControl, timing: runtimeConfigurationStore);
+            preparationControl: preparationControl, endpointPaths: endpointPaths, timing: runtimeConfigurationStore);
         builder.Services.AddSingleton<IEndpointRunPreparationWorker>(preparationWorker);
         var files = new FileTwoWayBaselineStore(jobsRoot);
         var baselineStore = wrapBaselineStore?.Invoke(files) ?? files;
-        var twoWayReview = new TwoWayReviewService(baselineStore, clock, EndpointPathNamespaces.Shared,
+        var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths,
             profiles, wizardWorkspace, new(jobStore, fs));
         var manifestReader = new JsonlManifestReader();
         var twoWay = new TwoWayRunVerification(baselineStore, preparationWorker,
             new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock),
             wizardWorkspace, fs, new CreatedRootEvidence(endpointWorkArtifactStore,
                 new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
-                endpointJobRoots, EndpointPathNamespaces.Shared, availability));
+                endpointJobRoots, endpointPaths, availability));
         builder.Services.AddSingleton(twoWayReview);
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
@@ -257,7 +260,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             orchestrationClock ?? clock,
             OrchestratorIdentity.Parse(options.OrchestratorId));
         var reconciliation = new OrchestratorJobReconciliationService(artifacts ?? endpointWorkArtifactStore, clock,
-            endpointJobRoots, observationAvailability, dispatches: endpointClient);
+            endpointJobRoots, observationAvailability, endpointPaths, dispatches: endpointClient);
         builder.Services.AddSingleton(reconciliation);
         builder.Services.AddSingleton(reconciliation.FileWaits);
         builder.Services.AddSingleton(reconciliation.Observations);
@@ -302,6 +305,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 new EndpointCoordinatedStagedExecutorOptions
                 {
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    PathNamespaces = endpointPaths,
                     DeferBatchObservation = true,
                     StagingRoots = stagingRoots
                 },
@@ -310,7 +314,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
                 jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
                 destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore,
-                fileSystem: fs, stagingRoots: stagingRoots, twoWayReview: twoWayReview,
+                endpointPaths: endpointPaths, fileSystem: fs, stagingRoots: stagingRoots, twoWayReview: twoWayReview,
                 twoWayVerification: twoWay, control: pauseController, operations: endpointClient));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
                 jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore,

@@ -1,12 +1,17 @@
 # Implementation Plan · Whole-solution remediation
 
-- **Status** Active
+- **Status** Active · Stage 4 reopened
 - **Created** 2026-12-18
-- **Last updated** 2026-12-18
+- **Last updated** 2026-12-19
 - **Owner and context** AegisSync engineering · Ruben sets product and safety policy · Codex implements and verifies
 - **Plan file** `.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md`
 
 ## Goal
+
+The completion entries in this document apply only to the tree accepted by the closing
+gate. H10 and Stage 14 stay open until the eight Release suites and independent
+whole-solution review pass for that exact tree. See the [completion log](#completion-log)
+for the receipt check and the separate interactive results.
 
 Resolve **all 26** findings from the 18 December whole-solution review of `5f295f70` and both reproduced Service failures. A finding closes only when its specific failure is covered by a regression, the implementation passes the applicable gates and its downstream reader observes the correct result. Severity determines order only.
 
@@ -60,14 +65,14 @@ Only the endpoint decides expiry. Give each wait at least ten minutes and contin
 
 ## Affected Areas
 
-The stage ledger is the scope inventory. All entries start open. Record closure against the IDs here and in the completion log, including a test or artifact for each ID. Stage 14 must reconcile the full set.
+The ledger covers all 26 review findings and both additional service regressions. The completion log records the changes and verification by stage.
 
 | Stage | Original findings | Additional regression | Scope |
 | --- | --- | --- | --- |
 | 1 | H1 closed | R2 closed | Active writers and failure disposition |
 | 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 closed | | Stable completion and replay |
-| 4 | H10 closed | | History safe for deletion decisions |
+| 4 | H10 reopened | | History safe for deletion decisions |
 | 5 | M3, M4 closed | R1 closed | Waits and truthful status |
 | 6 | H4, M1, M2 closed | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 closed | | Parked scans and bounded retry work |
@@ -76,8 +81,8 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 10 | H7, H8, M6 closed | | Preparation ownership, recovery and inventory lifetime |
 | 11 | H9, M10, L1 closed | | Submission identity, rejection and claim handling |
 | 12 | M5, M7 closed | | Restart settings and diagnostic scan outcomes |
-| 13 | M11, M12, L2 | | Required capabilities, trust and contract documentation |
-| 14 | All 26 | Both | Integrated proof, documentation and closeout |
+| 13 | M11, M12, L2 closed | | Required capabilities, trust and contract documentation |
+| 14 | Final verification pending | Both closed | Integrated proof, documentation and closeout |
 
 ## Risks
 
@@ -89,7 +94,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 12 accepted, Stage 13 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 4 reopened for H10, Stage 14 pending** as of 2026-12-19. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -125,11 +130,13 @@ Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry
 
 ### Stage 4 — Keep incomplete history from strengthening a deletion
 
-**Accepted · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+**In progress · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
 
 
 
 Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
+
+Service regressions: OrchestratorEngineHttpContractTests.IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile OrchestratorEngineHttpContractTests.DisputedCopyCannotAuthorizeDeletionAfterRestart OrchestratorDeferredCompletionTests PreparationHistoryMeasurements
 
 ### Stage 5 — Keep waits visible and terminal counts authoritative
 
@@ -202,9 +209,9 @@ In `ScanCommand`, consume `ScanService` error and completeness evidence. Display
 
 ### Stage 13 — Require the contracts consumers actually use
 
-**In progress · Structural correction and documentation · M11, M12, L2.** Audit composition before changing interfaces. Extract only necessary capabilities from `IJobStore`, `IEndpointWorkArtifactStore`, `IEndpointExecutionWorkClient` and `IOrchestratorControlClient`. Require writer ownership, complete inventories, proof, intent, revisions, Mirror support and dispatch preconditions at consumers that depend on them, including `ResumableStagedExecutor`. Leave telemetry explicitly optional. Reuse concrete adapters. Share contract tests across real stores and fakes, including opaque byte cursors with non-ASCII input, reset and truncation.
+**Accepted · Structural correction and documentation · M11, M12, L2.** Audit composition before changing interfaces. Extract only necessary capabilities from `IJobStore`, `IEndpointWorkArtifactStore`, `IEndpointExecutionWorkClient` and `IOrchestratorControlClient`. Require writer ownership, complete inventories, proof, intent, revisions, Mirror support and dispatch preconditions at consumers that depend on them, including `ResumableStagedExecutor`. Leave telemetry explicitly optional. Reuse concrete adapters. Share contract tests across real stores and fakes, including opaque byte cursors with non-ASCII input, reset and truncation.
 
-Service regressions: InstalledServiceConfigurationTests CurrentServiceTopologyCharacterizationTests OrchestratorDeferredCompletionTests.ForeignSuccessCannotFinalizeTheCurrentRunOrItsReport OrchestratorDeferredCompletionTests.ReconciledProgressSeparatesThreeOrchestratorInterruptions OrchestratorDeferredCompletionTests.DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports OrchestratorDeferredCompletionTests.RestartCannotDispatchAfterDisputedDestinationProof OrchestratorEngineHttpContractTests.MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents OrchestratorHttpCancellationTests TwoWayServiceTests.RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun
+
 
 Eliminate the permissive unpaired runtime substitute from `EndpointWorkTrust`. Verify unconfigured, unsigned and foreign work cannot reach local I/O, and properly paired work still succeeds across all host roles. Add focused type headers and XML guarantees for `IEndpointLockJournal`, `IReviewInventoryStore`, `LockPass`, preparation helpers, `OneWayPlanGeneratorTests` and changed boundaries. Explain durable acceptance, absence, cursor lifetime and prohibited reads. Compare comments with tests. Stop if unsupported required operations remain silent. Refresh architecture and service standards.
 
@@ -237,7 +244,7 @@ Run documentation-refresh alongside each changed contract and again before closu
 
 ## Final User Test Instructions
 
-Pending implementation. These are operator acceptance scenarios, independent of automatic code review. Use matched builds in an isolated test environment with approved, disposable roots and no real jobs. Preserve the old working set and reports. The implementing agent performs automatable checks.
+Automated checks are part of the closing gate. The following operator acceptance scenarios remain pending. Use matched builds in an isolated test environment with approved, disposable roots and no real jobs. Preserve the old working set and reports. The implementing agent performs automatable checks.
 
 1. On a free Windows desktop, run the following from the checkout. Expect the interactive suite to execute without skips.
    ```powershell
@@ -247,10 +254,13 @@ Pending implementation. These are operator acceptance scenarios, independent of 
    ```
 2. Prepare a Fast pair with one missing file, one changed file and one unchanged file. Change direction on selected rows, then Refresh and Run. Confirm no Fast comparison hashing, visible approved removals, retained selection and checksum evidence on actual transfers. Repeat with Deep, including a same-size mismatch.
 3. Open an editor for A, then B, cancel B and save A. Reload both. Check only the intended definition changed. Prepare A with changes in two pairs. Choose **Skip** for one pair in Review. Verify only the other pair executes, the saved list stays intact and a fresh run prepares both pairs. Open another desktop during preparation and during Review. Verify the first can still submit. Save sound off, restart and verify the preference.
+   - Stop the isolated test Orchestrator while Review is open. Click **Run**, confirm the message and retained choices, restart the service and retry in the same window. Check Jobs and the request receipt for a single accepted run.
+   - Close another unsubmitted Review by terminating only its test desktop. Confirm the next attempt needs a new comparison. Use the automated missing-status fixture to check that preparation, Refresh and Run stay blocked while an earlier job status is unknown. Do not remove live records.
+   - Close the test desktop after Run is accepted. Confirm the services continue and Jobs shows the terminal result when reopened.
 4. In Configuration, confirm the five wait defaults (10, 2, 2, 5, 2 minutes), save a zero lock minimum and check it survives reopening. Use disposable files to confirm that an older approved run retains its own limits. Restore defaults. On FIREBIRD and AEGIS with disposable pairs, lock one source and let another file transfer. Confirm visible waits, unaffected progress and successful recovery on release. Repeat with a destination lock through the approved deadline. Restart after expiry, release the lock and verify no later access for that action. Use the deterministic tests for precise handle counts. Confirm a fresh approved run is independent.
 5. Interrupt observation after dispatch and try another job, including one with no overlapping paths or endpoints on the same Orchestrator. Verify it stays blocked while the first job is active. Use controlled fixtures to verify the two legacy status labels and the configured automatic recovery limit independently of deliberate pauses and the per-file lock deadline. Compare the endpoint outcome, action journal, reports, live counters, reservation and next baseline. Use controlled fixtures for damaged evidence and checksum mismatches. Do not damage real job records or payloads.
 6. From a test shell run `aegissync scan <isolated-root> --out <new-manifest.jsonl>` with one inaccessible entry. Verify explicit counts and exit code `2`. Check that subsequent planning refuses incomplete input. Retry an uncertain test submission using the original request ID and verify one receipt.
-7. Save test evidence before retiring test jobs. Release handles and stop only fixture processes. Preview cleanup, verify references and leave unknown artifacts alone. Record pending two-machine and installed-service tests separately from automated completion.
+7. Compare Jobs with the Orchestrator's run folder. Check `job.json`, `action-events.jsonl`, `current-state.json`, `reports/report.md` and `reports/report.json`. Confirm the completion revision and terminal counts agree. Check endpoint results and the recorded failure location for any unsuccessful transfers. Save test evidence before retiring test jobs. Release handles and stop only fixture processes. Preview cleanup, verify references and leave unknown artifacts alone. Record pending two-machine and installed-service tests separately from automated completion.
 
 ## Recorded Decisions
 
@@ -262,7 +272,7 @@ Pending implementation. These are operator acceptance scenarios, independent of 
   payload. Report uncertainty at expiry and preserve evidence. An earlier payload deadline
   always wins. Keep technical polling intervals automatic and recovery in hours.
 
-These are approved targets awaiting implementation, not descriptions of the current build.
+These decisions are implemented. The operator acceptance scenarios above remain pending.
 
 * **D1 · Legacy evidence, stages 1–3 and 5.** Decision A. Keep unverifiable results distinct from success. Preserve reports and guard the paths until evidence is repaired or the endpoints are confirmed stopped. Show `Verifying...` in Jobs while the old job can still resume. Show `Finished (unverified)` once it cannot restart and outstanding writes are ruled out. Never promote unverified work to a successful baseline.
 * **D1 · Automatic recovery of interrupted runs.** Capture the Settings value in whole hours on approval. Use 24 hours by default and for older runs. Zero disables automatic recovery. Exclude deliberate pauses. Each interruption has its own window, starting from the last reliable checkpoint. Only genuine resumption separates interruptions. Do not accumulate independent outages or reset the window on a restart, a failed attempt or an unchanged wait. At expiry no new work can start. Keep reservations until all writers are accounted for. The limit has no effect on a continuously active job or the separate per-file lock deadline.
@@ -281,6 +291,93 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-19 · Stage 4 review `46965c11ccb34dc4b5108c07e57748f9` used verified host coverage from `8d1d423f95bd4356a2c2406745f3b8d7` and selected 1,683 of 1,914 cases. Service test time was 218 seconds versus 251 seconds on the first shared host run. Forty-nine history cases accounted for 208 seconds of test time. Preflight `4e1d561202844b52aeee6feee6e4a314`. The Mirror-only mapping regression reproduced a false conflict. The source-only redirection control passed. History now follows dispatch for each type of write. Copies translate full paths while Mirror uses the original relative path under the mapped root. Seven mapping cases passed after correction, including direction changes, fresh Review and Refresh. The Debug solution built cleanly.
+
+* 2026-12-19 · Stage 4 focused re-review `8d1d423f95bd4356a2c2406745f3b8d7` confirmed the shared-host run passed all 1,893 noninteractive cases. Matched all 16 opt-in cases by name to the 43 desktop passes. The reviewer found a nested mapping could change a destination even with identical roots. Preflight `91b84440b2684144826d64a45e3d762f`. The regression exposed four failures and one passing disjoint control. Both own-job and other-job history now resolve individual receivers before filtering against inventory differences. A redirected path cannot prove a copy. Unknown origins require choices. All eight focused mapping, standalone and two-way checks passed with a clean Debug build. No desktop behavior or shared test host changed.
+
+* 2026-12-19 · Stage 4 correction. Four cross-job cases failed before the fix and both disjoint controls passed. Two additional real two-way runs then exposed unnecessary conflicts for a reverse copy to a separate left tree. Review now checks each approved receiving side against both trees. Other jobs can invalidate older evidence for the affected files, never supply positive proof for this pair. The index consumes one action list at a time. Undated writes remain uncertain. Independently ordered later copies can supersede earlier dated writes. The Debug solution built without warnings or errors. All 19 targeted Service cases passed, covering changed directions, fresh comparison and Refresh, overlapping and disjoint one-way and two-way writes, standalone and mapped paths, prior-copy selection and history measurements. Fast recorded zero content hashes. The shared host change requires full deterministic tests before focused independent acceptance.
+
+* 2026-12-19 · Reopened Stage 4 after whole-solution review `a80b08ca0ace40c0a4249bb44e5c1339`. Preflight `2d424b16ebab490dbd246898bc114a05`. Another saved job can write the same file. Check the actual receiver and affected paths before excluding history by job or pair name. Keep the final plan move and whole-solution check for Stage 14 after independent correction acceptance. The changed HTTP host requires an initial full run under the active stage.
+
+* Stage 14 · Follow-up to review `cda0d5aafc0d484cb09fa7ecf64fe137`, preflight `9007ac03074a4634949fc35abfe47f94`. Three more service regressions exposed substituted physical reservations. Replacing the receiver reservation with a same-volume sibling or with the reviewed root hid writes approved under a parent. A mismatched sibling was also accepted when both paths looked disjoint. Both views must now establish the same relationship to the reviewed folders, including the offset from the current receiver. The approved target is resolved in endpoint space. The physical reservation must independently corroborate it. Nesting under either tree, inconsistent identities and unverifiable mappings leave the scope unknown. Direction changes, fresh Review and Refresh cover all three cases.
+* The Debug solution built cleanly. All 45 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `99e4c33c33c349b0a2ec1e3cd8c42a02`, preflight `8221e824af2c4d388d67096f531f0280`. Added HTTP regressions for a standalone parent folder with only a published report, and for a saved pair with the same parent folder and either publication-only evidence or an incomplete job interval. The standalone and undated cases both suggested an unsafe deletion before the correction. The saved publication case already required choices. Standalone reports without dispatch evidence now leave the scope unknown. All saved-pair history uses the same endpoint, root and mapping-revision check before it can apply a relative path, whether the action list was corroborated by the dispatch revision or by a report. Direction changes, fresh Review and Refresh cover each case. The first focused run exposed an unrelated, empty, undispatched job hiding valid history. Explicitly ignore an empty action list only when there is no dispatch, publication, report or sign of activity. The existing latest-copy regression passed again after that correction.
+* The Debug solution built cleanly. All 42 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `0c2fda65b1f04bd7b84a1bb8197e7b93`, preflight `2ee135592f6f49228a7d83c3a5415ca1`. A mapped share alias and a parent folder using different relative names could both hide a standalone write. The same issue reproduced with an uncorroborated physical path and a receiver overlapping the opposite side. The HTTP fixture now supplies the configured namespaces to actual preparation, admission, execution, reconciliation and Review. Historical checks use the receiver's mapping revision, resolve target paths including child mappings and require comparable volume evidence for exclusion. The Windows adapter checks canonical volume identifiers. The Application retains uncertainty for missing evidence or overlapping trees. HTTP checks cover the four regressions through direction changes, fresh Review and Refresh, plus shared-root and genuinely disjoint controls. The alias test uses a local mapping without contacting a remote share.
+* The Debug solution built cleanly. All 39 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `5ef940306d7342a2a069c261834f2970`, preflight `c8a3293707284eb2b6dfc2a93b9df848`. Two overlapping-writer regressions failed when an older dispatch included a null volume reservation or endpoint route. Dispatch validation now rejects missing collections and entries explicitly, so the history adapter can mark uncertainty. Also reproduced a false conflict when a standalone command-line plan used the same relative names in disjoint folders. Only a verified standalone plan with disjoint approved and physically reserved paths is excluded on that basis. A control case sharing the receiver still requires choices. All four scenarios cover direction changes, fresh Review and Refresh.
+* The Debug solution built cleanly. All 35 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `c970a42d413144018a1bf864389da209`, preflight `15765a2cab224db6a34b8c496f60f854`. Both missing publication references and null plan roots reproduced through the HTTP service. Four new regressions failed before the correction. Review now detects a surviving report independently of the dispatch and completion fields, including when the summary is gone. It also checks current state and journal activity before treating an unrelated run as unpublished. A publication can narrow a gap to its corroborated writes. It cannot prove a copy. Invalid roots and null two-way evidence are rejected during decoding, before plan revision computation. With an unknown scope every differing row requires a choice. Direction changes, fresh Review and Refresh cover both null roots and both publication variants.
+* The Debug solution built cleanly. All 31 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `b2e4f297e67b4145ae1b5a4d4be687d8`, preflight `2e7ee63c5e444523a27fb68313424a3c`. Reproduced three failures through the HTTP service. Replacing the job definition and swapping or replacing both roots hid an intervening write. A published pre-dispatch refusal from another definition sharing the roots displaced valid copy evidence. Review now verifies differently labelled dispatched plans against their original dispatch revision, which covers both roots and the entire action list. It can release confirmed unrelated plans one at a time. This avoids trusting even two agreeing labels or paths. The same validated refusal rule applies to ordered jobs and gaps. Direction changes, fresh Review and Refresh now pass for all three cases.
+* Expanded `PreparationHistoryMeasurements` with published jobs sharing the roots, using actual dispatch revisions, reports and terminal records. Debug samples took 292 ms for 100 published single-action jobs and 626 ms for two published plans with 20,000 actions combined. The same large plans took 40 ms using the header-only check in the synthetic unpublished case. This extra cost reads plans, never synchronized file contents. Matching inventories skipped history. Measurements depend on system load. The local sample is `artifacts/architecture/desktop/2e7ee63c5e444523a27fb68313424a3c/history.trx`. A duplicate concurrent build hit a compiler file lock. The solution build passed and the separate desktop run used its output.
+* The Debug solution built cleanly. All 27 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `0782c3746406402e897858ee458011f9`, preflight `cbbd5803ad46429d8021adf45bb9e3cd`. Four failing HTTP cases exposed hidden writes when the job and plan retained different halves of the correct identity, both records agreed on substituted labels, or a disputed plan also lost an action. Review checks each identifier independently and confirms the candidate binding against the dispatch revision. A different label on overlapping roots now triggers corroboration for dispatched or published work. The original approval can prove the affected paths without supplying positive evidence for deletion. If the approval cannot establish which files could be affected, all differing files in the pair require choices. Direction changes, new Review and Refresh exercise each variant, including continued use of independent evidence where the scope is known.
+* The Debug solution built cleanly. All 23 targeted Service cases and all 43 interactive desktop cases passed. The closing gate repeats all eight Release suites and whole-solution review.
+
+* Stage 14 · Follow-up to review `4de35fa3e06646d680277b85b07e062a`, preflight `58425651c609406c9efa29ce26bfb8a1`. Three HTTP regressions failed before correction. One removed the finish time and changed the plan's pair ID. Two shifted a whole job interval before or after a different writer. The index retains job and pair claims independently of other missing fields, checks the plan and dispatch dates before ordering, and uses the dispatch revision to confirm the affected paths. Positive copy evidence also requires publication and finalization times consistent with the job. All three scenarios now require choices on the affected files through direction changes, fresh Review and Refresh, while an independent copy remains usable.
+* The Debug solution built with zero warnings and errors. All 19 targeted Service tests and all 43 interactive desktop tests passed. The closing gate repeats the full suite and the independent review.
+
+* Stage 14 · Follow-up to review `f98c79b23e984b1facdc9183d46e2ae6`, preflight `95dbd29124bd49159c20158c026d2a36`. Reproduced an earlier write incorrectly taking priority after its finish time was advanced beyond the next run. Review considers overlapping intervals together before consuming any path. It requires choices for disputed files, preserves single-writer evidence and only excludes a pre-dispatch refusal with supporting terminal evidence. Both regressions failed before correction and passed afterwards through the real HTTP fixture.
+* All 16 targeted Service cases and 43 interactive desktop cases passed. The Debug build succeeded with no warnings or errors. The measurement now records plan bytes. Checking 11,896,912 bytes in two unrelated plans took 23 ms. Checking 673,851 bytes across 1,000 small plans took 1,643 ms with desktop verification also running. Matching inventories still skipped history entirely. The full gate covers the complete proposal.
+
+* Stage 14 · Follow-up to review `dfdd64ac10d544db94474f39f86e9296`, preflight `722bf67387c54953952cf0d956b0e546`. Three new cases demonstrated that changing a newer approval to Ignore, removing its action or moving the completion before creation allowed an older copy to suggest a deletion. Validate the dispatch plan revision before filtering writes. Exclude impossible chronology from ordering. An identity discrepancy can narrow uncertainty to its writes only when the stored revision corroborates them. A surviving report can corroborate an otherwise unreadable job's action scope for display in an open Review. It cannot provide approval or copy evidence.
+* All 14 targeted Service cases passed. Tests include Review and Refresh, damage to both the status and plan, plus a larger measurement with two unrelated plans of 10,000 actions each. Checking those plans took 26 ms on this system. The repeat sample for 1,000 small runs took 1,352 ms with parallel desktop verification. These are sample times, not limits. All 43 desktop cases passed again after the correction. The solution built with no warnings or errors.
+
+* Stage 14 follow-up · Whole-solution review `b7ac7fdc21214750b4c70cfe5891ff15` reopened H10 after all eight suites passed. Preflight `86b7b2a98f5949b0ac4ef9547672e91b`. Replacing the newer history record's definition or pair ID with a different nonblank value let an older copy suggest a removal. Both cases failed before the correction.
+* Review now checks each summary against the stored plan's run, job and pair identifiers before excluding it. The storage reader projects those fields from the JSON stream. Application treats contradictory claims as gaps for either pair, limits uncertainty to the known writes when possible and requires explicit choices for all differing files when scope is unknown. No user file content is read to repair history.
+* Ten targeted Service cases passed. They cover substituted identifiers on either side, changing direction, fresh Review, Refresh, unrelated files, missing or broken records, disputed evidence and the original scan-efficiency measurements. A Debug sample with 1,000 unrelated runs took 978 ms before and 1,032 ms after, including reading each stored plan for identity. These timings depend on storage and plan size. There were zero history listings for matching inventories, one for differing inventories and zero direct unrelated metadata reloads. The solution built cleanly and the repeated 43 desktop cases all passed.
+
+* 2026-12-18 · Stage 14 · Reconciled the original review with 10 high, 14 medium and 2 low findings plus R1 and R2. Compared local receipts with the actual Git parent and tree for every commit from Stage 1 through Stage 13, including tooling and follow-up commits. Each has an independent pass and eight suite results. Earlier in-progress entries below are a history of attempts and corrections.
+* Verified all cases of 57 representative test methods in the full Stage 13 gate `7bb6516001e24c72bba00da088d2735e`. The remaining method exercises separate job editor windows. The integrated desktop suite ran all 43 tests with no skips, including that case. Its local TRX is `artifacts/architecture/desktop/9007ac03074a4634949fc35abfe47f94/desktop.trx`. The final hook repeats all eight Release suites including performance cases and requests whole-solution review. The only configured exclusions there are 16 interactive cases exercised by the separate desktop run.
+* Reviewed how each producer's evidence is used by subsequent readers, including retries, disputed proofs, delayed settings responses, cleanup and baseline selection. The architecture analyzer guards desktop and service boundaries. For L2, inspected the comments on acceptance, absence, lock expiry and journal durability against the implementation and the contract tests. Updated guidance for older jobs, service restart, submission retry and Refresh when earlier status is unavailable.
+* Stage 13 review follow-up. The desktop fake now records direction changes and approvals separately. Tests check the right operation for an individual file or a selection across multiple pairs, a failed direction request, an unchanged direction and a run retry. All 349 Presentation cases passed. Documented HTTP 400 for negative positions and the lower-level journal reset contract. The integrated Debug solution build passed with zero warnings and zero errors.
+* Locate the closing receipt under `artifacts/architecture/runs/` by matching `accepted.txt` to `git log -1 --format="%P-%T" <closing-commit>`. Inspect `selection.json`, `suites.json`, `review.json` and the test results there. Physical FIREBIRD and AEGIS acceptance, installed service checks and network interruption scenarios remain separate. No live job roots were used.
+
+#### Representative regression checks by finding
+
+| ID | Test methods |
+| --- | --- |
+| H1 | `LostPublicationReplyKeepsReservationAcrossHostRestart`, `InconsistentTerminalResultsCannotReleaseAnObservedWriter` |
+| H2 | `DigestMustMatchTheOriginalApprovalOrSourceProof`, `ReceiverSuccessRequiresBoundProofAcrossPathNamespaces`, `QueuedWorkWaitsButStoppedWritersWithBadProofFinishUnverified` |
+| H3 | `PublicationRetryRequiresTheSameEvidence`, `PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart` |
+| H4 | `OnlyPayloadFaultsConsumeTheFailingRowsAttempts`, `SingleTransferRetriesOnlyPrecommitPayloadAccess` |
+| H5 | `EditCopyAndAddKeepSeparateDefinitionsAndRevisionsDuringDelayedLoadsAndSaves`, `ThreeOpenJobWindows_SaveOnlyTheIntendedDefinition` |
+| H6 | `FourParkedScansAllowFifthInSameLaunchButNoOtherLaunch` |
+| H7 | `WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart`, `Submit_WhenServiceIsDownCanRetryRunWithoutLosingReview` |
+| H8 | `WizardTask_BusyAtRestartCannotBeOmittedOrSuperseded`, `Inspection_StopsOnLockedMissingOrMalformedRecordsAndHonorsCancellation` |
+| H9 | `Submit_OnlyConfirmedRefusalReleasesTheReviewedRequest`, `SubmitGroup_StaleReviewRejectsTheWholeRequest`, `UncertainResponsesNeverAuthorizeANewRequest` |
+| H10 | `IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles`, `DisputedCopyCannotAuthorizeDeletionAfterRestart` |
+| M1 | `RestrictedIdentityAndTransferRecordsExposeTheActualLockedPath` |
+| M2 | `RecordAndPayloadWaitsAreIndependentAndPreserveEarlierDeadlines` |
+| M3 | `PreparationPublishesDeepWaitsUntilTheLastLockedCounterpartIsReleased` |
+| M4 | `DroppedTerminalCheckpointLeavesJournalAndPreviousSampleIntact`, `DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling` |
+| M5 | `Configuration_PreservesSilenceAndUnrelatedSettingsAcrossRestart`, `EarlierHealthResponseCannotUndoSavedSoundAndSafetySettings` |
+| M6 | `WizardTask_ExitedDesktopDiscardsOnlyItsOwnUnreferencedArtifacts`, `ScratchPreviewRejectsReplacedImportAndPreservesUnownedFiles` |
+| M7 | `ScanReportsExactlyWhatItWrote`, `CancellationEscapesWithoutAPartialResultCode` |
+| M8 | `RepeatedLockWorkPreservesEveryRow`, `SerializedJournalCostIsLinearIncludingPublicationHeaders`, `RetryHintCannotPublishFromMissingOrChangedSiblingProof` |
+| M9 | `LockedDefinitionReleasesGateAndRetainsAdmissionIdentity`, `SequentialMirrorLocksRenewOnlyThePendingGroupRequest` |
+| M10 | `Submit_UnconfirmedRequestWritesItsExactIdOnlyToStandardError`, `RejectsIncompleteOrMismatchedSuccess` |
+| M11 | `DurableCapabilitiesCannotSilentlyReportAbsenceOrFallBackToUnverifiedDispatch`, `ReopeningJobStoragePreservesWriterExclusionAndCompletionRevision`, `RecoveryFixturePreservesWriterExclusionAndCompletionRevision`, `DesktopJournalUsesOpaqueBytePositionsAndResetsAfterTruncation` |
+| M12 | `EveryInstalledRoleRequiresPairing`, `ProcessOneAsync_UnsignedRequestIsRejectedBeforeLocalIo`, `HmacTrust_RejectsUnsignedWrongIdentityAndTamperedRequests` |
+| M13 | `LegacyFlagCannotDisableAListedPairAndReviewSkipIsLimitedToOneRun`, `EarlierLoadOrSaveCannotOverwriteTheActiveInlineDraft` |
+| M14 | `Profiles_UnsupportedVersionCannotCreateOrHideTheCurrentRevision`, `UnsupportedWritesPreserveLegacyProfileAndCurrentVersionRoundTrips` |
+| L1 | `ProcessAsync_ExecutionException_MarksJobFailedAndWritesFailureArtifacts`, `RejectedSubmissionFinishesAfterReportInterruption`, `DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports` |
+| L2 | `ReviewInventoryDistinguishesAbsenceFromAnUnreadableBinding`, `DamagedOrForeignJournalCannotHideAnExpiredWait` |
+| R1 | `ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus`, `GroupKeepsLiveWaitWithoutCheckpoint` |
+| R2 | `FastOverwritePreservesOldFileOnStagedChecksumMismatch` |
+
+#### Stage history
+
+* 2026-12-18 · Stage 13 accepted in local commit `574f9872`, gate `7bb6516001e24c72bba00da088d2735e`. M11, M12, L2 closed. Release gate passed 1,848 tests with 16 skips. Accepted tree `d580549eea28e7a62429275eeca8abb85efc383e`.
+* 2026-12-18 · Stage 14 preflight `7b130c42a98343a9b69ba44cc3bfec3e`. Reconcile the 26 findings and R1/R2 with the accepted trees and fresh automated checks. Preserve separate live acceptance and perform independent whole-solution review through the closing commit.
 
 * 2026-12-18 · Stage 13 · M11, M12, L2. Preflight `15d77bf3ad66481ba89b1d78ae021e95`. The Application ports and Service, CLI and WPF composition now require durable job, reservation, proof, intent and paired delivery capabilities. The narrowed desktop roles use one HTTP client. Recovery cannot create jobs. Removed the unpaired authorizer and moved the local endpoint simulator to test support. Clarified intent, lock, inventory and preparation contracts in code and architecture guidance.
 * Before the changes four new UI ownership cases failed, a null Review inventory looked absent, and the desktop journal failed the byte cursor contract that the real adapter passed. The same journal cases now pass for both, including non-ASCII lines, truncation and stale positions. File storage reopened through another adapter and the recovery fixture pass shared writer exclusion, interruption, resumption and matching snapshot and completion revision checks. Tests cover configured and missing pairing across all three installed roles. The architecture checks prevent the new storage capabilities from leaking into Presentation.

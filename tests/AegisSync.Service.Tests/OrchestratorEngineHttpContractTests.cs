@@ -643,13 +643,74 @@ public sealed class OrchestratorEngineHttpContractTests
     [Theory]
     [InlineData("damaged")]
     [InlineData("missing")]
+    [InlineData("jobDefinitionId")]
+    [InlineData("folderPairId")]
+    [InlineData("ignored")]
+    [InlineData("removed")]
+    [InlineData("backdated")]
+    [InlineData("forward-dated")]
+    [InlineData("missing-time-other-pair")]
+    [InlineData("crossed-pair")]
+    [InlineData("crossed-definition")]
+    [InlineData("crossed-removed")]
+    [InlineData("both-identities-replaced")]
+    [InlineData("swapped-roots")]
+    [InlineData("unrelated-roots")]
+    [InlineData("different-job")]
+    [InlineData("different-job-undated")]
+    [InlineData("different-pair")]
+    [InlineData("different-job-separate")]
+    [InlineData("different-job-another-source")]
+    [InlineData("different-job-other-files")]
+    [InlineData("different-two-way-separate")]
+    [InlineData("different-two-way-shared")]
+    [InlineData("different-job-mapped")]
+    [InlineData("different-job-mapped-undated")]
+    [InlineData("different-job-mapped-disjoint")]
+    [InlineData("different-job-mapped-outside")]
+    [InlineData("same-job-mapped")]
+    [InlineData("different-job-mapped-mirror")]
+    [InlineData("source-only-mapping")]
+    [InlineData("publication-only")]
+    [InlineData("publication-summary")]
+    [InlineData("null-leftRoot")]
+    [InlineData("null-rightRoot")]
+    [InlineData("volumeReservations")]
+    [InlineData("endpointRoutes")]
+    [InlineData("standalone")]
+    [InlineData("standalone-overlap")]
+    [InlineData("standalone-alias")]
+    [InlineData("standalone-parent")]
+    [InlineData("standalone-parent-substituted-sibling")]
+    [InlineData("standalone-parent-substituted-equal")]
+    [InlineData("standalone-substituted-sibling")]
+    [InlineData("standalone-parent-report")]
+    [InlineData("standalone-parent-saved-report")]
+    [InlineData("standalone-parent-saved-gap")]
+    [InlineData("standalone-opposite")]
+    [InlineData("standalone-unmapped")]
+    [InlineData("shifted-later")]
+    [InlineData("shifted-earlier")]
+    [InlineData("rejected")]
     public async Task IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles(string gap)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         var ct = limit.Token;
+        const string alias = @"\\fixture\shared-alias";
+        var nestedMapping = gap.Contains("job-mapped", StringComparison.Ordinal);
+        using var mapped = gap is "standalone-alias" or "source-only-mapping" || nestedMapping ? new TempDirectory() : null;
+        var namespaces = mapped is null ? EndpointPathNamespaces.Shared :
+            gap == "source-only-mapping" ? new EndpointPathNamespaces([
+                new(ManagedEndpointRoles.LeftId, mapped.Root, mapped.Root),
+                new(ManagedEndpointRoles.LeftId, Path.Combine(mapped.Root, "HistoryLeft", "gone"),
+                    Path.Combine(mapped.Root, "HistoryLeft", "edited"))]) : new EndpointPathNamespaces([
+            new(ManagedEndpointRoles.RightId, mapped.Root, mapped.Root),
+            new(ManagedEndpointRoles.RightId, nestedMapping ? Path.Combine(mapped.Root, "HistoryRight", "alias") : alias,
+                Path.Combine(mapped.Root, gap == "different-job-mapped-outside" ? "Outside" : "HistoryRight"))]);
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
-            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true,
+            retainedState: mapped, endpointPaths: namespaces);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryLeft"));
         var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "HistoryRight"));
@@ -660,7 +721,12 @@ public sealed class OrchestratorEngineHttpContractTests
         var pair = new RunPreparationFolderPairDto("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast");
         var request = new RunPreparationRequestDto("History", [pair], JobDefinitionName: definition);
         var stamp = new DateTime(2026, 1, 10, 0, 0, 0, DateTimeKind.Utc);
-        foreach (var file in new[] { "gone", "edited", "separate" })
+        // In the shifted runs the original chronology itself is in doubt. Give
+        // the unaffected file its own independent and intact copy evidence.
+        await Put(left, "separate", "version A", stamp);
+        if (gap is "shifted-later" or "shifted-earlier")
+            await CopyAsync();
+        foreach (var file in new[] { "gone", "edited" })
             await Put(left, file, "version A", stamp);
         var older = await CopyAsync();
         foreach (var file in new[] { "gone", "edited" })
@@ -675,11 +741,411 @@ public sealed class OrchestratorEngineHttpContractTests
         await Put(left, "edited", "third change", stamp.AddMinutes(2));
         var intact = await ReviewAsync();
         AssertConflicts(intact);
+        var otherTwoWay = gap.StartsWith("different-two-way-", StringComparison.Ordinal);
+        if (otherTwoWay)
+        {
+            // The reverse copy of "separate" targets a different left tree,
+            // even when forward writes share the original right tree.
+            var otherLeft = Directory.CreateDirectory(left + "-other").FullName;
+            var otherRight = gap == "different-two-way-shared" ? right : Directory.CreateDirectory(right + "-other").FullName;
+            await Put(otherLeft, "gone", "third version", stamp.AddMinutes(3));
+            await Put(otherLeft, "edited", "third version", stamp.AddMinutes(3));
+            await Put(otherRight, "separate", "version A", stamp);
+            await SaveProfileAsync(client, "other-sync", "Other", otherLeft, otherRight, direction: SyncMode.TwoWay, compareMode: "Fast");
+            var otherPair = new RunPreparationFolderPairDto("pair-1", "Pair 1", true, otherLeft, otherRight, null, null, "TwoWay", "Fast");
+            var initial = Assert.Single((await client.PrepareRunAsync(new("Other", [otherPair], JobDefinitionName: "other-sync"), ct)).Plans);
+            var chosen = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+                [new("gone", false, nameof(TwoWayChoice.LeftToRight)),
+                 new("edited", false, nameof(TwoWayChoice.LeftToRight)),
+                 new("separate", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+            var submitted = await client.SubmitAsync(new SubmitDto(chosen.PlanPath, false, "other-sync", "Other",
+                "pair-1", chosen.PlanRevision, null, Guid.NewGuid()), ct);
+            while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+                       job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+                await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+            Assert.Equal(JobStatus.Completed, (await host.JobStore.ReadMetadataAsync(submitted.RunId, ct)).Status);
+            Assert.True(File.Exists(Path.Combine(otherLeft, "separate")));
+            await Put(right, "gone", "version A", stamp);
+            await Put(right, "edited", "version A", stamp);
+        }
         // Direction changes reuse the existing inventories. They can still diagnose incomplete
         // history while the admission guard prevents a new scan, Refresh or Run.
         var frozen = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
         Task<PlanResultDto> ReconsiderAsync() => client.ChangeReviewDirectionsAsync(new(frozen.PlanPath, [],
             frozen.PlanRevision, [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+
+        if (gap == "source-only-mapping")
+        {
+            void CheckSource(PlanResultDto result)
+            {
+                AssertConflicts(result);
+                Assert.Contains("history is incomplete", result.Actions.Single(row => row.RelativePath == "gone").Message,
+                    StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("history is incomplete", result.Actions.Single(row => row.RelativePath == "edited").Message,
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            CheckSource(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            CheckSource(review);
+            CheckSource(await ReviewAsync(review));
+            return;
+        }
+
+        if (otherTwoWay)
+        {
+            Action<PlanResultDto> check = gap == "different-two-way-shared" ? AssertIncomplete : AssertConflicts;
+            check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            check(review);
+            check(await ReviewAsync(review));
+            return;
+        }
+
+        if (nestedMapping || gap.StartsWith("different-", StringComparison.Ordinal))
+        {
+            var second = await host.JobStore.LoadJobAsync(newer, ct);
+            var fs = new SystemFileSystem();
+            var other = second.Plan with
+            {
+                JobDefinitionId = gap is "different-pair" or "same-job-mapped" ? second.Plan.JobDefinitionId : "other-job",
+                ReviewedFolderPairId = gap == "different-pair" ? "another-pair" : pair.Id,
+                LeftRoot = gap == "different-job-another-source" ? Directory.CreateDirectory(left + "-other").FullName : left,
+                RightRoot = gap == "different-job-separate" ? Directory.CreateDirectory(right + "-other").FullName : right,
+                Actions = nestedMapping || gap == "different-job-other-files" ? second.Plan.Actions.Select(a => a with
+                {
+                    RelativePath = RelativeFilePath.Parse((nestedMapping ? "alias/" : "") +
+                        (gap is "different-job-other-files" or "different-job-mapped-disjoint" ? "other/" : "") + a.RelativePath.Value)
+                }).ToArray() : second.Plan.Actions
+            };
+            if (gap == "different-job-mapped-mirror")
+            {
+                other = other with
+                {
+                    ReviewedDeletePolicy = DeletePolicy.Delete, MetadataOnlyRemovals = true,
+                    Actions = other.Actions.Select(a => a with
+                    {
+                        Type = SyncActionType.Delete, Reason = ActionReason.MissingLeft,
+                        ExpectedSizeBytes = null, ExpectedLastModifiedUtc = null
+                    }).ToArray()
+                };
+            }
+            await new JsonSyncPlanWriter().WriteAsync(other, Path.Combine(second.JobFolder, "plan.json"), ct);
+            var record = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+            record["jobDefinitionId"] = other.JobDefinitionId;
+            record["folderPairId"] = other.ReviewedFolderPairId;
+            if (gap is "different-job-undated" or "different-job-mapped-undated") Assert.True(record.Remove("lastUpdatedAt"));
+            var dispatch = record["executionDispatchProof"]!;
+            dispatch["planRevision"] = PlanRevision.Compute(other);
+            dispatch["pathReservation"]!["SourceRoot"] = fs.ResolveStorageLocation(other.LeftRoot).CanonicalPath;
+            dispatch["pathReservation"]!["DestinationRoot"] = fs.ResolveStorageLocation(other.RightRoot).CanonicalPath;
+            await File.WriteAllTextAsync(jobFile, record.ToJsonString(), ct);
+            Assert.Equal(PlanRevision.Compute(other), (await host.JobStore.ReadMetadataAsync(newer, ct)).ExecutionDispatchProof!.PlanRevision);
+            var independent = gap is "different-job-separate" or "different-job-other-files" or "different-job-mapped-disjoint"
+                or "different-job-mapped-mirror";
+            void Check(PlanResultDto result)
+            {
+                if (gap == "different-job-mapped-outside") AssertUnknownScope(result);
+                else if (!independent) AssertIncomplete(result);
+                else
+                {
+                    Assert.Equal("Delete", result.Actions.Single(row => row.RelativePath == "gone").Type);
+                    Assert.Equal("Delete", result.Actions.Single(row => row.RelativePath == "separate").Type);
+                    Assert.Equal("CopyOverwrite", result.Actions.Single(row => row.RelativePath == "edited").Type);
+                }
+            }
+            Check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            Check(review);
+            Check(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "volumeReservations" or "endpointRoutes")
+        {
+            var first = await host.JobStore.LoadJobAsync(older, ct);
+            var path = Path.Combine(first.JobFolder, "job.json");
+            var record = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!;
+            record["lastUpdatedAt"] = (await host.JobStore.ReadMetadataAsync(newer, ct)).CreatedAt;
+            record["executionDispatchProof"]![gap] = System.Text.Json.Nodes.JsonNode.Parse("[null]");
+            await File.WriteAllTextAsync(path, record.ToJsonString(), ct);
+            AssertUnknownScope(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            AssertUnknownScope(review);
+            AssertUnknownScope(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap.StartsWith("standalone", StringComparison.Ordinal))
+        {
+            var first = await host.JobStore.LoadJobAsync(older, ct);
+            var parent = gap.StartsWith("standalone-parent", StringComparison.Ordinal);
+            var savedPair = gap.StartsWith("standalone-parent-saved", StringComparison.Ordinal);
+            var standalone = first.Plan with
+            {
+                JobDefinitionId = savedPair ? first.Plan.JobDefinitionId : null,
+                ReviewedFolderPairId = savedPair ? pair.Id : null, ReviewedDeletePolicy = null,
+                RunIdCandidate = Guid.NewGuid().ToString("N"),
+                LeftRoot = Directory.CreateDirectory(left + "-cli").FullName,
+                RightRoot = gap switch
+                {
+                    "standalone-alias" => alias,
+                    "standalone-overlap" => right,
+                    "standalone-opposite" => left,
+                    _ when parent => Path.GetDirectoryName(right)!,
+                    _ => Directory.CreateDirectory(right + "-cli").FullName
+                },
+                Actions = parent ? first.Plan.Actions.Select(action => action with
+                {
+                    RelativePath = RelativeFilePath.Parse("HistoryRight/" + action.RelativePath.Value)
+                }).ToArray() : first.Plan.Actions
+            };
+            if (gap == "standalone-alias")
+            {
+                Assert.Equal(namespaces.Revision, standalone.EndpointPathRevision);
+                Assert.Equal(right, namespaces.Resolve(EndpointIdentity.Parse(ManagedEndpointRoles.RightId), alias));
+            }
+            var fs = new SystemFileSystem();
+            var physical = gap switch
+            {
+                "standalone-alias" or "standalone-unmapped" => standalone.RightRoot,
+                "standalone-parent-substituted-sibling" or "standalone-substituted-sibling" =>
+                    fs.ResolveStorageLocation(Directory.CreateDirectory(right + "-sibling").FullName).CanonicalPath,
+                "standalone-parent-substituted-equal" => fs.ResolveStorageLocation(right).CanonicalPath,
+                _ => fs.ResolveStorageLocation(standalone.RightRoot).CanonicalPath
+            };
+            var proof = first.Metadata.ExecutionDispatchProof! with
+            {
+                ProofId = Guid.NewGuid().ToString("N"), CreatedAt = DateTimeOffset.UtcNow,
+                PlanRevision = PlanRevision.Compute(standalone), EndpointOperationIds = [], EndpointRoutes = [],
+                PathReservation = new(fs.ResolveStorageLocation(standalone.LeftRoot).CanonicalPath, physical)
+            };
+            var cli = await host.JobStore.CreateJobAsync(standalone, cancellationToken: ct, dispatchProof: proof,
+                folderPairId: savedPair ? pair.Id : null);
+            if (gap.EndsWith("-report", StringComparison.Ordinal))
+            {
+                var report = await new ReportBuilder(new SystemClock()).BuildAsync(cli, ct);
+                var outcome = new JobCompletion(Guid.NewGuid(), JobStatus.Failed, report.GeneratedAt, Summary: report.Summary);
+                await host.JobStore.WriteCompletionAsync(cli, outcome, null, ct);
+                await host.JobStore.WriteReportAsync(cli, "report.json", report with
+                {
+                    TerminalStatus = outcome.Status, CompletionRevision = outcome.Revision
+                }, new JsonReportWriter(), ct);
+                await host.JobStore.WriteCompletionAsync(cli, outcome, JobActionFailureSummary.From(report.Summary), ct);
+                Assert.NotNull(await host.JobStore.ReadPublishedReportAsync(await host.JobStore.LoadJobAsync(cli.RunId, ct), ct));
+            }
+            else
+                await host.JobStore.UpdateStatusAsync(cli, JobStatus.Completed, ct);
+            if (gap.EndsWith("-report", StringComparison.Ordinal) || gap == "standalone-parent-saved-gap")
+            {
+                var path = Path.Combine(cli.JobFolder, "job.json");
+                var record = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path, ct))!.AsObject();
+                Assert.True(record.Remove(gap.EndsWith("-report", StringComparison.Ordinal) ? "executionDispatchProof" : "lastUpdatedAt"));
+                await File.WriteAllTextAsync(path, record.ToJsonString(), ct);
+            }
+            Action<PlanResultDto> check = gap == "standalone" ? AssertConflicts : AssertUnknownScope;
+            check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            check(review);
+            check(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "publication-only" or "publication-summary" or "null-leftRoot" or "null-rightRoot")
+        {
+            var storedPlan = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+            var status = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+            var doc = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(storedPlan, ct))!.AsObject();
+            status["jobDefinitionId"] = "another-definition";
+            doc["jobDefinitionId"] = "another-definition";
+            var published = gap is "publication-only" or "publication-summary";
+            if (published)
+            {
+                Assert.True(status.Remove("executionDispatchProof"));
+                Assert.True(status.Remove("completionRevision"));
+                if (gap == "publication-only")
+                    Assert.True(status.Remove("completionSummary"));
+            }
+            else
+                doc[gap["null-".Length..]] = null;
+            await File.WriteAllTextAsync(jobFile, status.ToJsonString(), ct);
+            await File.WriteAllTextAsync(storedPlan, doc.ToJsonString(), ct);
+
+            Action<PlanResultDto> check = published ? AssertIncomplete : AssertUnknownScope;
+            check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            check(review);
+            check(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "crossed-pair" or "crossed-definition" or "crossed-removed" or "both-identities-replaced"
+            or "swapped-roots" or "unrelated-roots")
+        {
+            var storedPlan = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+            var status = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+            var doc = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(storedPlan, ct))!.AsObject();
+            if (gap is "crossed-definition" or "both-identities-replaced")
+            {
+                status["folderPairId"] = "another-pair";
+                doc["jobDefinitionId"] = "another-definition";
+            }
+            if (gap != "crossed-definition")
+            {
+                status["jobDefinitionId"] = "another-definition";
+                doc["reviewedFolderPairId"] = "another-pair";
+            }
+            if (gap is "swapped-roots" or "unrelated-roots")
+            {
+                doc["jobDefinitionId"] = "another-definition";
+                doc["reviewedFolderPairId"] = pair.Id;
+                doc["leftRoot"] = gap == "swapped-roots" ? right : left + "-other";
+                doc["rightRoot"] = gap == "swapped-roots" ? left : right + "-other";
+            }
+            if (gap == "crossed-removed")
+                doc["actions"]!.AsArray().RemoveAt(0);
+            await File.WriteAllTextAsync(jobFile, status.ToJsonString(), ct);
+            await File.WriteAllTextAsync(storedPlan, doc.ToJsonString(), ct);
+
+            Action<PlanResultDto> check = gap is "crossed-removed" or "swapped-roots" or "unrelated-roots"
+                ? AssertUnknownScope : AssertIncomplete;
+            check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            check(review);
+            check(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "missing-time-other-pair" or "shifted-later" or "shifted-earlier")
+        {
+            var first = await host.JobStore.LoadJobAsync(older, ct);
+            var second = await host.JobStore.ReadMetadataAsync(newer, ct);
+            var file = gap == "shifted-later" ? Path.Combine(first.JobFolder, "job.json") : jobFile;
+            var record = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(file, ct))!.AsObject();
+            if (gap == "missing-time-other-pair")
+            {
+                Assert.True(record.Remove("lastUpdatedAt"));
+                var storedPlan = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+                var doc = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(storedPlan, ct))!;
+                doc["reviewedFolderPairId"] = "another-pair";
+                await File.WriteAllTextAsync(storedPlan, doc.ToJsonString(), ct);
+            }
+            else
+            {
+                var start = gap == "shifted-later" ? second.LastUpdatedAt!.Value.AddHours(1) : first.Metadata.CreatedAt.AddHours(-1);
+                record["createdAt"] = start;
+                record["lastUpdatedAt"] = start.AddMinutes(1);
+            }
+            await File.WriteAllTextAsync(file, record.ToJsonString(), ct);
+            AssertIncomplete(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            AssertIncomplete(review);
+            AssertIncomplete(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap == "forward-dated")
+        {
+            var first = await host.JobStore.LoadJobAsync(older, ct);
+            var firstPath = Path.Combine(first.JobFolder, "job.json");
+            var record = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(firstPath, ct))!;
+            record["lastUpdatedAt"] = (await host.JobStore.ReadMetadataAsync(newer, ct)).LastUpdatedAt!.Value.AddHours(1);
+            await File.WriteAllTextAsync(firstPath, record.ToJsonString(), ct);
+            AssertIncomplete(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            AssertIncomplete(review);
+            AssertIncomplete(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap == "rejected")
+        {
+            var first = await host.JobStore.LoadJobAsync(older, ct);
+            var clock = new SystemClock();
+            var probe = new OrchestratorDeferredCompletionTests.DeferredProbe();
+            var service = new OrchestratorPlanSubmissionService(host.JobStore, new JsonSyncPlanReader(), probe,
+                new ReportBuilder(clock), new MarkdownReportWriter(), new JsonReportWriter(),
+                new DestinationSpaceScheduler(new SystemFileSystem()), clock, host.SetupGate,
+                new OrchestratorDeferredCompletionTests.RejectBeforeDispatch());
+            var result = await service.ProcessAsync(new()
+            {
+                RunId = "refused-history", PlanPath = Path.Combine(first.JobFolder, "plan.json"),
+                PlanRevision = PlanRevision.Compute(first.Plan), SubmittedAt = clock.UtcNow,
+                FolderPairId = pair.Id, GroupId = "reviewed", JobDefinitionName = definition
+            }, ct);
+            Assert.Equal(JobStatus.Failed, result.TerminalStatus);
+            Assert.Equal(0, probe.Attempts);
+            var refused = await host.JobStore.ReadMetadataAsync("refused-history", ct);
+            Assert.True(refused.RejectedBeforeDispatch);
+            Assert.Null(refused.ExecutionDispatchProof);
+            AssertConflicts(await ReviewAsync());
+
+            var other = first.Plan with { JobDefinitionId = "refused-other" };
+            var file = Path.Combine(host.JobsRoot, "..", "refused-other.plan.json");
+            await new JsonSyncPlanWriter().WriteAsync(other, file, ct);
+            var refusal = await service.ProcessAsync(new()
+            {
+                RunId = "refused-other-history", PlanPath = file,
+                PlanRevision = PlanRevision.Compute(other), SubmittedAt = clock.UtcNow,
+                FolderPairId = pair.Id, GroupId = "reviewed", JobDefinitionName = other.JobDefinitionId
+            }, ct);
+            Assert.Equal(JobStatus.Failed, refusal.TerminalStatus);
+            Assert.Equal(0, probe.Attempts);
+            Assert.True((await host.JobStore.ReadMetadataAsync("refused-other-history", ct)).RejectedBeforeDispatch);
+            AssertConflicts(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            AssertConflicts(review);
+            AssertConflicts(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "ignored" or "removed" or "backdated")
+        {
+            if (gap == "backdated")
+            {
+                var record = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+                record["lastUpdatedAt"] = (await host.JobStore.ReadMetadataAsync(older, ct)).CreatedAt.AddSeconds(-1);
+                await File.WriteAllTextAsync(jobFile, record.ToJsonString(), ct);
+            }
+            else
+            {
+                var storedPlan = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+                var document = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(storedPlan, ct))!;
+                var actions = document["actions"]!.AsArray();
+                var gone = actions.Single(a => a!["relativePath"]!.GetValue<string>() == "gone")!;
+                if (gap == "ignored") gone["approval"] = "Ignore";
+                else Assert.True(actions.Remove(gone));
+                await File.WriteAllTextAsync(storedPlan, document.ToJsonString(), ct);
+            }
+
+            Action<PlanResultDto> check = gap == "backdated" ? AssertIncomplete : AssertUnknownScope;
+            check(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            check(review);
+            check(await ReviewAsync(review));
+            return;
+        }
+
+        if (gap is "jobDefinitionId" or "folderPairId")
+        {
+            var changed = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+            changed[gap] = "different-but-valid";
+            await File.WriteAllTextAsync(jobFile, changed.ToJsonString(), ct);
+            AssertIncomplete(await ReconsiderAsync());
+            var review = await ReviewAsync();
+            AssertIncomplete(review);
+            AssertIncomplete(await ReviewAsync(review));
+
+            // A contradictory plan cannot exclude the pair identified by the job record either.
+            await File.WriteAllTextAsync(jobFile, saved, ct);
+            var storedPlan = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
+            var document = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(storedPlan, ct))!.AsObject();
+            var property = gap == "folderPairId" ? "reviewedFolderPairId" : "jobDefinitionId";
+            Assert.True(document.ContainsKey(property));
+            document[property] = "different-but-valid";
+            await File.WriteAllTextAsync(storedPlan, document.ToJsonString(), ct);
+            AssertIncomplete(await ReviewAsync());
+            return;
+        }
 
         if (gap == "damaged")
         {
@@ -721,6 +1187,10 @@ public sealed class OrchestratorEngineHttpContractTests
             File.Delete(jobFile);
         var planFile = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
         var planText = await File.ReadAllTextAsync(planFile, ct);
+        var fewer = System.Text.Json.Nodes.JsonNode.Parse(planText)!;
+        fewer["actions"]!.AsArray().RemoveAt(0);
+        await File.WriteAllTextAsync(planFile, fewer.ToJsonString(), ct);
+        AssertUnknownScope(await ReconsiderAsync());
         if (gap == "damaged")
         {
             foreach (var duplicate in new[] { "\"actions\":[]", "\"jobDefinitionId\":\"other\"" })
@@ -757,6 +1227,13 @@ public sealed class OrchestratorEngineHttpContractTests
         AssertConflicts(await ReconsiderAsync());
         await File.WriteAllTextAsync(Path.Combine(unrelated.JobFolder, "plan.json"), "{broken", ct);
         AssertUnknownScope(await ReconsiderAsync());
+
+        static void AssertIncomplete(PlanResultDto plan)
+        {
+            AssertConflicts(plan);
+            foreach (var row in plan.Actions.Where(row => row.RelativePath is "gone" or "edited"))
+                Assert.Contains("history is incomplete", row.Message, StringComparison.OrdinalIgnoreCase);
+        }
 
         static void AssertUnknownScope(PlanResultDto plan)
         {

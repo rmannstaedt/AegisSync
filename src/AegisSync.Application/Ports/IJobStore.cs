@@ -160,7 +160,8 @@ public sealed record JobSummary(
     int FailedActions = 0,
     int VerificationFailedActions = 0,
     JobOwner Owner = JobOwner.Orchestrator,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    string? FolderPairId = null);
 
 // Collects job action failure totals for callers that need an overview.
 public sealed record JobActionFailureSummary(

@@ -124,6 +124,9 @@ desktop identity. Status, settings, definitions, Review, run observation and dow
 request the operations they use. A journal position is an opaque byte offset for one run.
 Resume at the returned position. Discard accumulated events on a reset and read again
 from zero. A missing or truncated journal cannot authorize any file operation.
+The HTTP event page rejects negative positions and limits outside 1–256 with HTTP 400.
+The storage reader resets a negative position if called directly. A stale nonnegative
+position can reach the reader through HTTP and the response carries the reset flag.
 
 The job adapter supplies distinct contracts for display, complete inspection, admission,
 recovery and publication. Endpoint item evidence and the two mutation intent stores
@@ -165,6 +168,46 @@ Deep requires complete comparison evidence for same-size pairs. If that evidence
 the operator must refresh the comparison.
 Admission validates the saved pair, reserves both roots and proves the receiver for each approved
 effect. The saved definition continues to supply defaults on future runs.
+
+Review checks the identity of each prior run against its stored plan. Different job
+or pair identifiers cannot prove that the files are separate. A write from another
+job can invalidate a prior copy, but it can never supply copy evidence for this pair.
+Check the approved actions against both reviewed trees and retain only the paths
+that could affect the current differences. Release historical action lists as the
+index is read. If job metadata loses its publication references,
+check for the surviving report, current state and action journal independently.
+An invalid required folder path leaves the scope unknown.
+Matching inventories need no history lookup.
+The plan and dispatch must predate or coincide with job creation. A positive copy
+requires finalization and publication within the recorded job interval. Compare
+overlapping runs that may affect the same paths together before attributing a file to its latest
+writer. If several could have written a file, Review requires an explicit choice.
+A confirmed rejection before dispatch, corroborated by the failed report and no
+dispatch evidence, cannot supersede a copy. For a standalone plan or a different
+set of roots, resolve each approved receiver in the endpoint namespace. In two-way
+plans, check each direction separately. Use the same
+mapping revision, including mappings for individual subfolders. Different share names
+cannot establish physical separation. Exclusion requires a matching dispatch revision,
+comparable canonical volume evidence and separation from both reviewed folders.
+The approved receiver and physical reservation must agree on their relationship
+to the reviewed roots and the relative path from the current receiver.
+When the trees are nested, the same file can appear under different relative paths.
+A standalone report without a dispatch proof leaves the scope unknown. For saved pairs
+with identical endpoint IDs, configured roots and mapping revision, resolve each copy's
+complete receiver path before filtering by the names in Review. A nested mapping can
+redirect a copy to a different file under the same root. Preserve uncertainty for that
+path and do not grant copy evidence if either endpoint redirects the file. A mapping
+outside the tree leaves the scope unknown. Mirror removals and directory operations
+resolve only the root and append the approved relative path, just as at dispatch. Undated writes remain uncertain on affected paths.
+If the origins cannot be established, require choices on all differing paths.
+Missing dispatch entries leave the history uncertain. The Application
+checks the dispatch revision before using an action list to rule out an intervening write.
+If only the claimed identity differs, check the job and pair identifiers independently.
+The revision can still establish the affected paths for each possible owner.
+When job metadata is unavailable,
+only an existing Review can inspect the difference. Matching report rows may narrow
+uncertainty to the recorded actions. They cannot establish success or authorize Run.
+An unbounded gap requires an explicit choice for every remaining difference.
 
 Two-way plans use schema 3. Their revision binds the captured snapshot, expected generation,
 root observations, Review choices, and each approved action's source side. The same run ID

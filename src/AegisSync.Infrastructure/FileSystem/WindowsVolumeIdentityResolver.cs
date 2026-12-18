@@ -7,6 +7,30 @@ namespace AegisSync.Infrastructure;
 // Resolves Windows mounted volumes and network roots without assuming every path is a drive letter.
 public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResolver
 {
+    // Reservations are in the Orchestrator namespace. Only compare canonical
+    // volume paths when the endpoint observations corroborate the volume key.
+    internal static bool ComparableVolumePaths(JobExecutionDispatchProof? proof, TwoWayPairBinding binding, EndpointSide receiver)
+    {
+        if (proof?.PathReservation is not { } paths ||
+            VolumeKey(receiver == proof.SourceSide ? paths.SourceRoot : paths.DestinationRoot) is not { } key ||
+            VolumeKey(binding.LeftPhysicalPath) is not { } left ||
+            VolumeKey(binding.RightPhysicalPath) is not { } right)
+            return false;
+        return binding.LeftVolumeIdentity.StartsWith(left + "/", StringComparison.OrdinalIgnoreCase) &&
+            binding.RightVolumeIdentity.StartsWith(right + "/", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(receiver == EndpointSide.Left ? left : right, key, StringComparison.OrdinalIgnoreCase) &&
+            proof.VolumeReservations.Any(v => string.Equals(v.VolumeKey, key, StringComparison.OrdinalIgnoreCase));
+
+        static string? VolumeKey(string path)
+        {
+            const string prefix = @"\\?\Volume";
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+            var end = path.IndexOf('\\', prefix.Length);
+            return end > 0 && Guid.TryParseExact(path.AsSpan(prefix.Length, end - prefix.Length), "B", out _)
+                ? "volume:" + path[..end] : null;
+        }
+    }
+
     public string ResolveLaneKey(string localPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(localPath);

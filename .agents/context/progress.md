@@ -1,14 +1,14 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-18
+Updated: 2026-12-19
 
 ## Current state
 
 The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-is in Stage 13. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
+has reopened Stage 4 for H10. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
 Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
-Stage 4 closed H10 by preventing incomplete history from strengthening a deletion.
+Stage 4 initially addressed H10 by preventing incomplete history from strengthening a deletion.
 Stage 5 closed M3, M4 and R1. Live waits and published terminal counts survive checkpoint loss.
 Stage 6 closed H4, M1 and M2. Endpoints distinguish file locks and blocked transfer records.
 Stage 7 closed H6, M8. Parked scans release capacity and transfer retries revisit pending rows.
@@ -17,12 +17,12 @@ Stage 9 closed H5, M13. Editor windows own independent revisions. Every listed p
 Stage 10 closed H7, H8, M6. Desktop ownership, conservative recovery and identity-checked cleanup now protect preparation and Review. A rejected Refresh preserves the visible draft.
 Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain reply retains the same request and a published report records the actual job outcome.
 Stage 12 closed M5, M7. Sound settings are restored for both observers and incomplete scans return exit code 2.
+Stage 13 closed M11, M12, L2. Recovery and dispatch require evidence. Desktop components use narrower control contracts. The unpaired authorization substitute has been removed.
 The [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. 3 original findings
-remain. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
+records direct read-only reviews and the per-interruption recovery setting. H10 needs renewed acceptance. Closing verification and two-machine acceptance are pending. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
-The architectural starting measurements are separate from the open whole-solution review findings.
+The architectural starting measurements are separate from the remediation evidence.
 
 Endpoints own lock waits for preparation, transfers and Mirror. Waits are scoped to one
 action in one batch. Never access a file for an expired action. A known job journal with

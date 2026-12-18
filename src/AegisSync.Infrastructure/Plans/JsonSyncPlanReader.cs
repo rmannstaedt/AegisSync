@@ -3,6 +3,32 @@ namespace AegisSync.Infrastructure;
 // Reads reviewed plan fields and rejects unsupported safety-sensitive values.
 public sealed class JsonSyncPlanReader : ISyncPlanReader, IAdmissionPlanReader
 {
+    // Project the identifiers and earliest possible creation time. Processing the complete JSON stream rejects a second
+    // identity after the actions array without constructing unrelated historical actions.
+    private sealed record PlanIdentity(
+        string? SchemaVersion, string? RunIdCandidate, string? JobDefinitionId, string? ReviewedFolderPairId,
+        DateTimeOffset? GeneratedAt, string? LeftRoot, string? RightRoot);
+
+    private static readonly JsonSerializerOptions IdentityOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        AllowDuplicateProperties = false
+    };
+
+    internal Task<bool> MatchesHistoryAsync(
+        string path, JobSummary job, CancellationToken ct, bool underAdmissionGate, Func<TimeSpan> readLimit) =>
+        FileContention.RetryAsync(path, async () =>
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+            var identity = await JsonSerializer.DeserializeAsync<PlanIdentity>(stream, IdentityOptions, ct);
+            return identity is { SchemaVersion: SyncPlan.CurrentSchemaVersion or SyncPlan.TwoWaySchemaVersion } &&
+                !string.IsNullOrWhiteSpace(identity.LeftRoot) && !string.IsNullOrWhiteSpace(identity.RightRoot) &&
+                identity.GeneratedAt <= job.CreatedAt && identity.RunIdCandidate == job.RunId &&
+                identity.JobDefinitionId == job.JobDefinitionId &&
+                identity.ReviewedFolderPairId == job.FolderPairId;
+        }, ct, underAdmissionGate: underAdmissionGate, readLimit: readLimit);
+
     public Task<SyncPlan> ReadForAdmissionAsync(string sourcePath, CancellationToken cancellationToken) =>
         ReadAsync(sourcePath, cancellationToken, underAdmissionGate: true);
 
@@ -80,8 +106,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader, IAdmissionPlanReader
         {
             SchemaVersion = schemaVersion,
             RunIdCandidate = runIdCandidate,
-            LeftRoot = root.GetProperty("leftRoot").GetString()!,
-            RightRoot = root.GetProperty("rightRoot").GetString()!,
+            LeftRoot = ReadRequiredRoot(root, "leftRoot"),
+            RightRoot = ReadRequiredRoot(root, "rightRoot"),
             LeftEndpointId = leftEndpointId,
             RightEndpointId = rightEndpointId,
             EndpointPathRevision = ReadNullableString(root, "endpointPathRevision"),
@@ -98,6 +124,13 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader, IAdmissionPlanReader
         };
     }
 
+    private static string ReadRequiredRoot(JsonElement root, string name)
+    {
+        var path = ReadNullableString(root, name);
+        return !string.IsNullOrWhiteSpace(path) ? path :
+            throw new InvalidDataException($"The plan has no valid '{name}'. Prepare the pair again.");
+    }
+
     private static readonly JsonSerializerOptions ReviewOptions = new()
     {
         AllowDuplicateProperties = false,
@@ -110,7 +143,14 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader, IAdmissionPlanReader
             return required ? throw new InvalidDataException("The two-way Review evidence is missing.") : null;
         if (!required)
             throw new InvalidDataException("Two-way Review evidence cannot be used with a one-way plan.");
-        return review.Deserialize<T>(ReviewOptions) ?? throw new InvalidDataException("Invalid two-way Review evidence.");
+        // Nullable annotations alone cannot protect the plan revision writer
+        // from null strings or list entries in an older or damaged artifact.
+        var evidence = review.Deserialize<T>(ReviewOptions);
+        if (evidence is null || evidence is TwoWayActionReview { ObservationRevision: null } ||
+            evidence is TwoWayReview plan && (plan.SnapshotId is null || plan.RootRevision is null ||
+                plan.Resolutions is null || plan.Resolutions.Any(item => item?.Path is null)))
+            throw new InvalidDataException("Invalid two-way Review evidence.");
+        return evidence;
     }
 
     private static long? ReadNullableLong(JsonElement parent, string name) =>

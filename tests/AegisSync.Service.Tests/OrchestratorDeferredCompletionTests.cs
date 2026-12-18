@@ -490,7 +490,7 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Null((await client.GetJobAsync(run, ct))!.EndpointObservation?.Endpoint);
     }
 
-    private sealed class RejectBeforeDispatch : IPlanSafetyGuard
+    internal sealed class RejectBeforeDispatch : IPlanSafetyGuard
     {
         public PlanSafetyAssessment Assess(SyncPlan plan) =>
             new(true, [new("rejected", "Blocked by the safety guard.", 1, null)]);
@@ -588,7 +588,7 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.False(File.Exists(destination));
     }
 
-    private sealed class DeferredProbe : IStagedPlanExecutor
+    internal sealed class DeferredProbe : IStagedPlanExecutor
     {
         public bool NeedsCopyBatchDelivery(string runId) => false;
 

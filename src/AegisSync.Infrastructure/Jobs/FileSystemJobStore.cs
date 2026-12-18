@@ -220,23 +220,80 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
         EnumerateSummariesAsync(filter: null, ct: cancellationToken);
 
-    public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(CancellationToken cancellationToken)
+    public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(ReviewHistoryQuery query, CancellationToken cancellationToken)
     {
-        var missing = new List<string>();
-        var jobs = await EnumerateSummariesAsync(null, ct: cancellationToken, missing: missing);
-        var plans = new List<SyncPlan?>(missing.Count);
-        foreach (var directory in missing)
+        var claims = new Dictionary<string, ReviewHistoryClaim?>();
+        var jobs = await EnumerateSummariesAsync(null, ct: cancellationToken, claims: claims);
+        var binding = query.Binding;
+        var index = new ReviewHistoryIndex(query);
+        foreach (var job in jobs)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var claim = claims[job.JobFolder];
+            if (claim?.RequiresCorroboration(binding) == true)
+            {
+                var evidence = await ReadHistoryGapAsync(job.JobFolder, claim, binding, cancellationToken);
+                index.AddEvidence(evidence, job, cancellationToken);
+                claims.Remove(job.JobFolder);
+                continue;
+            }
+
             try
             {
-                var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), cancellationToken, _underAdmissionGate,
-                    readLimit: () => ReadLimit(directory));
-                plans.Add(string.Equals(JobFolder(plan.RunIdCandidate), directory, StringComparison.OrdinalIgnoreCase) ? plan : null);
+                // Leave all uncorroborated claims in the dictionary, including those
+                // for which no complete summary could be read.
+                if (job.LastUpdatedAt >= job.CreatedAt &&
+                    await _planReader.MatchesHistoryAsync(Path.Combine(job.JobFolder, "plan.json"), job,
+                        cancellationToken, _underAdmissionGate, () => ReadLimit(job.JobFolder)))
+                {
+                    index.AddSummary(job);
+                    claims.Remove(job.JobFolder);
+                }
             }
-            catch (Exception ex) when (IsUnreadable(ex)) { plans.Add(null); }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // A failed identity projection can never authorize use of this summary.
+            }
         }
-        return new(jobs, plans);
+        foreach (var (directory, claim) in claims)
+            index.AddEvidence(await ReadHistoryGapAsync(directory, claim, binding, cancellationToken), null, cancellationToken);
+        return index;
+    }
+
+    private async Task<ReviewHistoryGap> ReadHistoryGapAsync(string directory, ReviewHistoryClaim? claim,
+        TwoWayPairBinding binding, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), ct, _underAdmissionGate,
+                readLimit: () => ReadLimit(directory));
+            if (!string.Equals(JobFolder(plan.RunIdCandidate), directory, StringComparison.OrdinalIgnoreCase))
+                return new(null);
+            var report = claim?.DispatchRevision is null ? await ReadScopeReportAsync(directory, ct) : null;
+            if (claim is null && report is null && HasRecordedActivity(directory))
+                return new(null);
+            var needsMetadata = claim is { RejectedBeforeDispatch: true, HasDispatch: false } ||
+                claim is { HasDispatch: true } && (plan.JobDefinitionId is null || plan.ReviewedFolderPairId is null ||
+                    plan.LeftRoot != binding.LeftPath || plan.RightRoot != binding.RightPath);
+            var metadata = needsMetadata ? await ReadJobJsonAsync(directory, ct) : null;
+            return new(plan, claim, report, metadata,
+                WindowsVolumeIdentityResolver.ComparableVolumePaths(metadata?.ExecutionDispatchProof, binding, EndpointSide.Left),
+                WindowsVolumeIdentityResolver.ComparableVolumePaths(metadata?.ExecutionDispatchProof, binding, EndpointSide.Right));
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return new(null); }
+    }
+
+    // An orphaned report is never exposed as a published outcome. The history
+    // consumer may compare its rows with the plan solely to limit the scope of a gap.
+    private static async Task<RunReport?> ReadScopeReportAsync(string directory, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = File.OpenRead(Path.Combine(directory, "reports", "report.json"));
+            return await JsonSerializer.DeserializeAsync<RunReport>(stream, ReportOptions, ct);
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return null; }
     }
 
     // A readable index entry does not guarantee that the full record or plan can be
@@ -603,10 +660,10 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
 
     private async Task<IReadOnlyList<JobSummary>> EnumerateSummariesAsync(
         Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default,
-        List<string>? missing = null)
+        Dictionary<string, ReviewHistoryClaim?>? claims = null)
     {
         var summaries = new List<JobSummary>();
-        var strict = maintenance || missing is not null;
+        var strict = maintenance || claims is not null;
         if (!(strict ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
             return summaries;
 
@@ -629,25 +686,23 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
                     return Task.FromResult(ReadJobJsonDocument(jobJsonPath, strict));
                 }, ct, () => HasJournal(jobFolder), _underAdmissionGate, readLimit: () => ReadLimit(jobFolder));
                 var root = doc.RootElement;
+                if (claims is not null)
+                    claims[jobFolder] = ReadHistoryClaim(root, jobFolder);
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
                 if ((strict && ReadOwner(root) != _owner) ||
                     !string.Equals(JobFolder(runId), jobFolder, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Job identity or owner does not match the maintenance root.");
                 var summary = ReadSummary(root, runId, jobFolder);
-                if (missing is not null && (!HasIdentifier(root, "jobDefinitionId") ||
-                    !HasIdentifier(root, "folderPairId") || summary.LastUpdatedAt is null))
-                {
-                    // This record cannot prove either its scope or its order relative to other writes.
-                    missing.Add(jobFolder);
+                if (claims is not null && (claims[jobFolder] is not { JobDefinitionId: not null, FolderPairId: not null } ||
+                    !HasConsistentDispatchTime(root, summary.CreatedAt)))
                     continue;
-                }
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
             }
-            catch (Exception ex) when (missing is not null && IsUnreadable(ex))
+            catch (Exception ex) when (claims is not null && IsUnreadable(ex))
             {
-                missing.Add(jobFolder);
+                claims.TryAdd(jobFolder, null);
             }
             catch (Exception ex) when (maintenance && ex is JsonException or FormatException or InvalidOperationException
                 or KeyNotFoundException or ArgumentException)
@@ -693,12 +748,50 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
             failedActions,
             verificationFailedActions,
             ReadOwner(root),
-            root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null);
+            root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null,
+            root.TryGetProperty("folderPairId", out var pairId) && pairId.ValueKind == JsonValueKind.String
+                ? pairId.GetString() : null);
     }
 
-    private static bool HasIdentifier(JsonElement record, string name) =>
-        record.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
-        !string.IsNullOrWhiteSpace(value.GetString());
+    private static ReviewHistoryClaim ReadHistoryClaim(JsonElement root, string folder)
+    {
+        static string? Field(JsonElement record, string name) =>
+            record.ValueKind == JsonValueKind.Object && record.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+                ? value.GetString() : null;
+
+        bool Present(string name) => root.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+        root.TryGetProperty("executionDispatchProof", out var proof);
+        var dispatched = Present("executionDispatchProof");
+        var published = Present("completionRevision") || Present("completionSummary") || Present("pendingCompletion") ||
+            Present("disputedCompletion") || Present("settlementEvidence") || !dispatched && HasRecordedActivity(folder);
+        return new(Field(root, "jobDefinitionId"), Field(root, "folderPairId"), Field(proof, "planRevision"),
+            dispatched, published,
+            root.TryGetProperty("rejectedBeforeDispatch", out var rejected) && rejected.ValueKind == JsonValueKind.True);
+    }
+
+    // A damaged index can lose every reference to an actual publication. Only
+    // an empty journal with no output artifacts permits the unpublished shortcut.
+    private static bool HasRecordedActivity(string folder)
+    {
+        try
+        {
+            var journal = Path.Combine(folder, "action-events.jsonl");
+            return HasOutputArtifacts(folder) || !MaintenanceRecords.Exists(journal) || new FileInfo(journal).Length != 0;
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return true; }
+    }
+
+    private static bool HasOutputArtifacts(string folder) =>
+        MaintenanceRecords.Exists(Path.Combine(folder, "current-state.json")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "reports", "report.json")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "reports", "report.md"));
+
+    // Admission prepares the dispatch proof before creating the durable job.
+    private static bool HasConsistentDispatchTime(JsonElement root, DateTimeOffset creation) =>
+        !root.TryGetProperty("executionDispatchProof", out var proof) || proof.ValueKind == JsonValueKind.Null ||
+        proof.GetProperty("createdAt").GetDateTimeOffset() <= creation;
 
     private static async Task WriteJobJsonAsync(string jobFolder, JobMetadata metadata, CancellationToken ct)
     {
@@ -790,7 +883,7 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
 
     private static bool HasJournal(string folder) =>
         MaintenanceRecords.Exists(Path.Combine(folder, "action-events.jsonl")) ||
-        MaintenanceRecords.Exists(Path.Combine(folder, "plan.json"));
+        MaintenanceRecords.Exists(Path.Combine(folder, "plan.json")) || HasOutputArtifacts(folder);
 
     private static JsonDocument ReadJobJsonDocument(string path, bool maintenance)
     {
@@ -972,12 +1065,12 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
                 : EndpointSide.Left,
             EndpointOperationIds = ReadEndpointOperationIds(proofElement),
             EndpointRoutes = proofElement.TryGetProperty("endpointRoutes", out var routes)
-                ? routes.Deserialize<JobEndpointOperation[]>(Options) ?? [] : [],
+                ? routes.Deserialize<JobEndpointOperation[]>(Options) ?? throw new InvalidDataException("Invalid endpoint routes.") : [],
             PathReservation = proofElement.TryGetProperty("pathReservation", out var paths)
                 ? paths.Deserialize<JobPathReservation>(Options)
                 : null,
             VolumeReservations = proofElement.TryGetProperty("volumeReservations", out var volumes)
-                ? volumes.Deserialize<JobVolumeReservation[]>(Options) ?? []
+                ? volumes.Deserialize<JobVolumeReservation[]>(Options) ?? throw new InvalidDataException("Invalid volume reservations.")
                 : []
         };
 
