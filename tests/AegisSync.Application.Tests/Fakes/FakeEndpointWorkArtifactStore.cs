@@ -118,6 +118,38 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         return Task.FromResult(Results[path]);
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EndpointMirrorIntent>
+        _mirror = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _mirror[path] = intent;
+        return Task.CompletedTask;
+    }
+
+    public Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_mirror.GetValueOrDefault(path));
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EndpointFinalizationIntent>
+        _finalization = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task WriteFinalizationIntentAsync(EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _finalization[path] = intent;
+        return Task.CompletedTask;
+    }
+
+    public Task<EndpointFinalizationIntent?> TryReadFinalizationIntentAsync(string path, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_finalization.GetValueOrDefault(path));
+    }
+
     public Task WriteItemStateAsync(
         EndpointWorkItemState state,
         string path,

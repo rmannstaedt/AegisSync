@@ -5,7 +5,7 @@ public static class ExecuteCommand
 {
     public static Command Build(
         ISyncPlanReader planReader,
-        IJobStore jobStore,
+        IJobExecutionStore jobStore,
         LocalSyncExecutor localExecutor,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
@@ -70,7 +70,7 @@ public static class ExecuteCommand
             }
 
             plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
-            IJobStore executionStore = jobStore;
+            IJobExecutionStore executionStore = jobStore;
             if (pr.GetValue(jobsRootOption) is { } root)
             {
                 try

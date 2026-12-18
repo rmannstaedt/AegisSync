@@ -5,6 +5,23 @@ public sealed class JobDetailsViewModelTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
+    [Fact]
+    public async Task DesktopJournalUsesOpaqueBytePositionsAndResetsAfterTruncation()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.EventsByRun["run-1"] = Enumerable.Range(0, 7).Select(i =>
+            new ActionEventDto(i, "act-0001", Now, ActionState.Approved, ActionState.Approved, $"sidecar æøå {i}")).ToList();
+        await AegisSync.Tests.JournalPageContract.VerifyAsync(async (position, limit) =>
+        {
+            var page = await ((IOrchestratorControlClient)client).GetEventPageAsync("run-1", position, limit);
+            return new(page.Events.Select(e => e.Message).ToArray(), page.NextPosition, page.HasMore, page.ResetRequired);
+        }, () =>
+        {
+            client.EventsByRun["run-1"].Clear();
+            return Task.CompletedTask;
+        });
+    }
+
     private static JobStatusDto Status(JobStatus s, bool paused = false, bool cancelRequested = false) =>
         new("run-1", s, Now, Now, 1, 0, 0, 0, 1, 0, 0, 0, paused, cancelRequested);
 

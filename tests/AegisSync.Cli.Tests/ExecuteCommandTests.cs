@@ -430,9 +430,15 @@ public sealed class ExecuteCommandTests
     }
 
     // Records job store interactions so the test can assert what was sent.
-    private sealed class RecordingJobStore : IJobStore
+    private sealed class RecordingJobStore : IJobExecutionStore
     {
         public int CreatedJobs { get; private set; }
+
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The refused request must never acquire a writer.");
+
+        public Task WriteCompletionAsync(JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("The refused request must never publish.");
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -468,7 +474,7 @@ public sealed class ExecuteCommandTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
+            Guid? revision, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task WriteReportAsync(
@@ -480,7 +486,7 @@ public sealed class ExecuteCommandTests
     }
 
     // Supplies successful job store state for execute command.
-    private sealed class SuccessfulJobStore : IJobStore
+    private sealed class SuccessfulJobStore : IJobExecutionStore
     {
         private readonly InMemoryActionEventLog _eventLog = new();
 
@@ -546,7 +552,7 @@ public sealed class ExecuteCommandTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
+            Guid? revision, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
         public Task WriteReportAsync(

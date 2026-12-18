@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Admits submitted work, reserves storage and coordinates dispatch and report publication.
 public sealed class OrchestratorPlanSubmissionService
 {
-    private readonly IJobStore _jobStore;
+    private readonly IJobSubmissionStore _jobStore;
     private readonly ISyncPlanReader _planReader;
     private readonly ISetupWorkGate _dispatchGate;
     private readonly IStagedPlanExecutor _executor;
@@ -16,7 +16,7 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly TwoWayReviewService? _twoWayReview;
 
     public OrchestratorPlanSubmissionService(
-        IJobStore jobStore,
+        IJobSubmissionStore jobStore,
         ISyncPlanReader planReader,
         IStagedPlanExecutor executor,
         ReportBuilder reportBuilder,
@@ -205,10 +205,7 @@ public sealed class OrchestratorPlanSubmissionService
 
         try
         {
-            if (_executor is IEndpointPreconditionedStagedPlanExecutor endpointExecutor)
-                await endpointExecutor.ExecuteAsync(job, string.Empty, dispatchPreconditions, cancellationToken);
-            else
-                await _executor.ExecuteAsync(job, string.Empty, cancellationToken);
+            await _executor.ExecuteAsync(job, string.Empty, dispatchPreconditions, cancellationToken);
         }
         catch (EndpointWorkStillRunningException ex)
         {
@@ -234,7 +231,7 @@ public sealed class OrchestratorPlanSubmissionService
             var message = $"Execution failed: {ex.Message}";
             if (!await _completion.WritersStoppedAsync(job, cancellationToken))
                 return await WriteInterimAsync(job, $"{message} Waiting for endpoint settlement.", cancellationToken);
-            if (_executor is not IEndpointPreconditionedStagedPlanExecutor || job.Plan.SyncMode == SyncMode.TwoWay)
+            if (job.Plan.SyncMode == SyncMode.TwoWay)
                 await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", cancellationToken);
             return await CompleteAsync(job, JobStatus.Failed, message, cancellationToken);
         }

@@ -10,35 +10,9 @@ public interface IRunActivityCheckpoint
     Task RecordResumptionAsync(string runId, DateTimeOffset interruption, CancellationToken ct);
 }
 
-// Owns run storage, the exclusive writer lease and publication of durable terminal outcomes.
-public interface IJobStore
+// Display reads may omit unavailable records. Never use a display list to authorize work.
+public interface IJobReader : IJobProgressReader
 {
-    // Reads under the shared admission gate may signal contention for retry outside the gate.
-    IJobStore ReservationProbe => this;
-
-    Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default) =>
-        Task.FromResult<JobProgressCheckpoint?>(null);
-
-    Task ObserveEndpointTimingAsync(
-        string runId, EndpointWorkerTiming? copy, EndpointWorkerTiming? verify, CancellationToken cancellationToken) =>
-        Task.CompletedTask;
-
-    async Task<ActionEventPage> ReadEventPageAsync(
-        string runId, long position, int limit, CancellationToken cancellationToken = default)
-    {
-        var job = await LoadJobAsync(runId, cancellationToken);
-        return await job.EventLog.ReadPageAsync(position, limit, cancellationToken);
-    }
-
-    Task<JobHandle> CreateJobAsync(
-        SyncPlan plan,
-        string? profileId = null,
-        string? displayName = null,
-        CancellationToken cancellationToken = default,
-        string? folderPairId = null,
-        JobExecutionDispatchProof? dispatchProof = null,
-        JobRecoveryContext? recovery = null);
-
     Task<JobHandle> LoadJobAsync(
         string runId,
         CancellationToken cancellationToken = default);
@@ -47,57 +21,49 @@ public interface IJobStore
         (await LoadJobAsync(runId, cancellationToken)).Metadata;
 
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
+}
 
-    // Includes settlements after the capacity probe. A display listing may silently omit unreadable jobs.
-    Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
-        throw new NotSupportedException("Admission requires complete reservation inspection.");
+// Complete active inventory for maintenance and exclusive ownership decisions.
+public interface IActiveJobInventory
+{
+    /// <summary>Missing or unreadable status for any known run must block the caller.</summary>
+    Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken);
+}
 
-    // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
-    Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
+// Admission probes must include jobs that completed during the free-space check.
+public interface IReservationInventory : IActiveJobInventory
+{
+    Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct);
+}
 
-    // Maintenance must surface unreadable records instead of skipping them as a display list can.
-    Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
-        ListNonTerminalJobsAsync(cancellationToken);
+// A contention signal from a reservation probe is retried outside the admission gate.
+public interface IReservationSource
+{
+    IReservationInventory ReservationProbe { get; }
+}
 
-    Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Orchestrator execution requires a durable run writer.");
+// Progress observations are optional telemetry. Missing observations cannot authorize publication.
+public interface IJobProgressReader
+{
+    Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<JobProgressCheckpoint?>(null);
+}
 
-    // Called under the run writer lease when a new Orchestrator process takes over an active run.
-    Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken) => Task.CompletedTask;
-
+// Publishes revision-bound data under the caller's exclusive writer lease.
+public interface IJobPublicationStore : IJobProgressReader
+{
+    /// <summary>Durably save pending completion before report writes and publish only their matching revision.</summary>
     Task WriteCompletionAsync(
         JobHandle job,
         JobCompletion completion,
         JobActionFailureSummary? publishedOutcome,
-        CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Orchestrator execution requires durable completion.");
+        CancellationToken cancellationToken);
 
-    // Persist a lifecycle transition. Updates LastUpdatedAt as a side effect.
-    Task UpdateStatusAsync(
-        JobHandle job,
-        JobStatus status,
-        CancellationToken cancellationToken = default);
-
-    Task UpdateStatusAsync(
-        JobHandle job,
-        JobStatus status,
-        JobActionFailureSummary failureSummary,
-        CancellationToken cancellationToken = default) =>
-        UpdateStatusAsync(job, status, cancellationToken);
-
-    Task UpdateExecutionDispatchProofAsync(
-        JobHandle job,
-        JobExecutionDispatchProof proof,
-        CancellationToken cancellationToken = default);
-
+    /// <summary>Write the supplied revision with the states. Dropping the revision breaks recovery.</summary>
     Task WriteCurrentStateAsync(
-        JobHandle job,
-        IReadOnlyList<ActionCurrentState> states,
-        CancellationToken cancellationToken = default);
-
-    Task WriteCurrentStateAsync(
-        JobHandle job, IReadOnlyList<ActionCurrentState> states, Guid? revision, CancellationToken cancellationToken) =>
-        WriteCurrentStateAsync(job, states, cancellationToken);
+        JobHandle job, IReadOnlyList<ActionCurrentState> states, Guid? revision, CancellationToken cancellationToken);
 
     Task WriteReportAsync(
         JobHandle job,
@@ -108,14 +74,69 @@ public interface IJobStore
     Task WriteReportAsync(JobHandle job, string reportFileName, RunReport report,
         IRunReportWriter writer, CancellationToken cancellationToken) =>
         WriteReportAsync(job, reportFileName, writer.Render(report), cancellationToken);
-
-    /// <summary>Open the Markdown for the published completion revision. The caller owns the stream.</summary>
-    Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken) =>
-        Task.FromResult<Stream?>(null);
-
-    Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken cancellationToken) =>
-        Task.FromResult<RunReport?>(null);
 }
+
+// Running an existing job does not require the ability to create another one.
+public interface IJobRunStore : IJobReader, IJobPublicationStore
+{
+    /// <summary>Exclude competing writers until disposal. Only confirmed contention can return null.</summary>
+    Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken);
+
+    // Persist a lifecycle transition. Updates LastUpdatedAt as a side effect.
+    Task UpdateStatusAsync(
+        JobHandle job,
+        JobStatus status,
+        CancellationToken cancellationToken = default);
+}
+
+// Diagnostics and admission can also create a run from a validated plan.
+public interface IJobExecutionStore : IJobRunStore
+{
+    Task<JobHandle> CreateJobAsync(
+        SyncPlan plan,
+        string? profileId = null,
+        string? displayName = null,
+        CancellationToken cancellationToken = default,
+        string? folderPairId = null,
+        JobExecutionDispatchProof? dispatchProof = null,
+        JobRecoveryContext? recovery = null);
+
+    // Diagnostic runs can be discovered without authorizing any Orchestrator work.
+    Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
+}
+
+// A submitting writer must observe reservations before creating new work.
+public interface IJobSubmissionStore : IJobExecutionStore, IReservationSource { }
+
+// Recovery requires complete inventory and durable interruption recording.
+public interface IJobRecoveryStore : IJobRunStore, IActiveJobInventory, IRunActivityCheckpoint
+{
+    /// <summary>Preserve the earliest interruption for this episode until genuine resumption.</summary>
+    Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken);
+
+    // Optional telemetry does not establish completion or reset the interruption window.
+    Task ObserveEndpointTimingAsync(
+        string runId, EndpointWorkerTiming? copy, EndpointWorkerTiming? verify, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+}
+
+// Published reports are opened independently of any writer capability.
+public interface IJobReportReader : IJobReader
+{
+    /// <summary>Open the Markdown for the published completion revision. The caller owns the stream.</summary>
+    Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken);
+}
+
+// The externally visible cursor is an opaque byte position for one journal.
+public interface IJobEventPageReader
+{
+    /// <summary>Read complete records. Return reset at zero for stale or unaligned positions.</summary>
+    Task<ActionEventPage> ReadEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default);
+}
+
+// One physical adapter supplies both service and diagnostic capabilities in their separate roots.
+public interface IJobStore : IJobSubmissionStore, IJobRecoveryStore, IJobReportReader, IJobEventPageReader { }
 
 // Keeps a run's reviewed plan, metadata and event writer together for its execution lifetime.
 public sealed class JobHandle

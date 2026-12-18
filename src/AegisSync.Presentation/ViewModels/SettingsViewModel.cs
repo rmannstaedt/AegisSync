@@ -3,7 +3,7 @@ namespace AegisSync.Presentation;
 // Coordinates runtime settings and revision-bound setup cleanup through the control client.
 public partial class SettingsViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly ISettingsClient _client;
     private readonly UiRuntimeDetails _uiRuntimeDetails;
     private IReadOnlyList<string> _clearPreviewTargetKinds = [];
 
@@ -148,7 +148,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _playCompletionSounds = true;
 
-    public SettingsViewModel(IOrchestratorControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
+    public SettingsViewModel(ISettingsClient client, UiRuntimeDetails? uiRuntimeDetails = null)
     {
         _client = client;
         _uiRuntimeDetails = uiRuntimeDetails ?? UiRuntimeDetails.Unknown;

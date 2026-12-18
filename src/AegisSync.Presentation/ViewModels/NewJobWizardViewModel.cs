@@ -57,7 +57,7 @@ internal enum SubmitMessagePresentation
 //   PlanReview  — show one run-level action list                   → Run submits the reviewed combined plan
 public partial class NewJobWizardViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IReviewClient _client;
     private bool _applyingProfile;
     private bool _definitionSubmitted;
     private readonly List<WizardPair> _jobPairs = [];
@@ -382,7 +382,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs && !IsSubmitting && !_closingReview;
 
     public NewJobWizardViewModel(
-        IOrchestratorControlClient client,
+        IReviewClient client,
         IFolderPicker? folderPicker = null)
     {
         _client = client;

@@ -3,7 +3,7 @@ namespace AegisSync.Service.Roles;
 // Delivers durable control intent independently to each reachable endpoint.
 public sealed class OrchestratorControlDelivery(
     DurableJobPauseController control,
-    IJobStore jobs,
+    IJobReader jobs,
     IEndpointOperatorControlClient endpoints,
     ILogger<OrchestratorControlDelivery> logger,
     PreparationControlLedger? preparationControl = null,

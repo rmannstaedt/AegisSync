@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace AegisSync.Application;
 
 // Rebuilds compact progress from bounded journal pages outside interactive status requests.
-public sealed class JobProgressRepairQueue(IJobStore store, ILogger<JobProgressRepairQueue> logger)
+public sealed class JobProgressRepairQueue(IJobRunStore store, ILogger<JobProgressRepairQueue> logger)
 {
     private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(64)
     {

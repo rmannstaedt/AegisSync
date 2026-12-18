@@ -75,7 +75,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 9 | H5, M13 closed | | Independent editors and lossless saves |
 | 10 | H7, H8, M6 closed | | Preparation ownership, recovery and inventory lifetime |
 | 11 | H9, M10, L1 closed | | Submission identity, rejection and claim handling |
-| 12 | M5, M7 | | Restart settings and diagnostic scan outcomes |
+| 12 | M5, M7 closed | | Restart settings and diagnostic scan outcomes |
 | 13 | M11, M12, L2 | | Required capabilities, trust and contract documentation |
 | 14 | All 26 | Both | Integrated proof, documentation and closeout |
 
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 11 accepted, Stage 12 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 12 accepted, Stage 13 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -194,15 +194,17 @@ Separate claim disposition from terminal job result in `OrchestratorPlanSubmissi
 
 ### Stage 12 — Restore settings and report partial scans
 
-**In progress · Configuration and CLI · M5, M7 · Decision D4 for scan behavior.** Use one startup mapping from `RuntimeConfigurationStore` to both completion-sound observers. Through HTTP save false, recreate the service and desktop, verify both stay silent and test the old default. Preserve all unrelated settings.
+**Accepted · Configuration and CLI · M5, M7 · Decision D4 for scan behavior.** Use one startup mapping from `RuntimeConfigurationStore` to both completion-sound observers. Through HTTP save false, recreate the service and desktop, verify both stay silent and test the old default. Preserve all unrelated settings.
 
-Service regressions: OrchestratorHttpContractTests.Configuration_PreservesSilenceAndUnrelatedSettingsAcrossRestart OrchestratorHttpContractTests.Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately
+
 
 In `ScanCommand`, consume `ScanService` error and completeness evidence. Display counts and return exit code `2` for incomplete scans. Test inaccessible entries, zero files, cancellation and a complete manifest. Inspect stdout, stderr, footer and refusal by compare and plan. Stop on a misleading success message or loss of the request/exit contract. Update CLI reference, settings docs and user manual.
 
 ### Stage 13 — Require the contracts consumers actually use
 
-**Pending · Structural correction and documentation · M11, M12, L2.** Audit composition before changing interfaces. Extract only necessary capabilities from `IJobStore`, `IEndpointWorkArtifactStore`, `IEndpointExecutionWorkClient` and `IOrchestratorControlClient`. Require writer ownership, complete inventories, proof, intent, revisions, Mirror support and dispatch preconditions at consumers that depend on them, including `ResumableStagedExecutor`. Leave telemetry explicitly optional. Reuse concrete adapters. Share contract tests across real stores and fakes, including opaque byte cursors with non-ASCII input, reset and truncation.
+**In progress · Structural correction and documentation · M11, M12, L2.** Audit composition before changing interfaces. Extract only necessary capabilities from `IJobStore`, `IEndpointWorkArtifactStore`, `IEndpointExecutionWorkClient` and `IOrchestratorControlClient`. Require writer ownership, complete inventories, proof, intent, revisions, Mirror support and dispatch preconditions at consumers that depend on them, including `ResumableStagedExecutor`. Leave telemetry explicitly optional. Reuse concrete adapters. Share contract tests across real stores and fakes, including opaque byte cursors with non-ASCII input, reset and truncation.
+
+Service regressions: InstalledServiceConfigurationTests CurrentServiceTopologyCharacterizationTests OrchestratorDeferredCompletionTests.ForeignSuccessCannotFinalizeTheCurrentRunOrItsReport OrchestratorDeferredCompletionTests.ReconciledProgressSeparatesThreeOrchestratorInterruptions OrchestratorDeferredCompletionTests.DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports OrchestratorDeferredCompletionTests.RestartCannotDispatchAfterDisputedDestinationProof OrchestratorEngineHttpContractTests.MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents OrchestratorHttpCancellationTests TwoWayServiceTests.RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun
 
 Eliminate the permissive unpaired runtime substitute from `EndpointWorkTrust`. Verify unconfigured, unsigned and foreign work cannot reach local I/O, and properly paired work still succeeds across all host roles. Add focused type headers and XML guarantees for `IEndpointLockJournal`, `IReviewInventoryStore`, `LockPass`, preparation helpers, `OneWayPlanGeneratorTests` and changed boundaries. Explain durable acceptance, absence, cursor lifetime and prohibited reads. Compare comments with tests. Stop if unsupported required operations remain silent. Refresh architecture and service standards.
 
@@ -279,6 +281,13 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 13 · M11, M12, L2. Preflight `15d77bf3ad66481ba89b1d78ae021e95`. The Application ports and Service, CLI and WPF composition now require durable job, reservation, proof, intent and paired delivery capabilities. The narrowed desktop roles use one HTTP client. Recovery cannot create jobs. Removed the unpaired authorizer and moved the local endpoint simulator to test support. Clarified intent, lock, inventory and preparation contracts in code and architecture guidance.
+* Before the changes four new UI ownership cases failed, a null Review inventory looked absent, and the desktop journal failed the byte cursor contract that the real adapter passed. The same journal cases now pass for both, including non-ASCII lines, truncation and stale positions. File storage reopened through another adapter and the recovery fixture pass shared writer exclusion, interruption, resumption and matching snapshot and completion revision checks. Tests cover configured and missing pairing across all three installed roles. The architecture checks prevent the new storage capabilities from leaking into Presentation.
+* Requiring dispatch evidence exposed 13 failing Application cases. Supplied complete path, volume, operation and settlement evidence in their fixtures. A stale plan without its binding retains the reservation. Substituting a plan and matching dispatch still cannot publish the old verdict. A reported row failure survives an executor exception. A lost reply alone cannot invent a row failure. All 647 Application, 349 Presentation, 49 architecture, 40 CLI, 94 Domain, 324 standard Infrastructure and 13 targeted Service cases passed. Added a test for a newer failed health read while an earlier successful request is in flight. The Debug solution built successfully. All 43 interactive WPF cases passed with the narrower client contracts. The architecture ownership policy changed, so the hook requires all eight suites and independent design review.
+
+* 2026-12-18 · Stage 12 accepted in local commit `f14942c0`, gate `e6f3523552f54a7793848be089c0855c`. M5, M7 closed. Release gate passed 1,523 tests with 16 skips. Accepted tree `5dc3e4ba0f058dbbb01d7f336f81c7b365301f1b`.
+* 2026-12-18 · Stage 13 preflight `15d77bf3ad66481ba89b1d78ae021e95`. Production composition supplies one real adapter per role. Require complete inspection, durable state, endpoint proof, Mirror and dispatch evidence at their consumers. Keep one physical job adapter and one HTTP client per desktop. Move the local copy simulator to test support. Check for a page cursor expressed as an item count and a null sidecar treated as absent. Start with shared contract checks, then tighten the consumer types without moving sync policy. The accepted Stage 12 tree is the rollback point. Retire the permissive trust substitute. Test byte positions and recovery in real and simulated stores.
 
 * Stage 12 · The independent reviewer found an older health response could overwrite a later save. Both delayed-response cases failed before the fix. Shell health and profile refresh now share the ordering of applied configuration changes with Settings. They retain the saved silence preference and the safety warning for a single new extension after releasing either old response. The solution build and all 347 Presentation tests passed. The first full gate passed 1,832 tests before review, including 313 service tests.
 

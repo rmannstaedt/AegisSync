@@ -26,7 +26,8 @@ public sealed class FileReviewInventoryStore(WizardWorkspaceOptions workspace, I
         try
         {
             await using var stream = File.OpenRead(GetPath(planPath, revision));
-            return await JsonSerializer.DeserializeAsync<ReviewInventory>(stream, cancellationToken: cancellationToken);
+            return await JsonSerializer.DeserializeAsync<ReviewInventory>(stream, cancellationToken: cancellationToken)
+                ?? throw new InvalidDataException("A Review inventory cannot be empty.");
         }
         catch (FileNotFoundException)
         {

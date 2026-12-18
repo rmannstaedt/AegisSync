@@ -2746,7 +2746,9 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(ActionState.Finalized, photoAction.ExecutionState);
         Assert.Equal("Done", photoAction.ExecutionStateText);
-        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 1);
+        var firstPage = FakeOrchestratorControlClient.NextPosition(client.EventsByRun["child-1"][0]);
+        Assert.True(firstPage > 1);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == firstPage);
         Assert.NotEqual("Run succeeded.", vm.SubmitMessage);
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);

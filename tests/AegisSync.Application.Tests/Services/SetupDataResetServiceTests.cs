@@ -192,7 +192,7 @@ public sealed class SetupDataResetServiceTests
     }
 
     private static SetupDataResetService CreateService(
-        IJobStore jobs,
+        IActiveJobInventory jobs,
         IWizardTaskActivity wizardActivity,
         ISetupDataCleaner cleaner,
         IReadOnlyList<string>? acceptedRuns = null,
@@ -340,47 +340,9 @@ public sealed class SetupDataResetServiceTests
     }
 
     // Provides a controllable job store so the test can exercise its caller in isolation.
-    private sealed class FakeJobStore(IReadOnlyList<JobSummary>? nonTerminalJobs = null) : IJobStore
+    private sealed class FakeJobStore(IReadOnlyList<JobSummary>? nonTerminalJobs = null) : IActiveJobInventory
     {
-        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+        public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
             Task.FromResult(nonTerminalJobs ?? []);
-
-        public Task<JobHandle> CreateJobAsync(
-            SyncPlan plan,
-            string? profileId = null,
-            string? displayName = null,
-            CancellationToken cancellationToken = default,
-            string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null,
-            JobRecoveryContext? recovery = null) =>
-            throw new NotSupportedException();
-
-        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task UpdateExecutionDispatchProofAsync(
-            JobHandle job,
-            JobExecutionDispatchProof proof,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task WriteCurrentStateAsync(
-            JobHandle job,
-            IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task WriteReportAsync(
-            JobHandle job,
-            string reportFileName,
-            string content,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
     }
 }

@@ -12,14 +12,14 @@ public interface IOrchestratorStartupRecovery
 public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
 {
     private readonly FileSubmitQueue _submitQueue;
-    private readonly IJobStore _jobStore;
+    private readonly IJobRecoveryStore _jobStore;
     private readonly OrchestratorRecoveryStatus _status;
     private readonly ISetupWorkGate _workGate;
     private readonly WizardTaskService? _wizardTasks;
 
     public OrchestratorStartupRecovery(
         FileSubmitQueue submitQueue,
-        IJobStore jobStore,
+        IJobRecoveryStore jobStore,
         OrchestratorRecoveryStatus status,
         ISetupWorkGate workGate,
         WizardTaskService? wizardTasks = null)

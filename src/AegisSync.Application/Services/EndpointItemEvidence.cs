@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Validates durable rows against the authorized batch before any retry, cancellation or projection.
-internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files, EndpointPayloadPaths paths, IClock clock)
+internal sealed class EndpointItemEvidence(IEndpointItemEvidenceStore artifacts, IFileSystem files, EndpointPayloadPaths paths, IClock clock)
 {
     internal sealed class ProofUnavailable(EndpointWorkItemState success, FileBusyException error)
         : IOException(error.Message, error)

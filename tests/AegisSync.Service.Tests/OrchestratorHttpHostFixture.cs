@@ -174,6 +174,13 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<IReservationSource>(jobStore);
+        builder.Services.AddSingleton<IActiveJobInventory>(jobStore);
+        builder.Services.AddSingleton<IJobReader>(jobStore);
+        builder.Services.AddSingleton<IJobReportReader>(jobStore);
+        builder.Services.AddSingleton<IJobRecoveryStore>(jobStore);
+        builder.Services.AddSingleton<IJobRunStore>(jobStore);
+        builder.Services.AddSingleton<IJobEventPageReader>(jobStore);
         builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
         builder.Services.AddSingleton<IFileSystem>(fs);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());

@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
 // Minimal but functional profile editor.
-// Talks to the orchestrator through IOrchestratorControlClient (/profiles surface). The actual
+// Talks to the orchestrator through IProfileClient (/profiles surface). The actual
 // JsonProfileRepository implementation is on the server; this VM only manipulates DTOs.
 public partial class ProfileEditorViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IProfileClient _client;
     private readonly IFolderPicker? _folderPicker;
     private bool _generateIdentityOnSave;
     private string? _profileRevision;
@@ -47,7 +47,7 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(SyncMode.TwoWay), SyncDirectionLabels.Synchronise)
     ];
 
-    public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
+    public ProfileEditorViewModel(IProfileClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
         _folderPicker = folderPicker;

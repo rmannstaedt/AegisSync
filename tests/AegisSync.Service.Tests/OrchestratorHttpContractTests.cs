@@ -378,7 +378,7 @@ public sealed class OrchestratorHttpContractTests
             Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, blocked.Disposition);
             Assert.Equal(1, executor.DispatchCount);
             Assert.Equal(Path.Combine(host.JobsRoot, admitted.RunId, "job.json"), blocked.WaitingForFile);
-            await Assert.ThrowsAsync<FileBusyException>(() => reopenedStore.ReservationProbe.ListNonTerminalJobsAsync());
+            await Assert.ThrowsAsync<FileBusyException>(() => reopenedStore.ReservationProbe.InspectActiveJobsAsync(TestContext.Current.CancellationToken));
         }
         var metadataPath = Path.Combine(host.JobsRoot, admitted.RunId, "job.json");
         var original = await File.ReadAllTextAsync(metadataPath);
@@ -443,10 +443,12 @@ public sealed class OrchestratorHttpContractTests
     // Supplies deferred reservation test executor state for orchestrator HTTP contract.
     private sealed class DeferredReservationTestExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public int DispatchCount => _dispatched;
         private int _dispatched;
 
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _dispatched);
             throw new EndpointWorkStillRunningException("Endpoint work remains active.");

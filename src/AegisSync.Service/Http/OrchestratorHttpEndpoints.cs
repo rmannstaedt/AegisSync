@@ -70,7 +70,7 @@ public static class OrchestratorHttpEndpoints
         app.MapGet("/job-groups/{groupId}/definition", async (
             string groupId,
             IJobGroupStore groupStore,
-            IJobStore jobStore,
+            IJobReader jobStore,
             CancellationToken ct) =>
         {
             JobGroupRecord group;
@@ -114,7 +114,7 @@ public static class OrchestratorHttpEndpoints
         app.MapGet("/job-groups/{groupId}/review-plans", async (
             string groupId,
             IJobGroupStore groupStore,
-            IJobStore jobStore,
+            IJobReader jobStore,
             ISyncPlanReader planReader,
             CancellationToken ct) =>
         {
@@ -197,7 +197,7 @@ public static class OrchestratorHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}/definition", async (
-            string runId, IJobStore jobStore, CancellationToken ct) =>
+            string runId, IJobReader jobStore, CancellationToken ct) =>
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
@@ -223,7 +223,7 @@ public static class OrchestratorHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}/review-plans", async (
-            string runId, IJobStore jobStore, CancellationToken ct) =>
+            string runId, IJobReader jobStore, CancellationToken ct) =>
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
@@ -252,7 +252,7 @@ public static class OrchestratorHttpEndpoints
 
         app.MapGet("/jobs/{runId}/events", GetJobEventsAsync);
         app.MapGet("/jobs/{runId}/event-page", async (
-            string runId, long? position, int? limit, IJobStore jobStore, CancellationToken ct) =>
+            string runId, long? position, int? limit, IJobEventPageReader jobStore, CancellationToken ct) =>
         {
             if (position is < 0 || limit is < 1 or > 256)
                 return Results.BadRequest(new { error = "invalid-event-page" });
@@ -269,7 +269,7 @@ public static class OrchestratorHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}/report", async (
-            string runId, IJobStore jobStore, CancellationToken ct) =>
+            string runId, IJobReader jobStore, CancellationToken ct) =>
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
@@ -291,7 +291,7 @@ public static class OrchestratorHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}/report/markdown", async (
-            string runId, IJobStore jobStore, CancellationToken ct) =>
+            string runId, IJobReportReader jobStore, CancellationToken ct) =>
         {
             if (!EndpointJobLayout.IsSafeSegment(runId))
                 return Results.NotFound(new { error = "unknown-run-id", runId });
@@ -415,7 +415,7 @@ public static class OrchestratorHttpEndpoints
     internal static async Task<IResult> GetJobEventsAsync(
         string runId,
         int? since,
-        IJobStore jobStore,
+        IJobReader jobStore,
         CancellationToken ct)
     {
         JobHandle job;

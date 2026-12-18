@@ -7,6 +7,21 @@ public sealed class JobStoreIntegrationTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
 
+    [Fact]
+    public async Task ReopeningJobStoragePreservesWriterExclusionAndCompletionRevision()
+    {
+        FileSystemJobStore Open() => new(_dir.Root, new SystemClock());
+        var ct = TestContext.Current.CancellationToken;
+        var job = await Open().CreateJobAsync(MakePlan("contract"), cancellationToken: ct);
+        await Open().UpdateStatusAsync(job, JobStatus.Running, ct);
+        await AegisSync.Tests.JobRecoveryContract.VerifyAsync(Open, job.RunId, async () =>
+        {
+            await using var file = File.OpenRead(Path.Combine(job.JobFolder, "current-state.json"));
+            using var state = await System.Text.Json.JsonDocument.ParseAsync(file, cancellationToken: ct);
+            return state.RootElement.GetProperty("completionRevision").GetGuid();
+        });
+    }
+
     private static SyncPlan MakePlan(string runIdCandidate) => new()
     {
         RunIdCandidate = runIdCandidate,
@@ -182,6 +197,11 @@ public sealed class JobStoreIntegrationTests : IDisposable
         Assert.Equal("a.txt", rest.Events[0].RelativePath);
         Assert.False(rest.HasMore);
         Assert.True((await restarted.ReadEventPageAsync(job.RunId, first.NextPosition + 1, 4)).ResetRequired);
+        await AegisSync.Tests.JournalPageContract.VerifyAsync(async (position, limit) =>
+        {
+            var page = await restarted.ReadEventPageAsync(job.RunId, position, limit);
+            return new(page.Events.Select(e => e.Message).ToArray(), page.NextPosition, page.HasMore, page.ResetRequired);
+        }, () => File.WriteAllBytesAsync(Path.Combine(job.JobFolder, "action-events.jsonl"), []));
     }
 
     [Fact]

@@ -938,13 +938,14 @@ public sealed class RunPreparationDirector
     // Identifies manifest so records and observations can be matched.
     private sealed record ManifestKey(string FolderPairId, EndpointSide Side);
 
-    // Keeps endpoint hash root selection information together while run preparation director processes it.
+    // Selects matching relative paths on one side of a pair without changing the metadata inventory.
     private sealed record EndpointHashRootSelection(
         FolderPair Pair,
         EndpointSide Side,
         IReadOnlyList<string>? HashRelativePaths,
         bool TrackReviewInventory = false);
 
+    // Expected totals describe only the selected Deep counterparts in this endpoint request.
     private sealed record PreparationHashWork(EndpointRunPreparationRequest Request, int ExpectedFiles, long ExpectedBytes);
 
     // Records the result of pipeline operation for downstream decisions.

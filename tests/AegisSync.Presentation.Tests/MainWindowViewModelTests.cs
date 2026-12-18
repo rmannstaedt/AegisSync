@@ -226,6 +226,26 @@ public sealed class MainWindowViewModelTests
         Assert.True(vm.NewJob.PlanReviewStep.HasSafetyWarning);
     }
 
+    [Fact]
+    public async Task FailedNewerHealthRequestDoesNotDiscardEarlierSuccessfulConfiguration()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var delayed = new TaskCompletionSource<OrchestratorHealth>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ReadHealth = () => delayed.Task;
+        var vm = CreateViewModel(client);
+        var startup = vm.ServiceStatus.RefreshAsync();
+        Assert.False(startup.IsCompleted);
+        client.ThrowOnHealth = true;
+        await vm.NewJob.RefreshProfilesAsync();
+        Assert.False(vm.JobsList.PlayCompletionSounds);
+
+        delayed.SetResult(client.Health with { Configuration = new() });
+        await startup;
+        Assert.True(vm.JobsList.PlayCompletionSounds);
+        Assert.True(vm.JobDetails.PlayCompletionSounds);
+        Assert.True(vm.NewJob.RunDetails.PlayCompletionSounds);
+    }
+
     private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)
     {
         var wizardTasks = new WizardTasksViewModel(client);

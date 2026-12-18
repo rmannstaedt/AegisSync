@@ -10,6 +10,18 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
+    public async Task ReviewInventoryDistinguishesAbsenceFromAnUnreadableBinding()
+    {
+        var roots = EndpointJobRootMap.FromDictionary(new Dictionary<string, string> { ["firebird"] = _dir.Root });
+        var store = new FileReviewInventoryStore(new WizardWorkspaceOptions(_dir.Root, _dir.Root, roots));
+        var plan = Path.Combine(_dir.Root, "draft.plan.json");
+        var revision = new string('A', 64);
+        Assert.Null(await store.ReadAsync(plan, revision, default));
+        await File.WriteAllTextAsync(Path.Combine(_dir.Root, $"draft.plan.{revision}.review-inventory.json"), "null");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.ReadAsync(plan, revision, default));
+    }
+
+    [Fact]
     public void Save_UnsafeTaskId_ThrowsAndDoesNotWriteOutsideTaskRoot()
     {
         var store = Store();

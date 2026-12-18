@@ -23,6 +23,13 @@ restricted-path policy, suspicious-batch guards, or resumability.
 
 ## Job model
 
+Reserve and recover through complete inventories. Record interruption and genuine
+resumption under the run writer lease. Publish current state with its completion
+revision. A missing operation on an adapter must never look like an absent proof,
+a successful write or an available lease. Require dispatch preconditions through
+every executor, including replay. Keep test-only endpoint simulators out of host
+composition. All three service roles require pairing.
+
 - Approved plans create durable jobs.
 - Jobs persist per-action state transitions.
 - Jobs can be reconstructed after service or machine restart.

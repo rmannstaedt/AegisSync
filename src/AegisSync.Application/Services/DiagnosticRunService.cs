@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Owns the CLI-only run lifecycle and publishes the same completion artifacts as managed execution.
 public sealed class DiagnosticRunService(
-    IJobStore store, LocalSyncExecutor executor, IClock clock, ReportBuilder reports,
+    IJobExecutionStore store, LocalSyncExecutor executor, IClock clock, ReportBuilder reports,
     IMarkdownReportWriter markdown, IJsonReportWriter json)
 {
     private readonly JobCompletionService _completion = new(store, clock, reports, markdown, json, null, new());

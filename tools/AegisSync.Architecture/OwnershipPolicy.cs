@@ -50,7 +50,11 @@ internal static class OwnershipPolicy
             return "Comparison and UI consume evidence without reading payloads";
 
         if (ui && (type is "IFileSystem" or "IFileSystemReader" or "IMirrorFileSystem" or
-            "IJobStore" or "IEndpointWorkArtifactStore" or "IEndpointExecutionWorkClient" or
+            "IJobStore" or "IJobReader" or "IJobEventPageReader" or "IActiveJobInventory" or "IReservationSource" or "IReservationInventory" or
+            "IJobRunStore" or "IJobExecutionStore" or "IJobSubmissionStore" or "IJobRecoveryStore" or "IJobProgressReader" or
+            "IJobPublicationStore" or "IJobReportReader" or "IRunActivityCheckpoint" or "IEndpointItemEvidenceStore" or
+            "IFinalizationIntentStore" or "IMirrorIntentStore" or "IEndpointLockJournal" or "IEndpointRunJournal" or
+            "IEndpointWorkArtifactStore" or "IEndpointExecutionWorkClient" or
             "IStagedPlanExecutor" or "IEndpointPreconditionedStagedPlanExecutor" or "LocalSyncExecutor" or
             "EndpointWorkService" or "EndpointFinalization" or "EndpointMirrorWork" or
             "EndpointCoordinatedStagedExecutor" or "ResumableStagedExecutor" or "JobCompletionService" ||

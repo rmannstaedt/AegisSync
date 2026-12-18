@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Writes terminal evidence and reports before publishing the completed job revision.
 internal sealed class JobCompletionService(
-    IJobStore jobStore,
+    IJobPublicationStore jobStore,
     IClock _clock,
     ReportBuilder reportBuilder,
     IMarkdownReportWriter markdownWriter,

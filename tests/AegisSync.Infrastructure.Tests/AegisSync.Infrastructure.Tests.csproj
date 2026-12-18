@@ -12,4 +12,10 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AegisSync.Infrastructure\AegisSync.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/JournalPageContract.cs" Link="Contracts/JournalPageContract.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/JobRecoveryContract.cs" Link="Contracts/JobRecoveryContract.cs" />
+  </ItemGroup>
 </Project>

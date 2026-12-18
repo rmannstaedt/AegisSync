@@ -30,7 +30,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public bool ThrowOnAnyEventRequest { get; set; }
     public HashSet<string> EventRunsThatThrow { get; } = new(StringComparer.Ordinal);
-    public List<(string RunId, int Since)> EventRequests { get; } = [];
+    public List<(string RunId, long Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<(string Id, bool Deep), string> MarkdownReports { get; } = [];
     public List<(string Id, bool Deep)> MarkdownRequests { get; } = [];
@@ -128,8 +128,39 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ReviewPlans.TryGetValue(runId, out var plans) ? plans : null);
 
+    // Encode the fixture as UTF-8 lines to give observers the same cursor contract as the journal.
+    public static long NextPosition(ActionEventDto row) =>
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row).LongLength + 1;
+
+    public Task<ActionEventPageDto> GetEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        RecordRead(runId, position);
+        var rows = EventsByRun.GetValueOrDefault(runId) ?? [];
+        long cursor = 0;
+        var index = 0;
+        while (cursor < position && index < rows.Count)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            cursor += NextPosition(rows[index++]);
+        }
+        if (cursor != position) return Task.FromResult(new ActionEventPageDto([], 0, false, true));
+        var page = rows.Skip(index).Take(limit).ToArray();
+        return Task.FromResult(new ActionEventPageDto(page, cursor + page.Sum(NextPosition), index + page.Length < rows.Count));
+    }
+
     public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
+    {
+        RecordRead(runId, since);
+
+        if (!EventsByRun.TryGetValue(runId, out var list))
+            return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
+        return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
+    }
+
+    private void RecordRead(string runId, long since)
     {
         EventRequests.Add((runId, since));
         if (ThrowOnAnyEventRequest || EventRunsThatThrow.Contains(runId))
@@ -137,10 +168,6 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
                 "Response status code does not indicate success: 404 (Not Found).",
                 null,
                 HttpStatusCode.NotFound);
-
-        if (!EventsByRun.TryGetValue(runId, out var list))
-            return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
-        return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
     }
 
     public Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -471,6 +498,10 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         DestinationSpaceCheckCalls.Add(request);
         return Task.FromResult(DestinationSpaceCheckResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
     }
+
+    public Task<PlanResultDto> ChangeReviewDirectionsAsync(
+        PlanApprovalRequestDto request, CancellationToken cancellationToken = default) =>
+        SavePlanApprovalsAsync(request, cancellationToken);
 
     public Task<PlanResultDto> SavePlanApprovalsAsync(
         PlanApprovalRequestDto request,

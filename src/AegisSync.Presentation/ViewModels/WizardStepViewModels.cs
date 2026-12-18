@@ -277,7 +277,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
 // Owns presentation state and transitions for the preflight wizard step.
 public partial class PreflightStepViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IPreparationClient _client;
 
     public ObservableCollection<PreflightIssueDto> Issues { get; } = [];
 
@@ -290,7 +290,7 @@ public partial class PreflightStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasRun;
 
-    public PreflightStepViewModel(IOrchestratorControlClient client) => _client = client;
+    public PreflightStepViewModel(IPreparationClient client) => _client = client;
 
     public int ErrorCount => Issues.Count(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase));
     public int WarningCount => Issues.Count(i => string.Equals(i.Severity, "Warning", StringComparison.OrdinalIgnoreCase));
@@ -486,7 +486,7 @@ public partial class CompareStepViewModel : ObservableObject
     private const string StartupStatusText = "Starting endpoint preparation...";
     private const string StartupActivityText = "Waiting for first endpoint progress...";
 
-    private readonly IOrchestratorControlClient _client;
+    private readonly IPreparationClient _client;
     private readonly object _activeTaskGate = new();
     private readonly object _progressUpdateGate = new();
     private readonly HashSet<string> _activeTaskIds = new(StringComparer.Ordinal);
@@ -546,7 +546,7 @@ public partial class CompareStepViewModel : ObservableObject
     [ObservableProperty]
     private RunPreparationResultDto? _preparationResult;
 
-    public CompareStepViewModel(IOrchestratorControlClient client) => _client = client;
+    public CompareStepViewModel(IPreparationClient client) => _client = client;
 
     public bool HasResult => PlanResult is not null;
     public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;

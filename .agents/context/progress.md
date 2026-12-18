@@ -5,7 +5,7 @@ Updated: 2026-12-18
 ## Current state
 
 The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-is in Stage 12. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
+is in Stage 13. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
 Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
 Stage 4 closed H10 by preventing incomplete history from strengthening a deletion.
@@ -16,8 +16,9 @@ Stage 8 closed M9, M14. Admission rechecks busy definitions and writes reject un
 Stage 9 closed H5, M13. Editor windows own independent revisions. Every listed pair participates in fresh preparation and Skip applies to the current Review.
 Stage 10 closed H7, H8, M6. Desktop ownership, conservative recovery and identity-checked cleanup now protect preparation and Review. A rejected Refresh preserves the visible draft.
 Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain reply retains the same request and a published report records the actual job outcome.
+Stage 12 closed M5, M7. Sound settings are restored for both observers and incomplete scans return exit code 2.
 The [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. 5 original findings
+records direct read-only reviews and the per-interruption recovery setting. 3 original findings
 remain. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).

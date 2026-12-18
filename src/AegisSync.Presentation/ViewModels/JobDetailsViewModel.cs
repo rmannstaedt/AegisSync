@@ -4,7 +4,7 @@ namespace AegisSync.Presentation;
 public partial class JobDetailsViewModel : ObservableObject
 {
     private const int LiveActivityLimit = 256;
-    private readonly IOrchestratorControlClient _client;
+    private readonly IJobDetailsClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, long> _groupLastEventIndexes = new(StringComparer.Ordinal);
     private long _eventPosition;
@@ -62,7 +62,7 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _playCompletionSounds = true;
 
-    public JobDetailsViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
+    public JobDetailsViewModel(IJobDetailsClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;

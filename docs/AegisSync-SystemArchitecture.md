@@ -119,6 +119,19 @@ gates.
 
 ## Layering
 
+The HTTP client implements separate desktop roles on the same connection settings and
+desktop identity. Status, settings, definitions, Review, run observation and downloads
+request the operations they use. A journal position is an opaque byte offset for one run.
+Resume at the returned position. Discard accumulated events on a reset and read again
+from zero. A missing or truncated journal cannot authorize any file operation.
+
+The job adapter supplies distinct contracts for display, complete inspection, admission,
+recovery and publication. Endpoint item evidence and the two mutation intent stores
+are mandatory. An unreadable record is an error. Disposable progress and destination
+cursors may be reconstructed from authoritative evidence. The staged executor and its
+resume wrapper both require dispatch evidence and a client capable of paired copy
+delivery and Mirror observation.
+
 ```text
 Domain has no inward dependencies.
 Application -> Domain.

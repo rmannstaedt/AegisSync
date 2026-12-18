@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Translates approved work into role-specific endpoint batches and records observed action outcomes.
-public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
+public sealed partial class EndpointCoordinatedStagedExecutor : IStagedPlanExecutor
 {
     private readonly IEndpointExecutionWorkClient _endpointClient;
     private readonly IClock _clock;

@@ -164,6 +164,7 @@ public sealed partial class EndpointWorkService
         return new(relative, since, detail) { RecordWait = recordWait };
     }
 
+    // Interleaves retries while independent rows advance. A settled expiry forbids further payload reads.
     private sealed class LockPass(IClock clock, WaitLimits waits)
     {
         private readonly HashSet<string> _expired = new(StringComparer.Ordinal);

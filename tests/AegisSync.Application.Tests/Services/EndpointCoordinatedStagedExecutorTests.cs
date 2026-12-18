@@ -135,7 +135,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -166,7 +166,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -223,7 +223,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
         await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
-            ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            ((IStagedPlanExecutor)executor).ExecuteAsync(
                 job,
                 EndpointJobs,
                 DispatchProof()));
@@ -338,7 +338,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -416,7 +416,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -496,7 +496,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -544,7 +544,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "a.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -589,7 +589,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", approvedBytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -636,7 +636,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -710,7 +710,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -792,7 +792,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -814,7 +814,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
         using var cts = new CancellationTokenSource();
 
-        var execute = ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        var execute = ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof(),
@@ -935,7 +935,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             FinalSizeBytes: request.PlanProof.ExpectedSizeBytes);
 
     // Records endpoint execution work client interactions so the test can assert what was sent.
-    private sealed class RecordingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    private sealed class RecordingEndpointExecutionWorkClient : ICopyTestClient
     {
         private readonly Dictionary<EndpointOperationId, EndpointExecutionStatusSnapshot> _statuses = [];
         private readonly Dictionary<EndpointOperationId, Queue<EndpointExecutionStatusSnapshot>> _statusSequences = [];
@@ -1147,7 +1147,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     // Holds endpoint execution work client work at a controlled boundary so the test can observe the in-flight state.
-    private sealed class BlockingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    private sealed class BlockingEndpointExecutionWorkClient : ICopyTestClient
     {
         private EndpointExecutionStatusSnapshot? _status;
 

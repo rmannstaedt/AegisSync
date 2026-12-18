@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
 // Backs the always-visible service status banner (UI-STATUS-003).
-// Polls IOrchestratorControlClient.GetHealthAsync. Currently only checks orchestrator reachability;
+// Polls IHealthClient.GetHealthAsync. Currently only checks orchestrator reachability;
 // endpoint reachability is reported via job activity (we don't yet have an HTTP endpoint role).
 public partial class ServiceStatusViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IHealthClient _client;
 
     [ObservableProperty]
     private OrchestratorConnectionState _orchestratorState = OrchestratorConnectionState.Unknown;
@@ -16,7 +16,7 @@ public partial class ServiceStatusViewModel : ObservableObject
     [ObservableProperty]
     private DateTimeOffset? _lastSuccessAt;
 
-    public ServiceStatusViewModel(IOrchestratorControlClient client) => _client = client;
+    public ServiceStatusViewModel(IHealthClient client) => _client = client;
 
     internal RuntimeConfigurationUpdates? ConfigurationUpdates { get; set; }
 

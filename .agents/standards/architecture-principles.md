@@ -264,6 +264,13 @@ It should not exist merely because a pattern suggests it.
 
 ## Abstraction and Decomposition Principles
 
+A consumer that needs durable evidence must require that capability in its constructor.
+For example, maintenance requires `IActiveJobInventory`. A best-effort list in a view can
+omit unavailable rows. Substituting it for complete inspection could hide a writer.
+Keep one adapter when several roles use the same underlying resource. Specify in the
+contract which optional observations may be rebuilt, and exercise behavior shared by
+production adapters and test doubles with the same boundary cases.
+
 Before introducing a new abstraction, ask:
 
 * What responsibility does this abstraction own?

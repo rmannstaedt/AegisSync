@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Checks source evidence or applies the exact reviewed changes on the receiving endpoint.
 internal sealed class EndpointMirrorWork(
-    IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts,
+    IFileSystem fileSystem, IHashCalculator hashes, IMirrorIntentStore artifacts,
     DestinationStagingRoots stagingRoots)
 {
     private IMirrorFileSystem MirrorFileSystem => fileSystem as IMirrorFileSystem

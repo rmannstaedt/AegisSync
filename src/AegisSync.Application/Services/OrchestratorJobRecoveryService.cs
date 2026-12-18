@@ -13,7 +13,7 @@ namespace AegisSync.Application;
 // immediately and is marked with a terminal outcome.
 public class OrchestratorJobRecoveryService
 {
-    private readonly IJobStore _jobStore;
+    private readonly IJobRecoveryStore _jobStore;
     private readonly IClock _clock;
     private readonly IStagedPlanExecutor _executor;
     private readonly OrchestratorJobReconciliationService _reconciliation;
@@ -28,7 +28,7 @@ public class OrchestratorJobRecoveryService
         new(StringComparer.Ordinal);
 
     public OrchestratorJobRecoveryService(
-        IJobStore jobStore,
+        IJobRecoveryStore jobStore,
         IStagedPlanExecutor executor,
         OrchestratorJobReconciliationService reconciliation,
         IClock clock,
@@ -148,12 +148,11 @@ public class OrchestratorJobRecoveryService
         }
 
         if (waitForBatchResults && metadata is { Status: JobStatus.Running, OrchestratorExecutionInterrupted: false,
-                PendingCompletion: null, LastUpdatedAt: { } updated } && _clock.UtcNow - updated >= TimeSpan.FromMinutes(1)
-            && _jobStore is IRunActivityCheckpoint activity)
+                PendingCompletion: null, LastUpdatedAt: { } updated } && _clock.UtcNow - updated >= TimeSpan.FromMinutes(1))
         {
             await using var lease = await _jobStore.TryAcquireRunWriterAsync(runId, ct);
             if (lease is not null)
-                await activity.CheckpointAsync(runId, ct);
+                await _jobStore.CheckpointAsync(runId, ct);
         }
 
         IReadOnlySet<string>? progressActions = null;
@@ -180,8 +179,7 @@ public class OrchestratorJobRecoveryService
             if (metadata.PendingCompletion is null && metadata.ExecutionDispatchProof is { } dispatchProof &&
                 dispatchProof.EndpointOperationIds.Contains(EndpointCopyBatchOperations.SourceFor(runId).Value) &&
                 !_reconciliation.HasTerminalCopyBatchArtifacts(runId, dispatchProof.SourceSide, endpointRoots) &&
-                (_executor is not IEndpointPreconditionedStagedPlanExecutor endpoint ||
-                 !endpoint.NeedsCopyBatchDelivery(runId)))
+                !_executor.NeedsCopyBatchDelivery(runId))
             {
                 observingWork = true;
                 observation = await _reconciliation.ReadProgressAsync(runId, dispatchProof, endpointRoots, metadata.Waits, ct);
@@ -262,7 +260,7 @@ public class OrchestratorJobRecoveryService
         if (job.Metadata.PendingCompletion is { } pending)
         {
             _reconciliation.Observations.Verifying(runId, true);
-            if (!IsRejectedBeforeDispatch(job.Metadata, pending) && _executor is IEndpointPreconditionedStagedPlanExecutor &&
+            if (!IsRejectedBeforeDispatch(job.Metadata, pending) &&
                 (job.Plan.SyncMode == SyncMode.TwoWay || PlanExecutionAdmission.HasDestinationWrites(job.Plan)) &&
                 !TryCreateRecoveryDispatchPreconditions(job, out _, out var pendingProblem))
                 return new RecoveredJob(runId, RecoveryOutcome.Running,
@@ -272,8 +270,7 @@ public class OrchestratorJobRecoveryService
 
         job = await OrchestratorRunEvents.OpenAsync(job, ct);
         EndpointExecutionDispatchPreconditions? dispatch = null;
-        if (_executor is IEndpointPreconditionedStagedPlanExecutor &&
-            !TryCreateRecoveryDispatchPreconditions(job, out dispatch, out var proofError))
+        if (!TryCreateRecoveryDispatchPreconditions(job, out dispatch, out var proofError))
         {
             // Created precedes every dispatch. A running endpoint can outlive its orchestrator,
             // so bad local evidence cannot end its lease, even during cancellation.
@@ -315,7 +312,6 @@ public class OrchestratorJobRecoveryService
         }
         // A pre-upgrade store can contain several independent active runs. Only one launch
         // can resume dispatch. Existing evidence and control acknowledgements remain observable.
-        if (_executor is IEndpointPreconditionedStagedPlanExecutor)
         {
             var first = await owner.Value;
             if (first is null)
@@ -327,10 +323,7 @@ public class OrchestratorJobRecoveryService
             await _jobStore.UpdateStatusAsync(job, JobStatus.Running, ct);
         try
         {
-            if (_executor is IEndpointPreconditionedStagedPlanExecutor endpointExecutor)
-                await endpointExecutor.ExecuteAsync(job, executionEndpointJobRoot, dispatch!, ct);
-            else
-                await _executor.ExecuteAsync(job, executionEndpointJobRoot, ct);
+            await _executor.ExecuteAsync(job, executionEndpointJobRoot, dispatch!, ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -365,10 +358,9 @@ public class OrchestratorJobRecoveryService
         // Only a new, durably recorded success can separate outages. Replaying a failed attempt,
         // rediscovering old evidence or reconciling after expiry cannot renew execution authority.
         if (!result.Resumed || metadata.Status != JobStatus.Running || metadata.InterruptedAt is not { } interruption ||
-            _jobStore is not IRunActivityCheckpoint activity ||
             RecoveryWindow.Closed(metadata, _jobControl?.CurrentIntent(metadata.RunId), _clock.UtcNow))
             return false;
-        await activity.RecordResumptionAsync(metadata.RunId, interruption, ct);
+        await _jobStore.RecordResumptionAsync(metadata.RunId, interruption, ct);
         return true;
     }
 

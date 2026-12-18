@@ -1898,7 +1898,9 @@ public sealed class TwoWayServiceTests
     // Fails the test if a retained settlement needs additional verification or sends new writes.
     private sealed class NoNewVerification : IStagedPlanExecutor, IEndpointRunPreparationWorker
     {
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken) =>
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken) =>
             throw new InvalidOperationException("Recovery attempted to replay an already verified two-way job.");
 
         public Task<EndpointPreparationResult> PrepareAsync(EndpointRunPreparationRequest request,

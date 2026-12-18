@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Projects durable job outcomes and progress for the control surface without owning execution.
 public sealed class OrchestratorStatusQueries(
-    IJobStore jobs,
+    IJobReader jobs,
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     IJobPauseController control,

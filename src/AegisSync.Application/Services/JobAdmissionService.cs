@@ -23,7 +23,7 @@ public sealed class JobAdmissionService(
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     ISetupWorkGate gate,
-    IJobStore jobs,
+    IReservationSource jobs,
     EndpointPathNamespaces? endpointPaths = null,
     IFileSystem? fileSystem = null,
     EndpointCoordinatedStagedExecutorOptions? endpointOptions = null,

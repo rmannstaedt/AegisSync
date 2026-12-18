@@ -588,12 +588,11 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.False(File.Exists(destination));
     }
 
-    private sealed class DeferredProbe : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class DeferredProbe : IStagedPlanExecutor
     {
-        public int Attempts { get; private set; }
-        public Task ExecuteAsync(JobHandle job, string root, CancellationToken ct) =>
-            throw new InvalidOperationException("The saved proof is required.");
+        public bool NeedsCopyBatchDelivery(string runId) => false;
 
+        public int Attempts { get; private set; }
         public Task ExecuteAsync(JobHandle job, string root, EndpointExecutionDispatchPreconditions proof, CancellationToken ct)
         {
             Attempts++;

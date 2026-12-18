@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace AegisSync.Infrastructure;
 
 // Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
-public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IReviewHistoryStore
+public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IReviewHistoryStore
 {
     internal const string UnpublishedJobsDirectory = ".aegissync-unpublished-jobs";
     private const string SupportedJobSchemaVersion = "2";
@@ -24,7 +24,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
     private readonly IClock _clock;
     private readonly JobOwner _owner;
     private readonly bool _underAdmissionGate;
-    public IJobStore ReservationProbe => new FileSystemJobStore(_root, _clock, _owner, true);
+    public IReservationInventory ReservationProbe => new FileSystemJobStore(_root, _clock, _owner, true);
 
     private FileSystemJobStore(string root, IClock clock, JobOwner owner, bool underAdmissionGate)
         : this(root, clock, owner) => _underAdmissionGate = underAdmissionGate;

@@ -17,7 +17,7 @@ public sealed class DeepVerificationDetailsRequestedEventArgs : EventArgs
 // shown as history for the selected definition.
 public partial class JobsListViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IJobsClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Action<string>? _diagnosticsLog;
     private int _selectionLoadVersion;
@@ -65,7 +65,7 @@ public partial class JobsListViewModel : ObservableObject
     public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
 
     public JobsListViewModel(
-        IOrchestratorControlClient client,
+        IJobsClient client,
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
         IFolderPicker? folderPicker = null,

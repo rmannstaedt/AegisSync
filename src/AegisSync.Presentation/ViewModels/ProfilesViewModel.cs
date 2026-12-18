@@ -4,7 +4,7 @@ namespace AegisSync.Presentation;
 // ProfileEditorViewModel handles create / edit / save.
 public partial class ProfilesViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IProfileClient _client;
 
     public ObservableCollection<ProfileSummaryDto> Profiles { get; } = [];
 
@@ -23,7 +23,7 @@ public partial class ProfilesViewModel : ObservableObject
     public ProfileEditorViewModel Editor { get; }
 
     public ProfilesViewModel(
-        IOrchestratorControlClient client,
+        IProfileClient client,
         ProfileEditorViewModel editor,
         WizardTasksViewModel? wizardTasks = null)
     {

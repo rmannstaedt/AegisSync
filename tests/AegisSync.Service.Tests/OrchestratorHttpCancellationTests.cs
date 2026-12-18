@@ -24,7 +24,7 @@ public sealed class OrchestratorHttpCancellationTests
     }
 
     // Signals cancellation from events job store work to exercise interrupted execution.
-    private sealed class CancellingEventsJobStore : IJobStore
+    private sealed class CancellingEventsJobStore : IJobReader
     {
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,

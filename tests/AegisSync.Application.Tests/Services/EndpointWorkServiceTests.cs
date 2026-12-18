@@ -3914,6 +3914,22 @@ public sealed class EndpointWorkServiceTests
 
         public bool? InterruptPreservation { get; set; }
 
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, EndpointMirrorIntent>
+            _mirror = new(StringComparer.OrdinalIgnoreCase);
+
+        public Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _mirror[path] = intent;
+            return Task.CompletedTask;
+        }
+
+        public Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(_mirror.GetValueOrDefault(path));
+        }
+
         public Task WriteItemStateAsync(
             EndpointWorkItemState state,
             string path,
@@ -4049,7 +4065,6 @@ public sealed class EndpointWorkServiceTests
     // Provides a controllable endpoint work trust service so the test can exercise its caller in isolation.
     private sealed class FakeEndpointWorkTrustService : IEndpointWorkTrustService
     {
-        public bool RequiresAuthorization => true;
 
         public EndpointWorkRequest Sign(EndpointWorkRequest request) => request with
         {

@@ -416,7 +416,6 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         Assert.True(executor.DispatchPreconditions.DestinationSpaceProofSatisfied);
         Assert.True(executor.DispatchPreconditions.PlanSafetyProofSatisfied);
         Assert.Contains("run-endpoint-proof", executor.DispatchPreconditions.ProofId);
-        Assert.False(executor.CalledWithoutProof);
     }
 
     [Fact]
@@ -760,12 +759,14 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies finalizing executor state for orchestrator plan submission service.
     private sealed class FinalizingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public string? EndpointRootArgument { get; private set; }
 
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             EndpointRootArgument = endpointJobsFolder;
             foreach (var action in job.Plan.Actions)
@@ -786,20 +787,24 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies user cancel executor state for orchestrator plan submission service.
     private sealed class UserCancelExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
     // Supplies timed finalizing executor state for orchestrator plan submission service.
     private sealed class TimedFinalizingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             for (var i = 0; i < job.Plan.Actions.Count; i++)
             {
@@ -849,24 +854,29 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
-    // Makes executor calls fail to detect unexpected use or exercise the failure boundary.
+    // A row failed before the executor threw. Keep its failure distinct from a lost dispatch reply.
     private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
+        public async Task ExecuteAsync(
+            JobHandle job, string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
+        {
+            foreach (var action in job.Plan.Actions)
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId, Timestamp = Now, FromState = ActionState.Approved,
+                    ToState = ActionState.Failed, Message = message
+                }, cancellationToken);
             throw new InvalidOperationException(message);
+        }
     }
 
     // Makes preconditioned executor calls fail to detect unexpected use or exercise the failure boundary.
-    private sealed class ThrowingPreconditionedExecutor(string message) : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class ThrowingPreconditionedExecutor(string message) : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Expected dispatch preconditions.");
+        public bool NeedsCopyBatchDelivery(string runId) => false;
 
         public Task ExecuteAsync(
             JobHandle job,
@@ -877,13 +887,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Supplies still running preconditioned executor state for orchestrator plan submission service.
-    private sealed class StillRunningPreconditionedExecutor : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class StillRunningPreconditionedExecutor : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Expected dispatch preconditions.");
+        public bool NeedsCopyBatchDelivery(string runId) => false;
 
         public Task ExecuteAsync(
             JobHandle job,
@@ -894,8 +900,10 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Supplies proof recording executor state for orchestrator plan submission service.
-    private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class ProofRecordingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         private readonly List<string>? _operations;
 
         public ProofRecordingExecutor(List<string>? operations = null)
@@ -904,17 +912,6 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
 
         public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
-        public bool CalledWithoutProof { get; private set; }
-
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
-        {
-            _operations?.Add("execute-without-proof");
-            CalledWithoutProof = true;
-            return Task.CompletedTask;
-        }
 
         public async Task ExecuteAsync(
             JobHandle job,
@@ -942,10 +939,12 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies safety skipped executor state for orchestrator plan submission service.
     private sealed class SafetySkippedExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             await job.EventLog.AppendAsync(new ActionEvent
             {
@@ -961,10 +960,12 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies partially finalizing cancel executor state for orchestrator plan submission service.
     private sealed class PartiallyFinalizingCancelExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             await job.EventLog.AppendAsync(new ActionEvent
             {
@@ -1028,8 +1029,15 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Provides a controllable job store so the test can exercise its caller in isolation.
-    private sealed class FakeJobStore : IJobStore
+    private sealed class FakeJobStore : IJobSubmissionStore, IReservationInventory
     {
+        public IReservationInventory ReservationProbe => this;
+
+        public async Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
+            (await LoadJobAsync(runId, cancellationToken)).Metadata;
+
+        public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
+            ListNonTerminalJobsAsync(cancellationToken);
         private readonly List<string>? _operations;
 
         public FakeJobStore(List<string>? operations = null)
@@ -1153,8 +1161,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default)
+            Guid? revision, CancellationToken cancellationToken)
         {
+            Assert.Equal(CreatedJob!.Metadata.PendingCompletion?.Revision, revision);
             WrittenStates.AddRange(states);
             return Task.CompletedTask;
         }

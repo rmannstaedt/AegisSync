@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Endpoint-local journal for the gap between a verified rename and its published outcome.
 internal sealed class EndpointFinalization(
-    IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts, EndpointPayloadAccess payload)
+    IFileSystem fileSystem, IHashCalculator hashes, IFinalizationIntentStore artifacts, EndpointPayloadAccess payload)
 {
     private const int IntentVersion = 2;
 
