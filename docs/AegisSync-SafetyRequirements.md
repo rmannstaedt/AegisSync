@@ -230,6 +230,10 @@ when scheduling exists.
 
 Unknown or invalid safety-affecting artifact values must be rejected rather than silently defaulted.
 
+A completion revision identifies one reviewed plan, terminal action snapshot and decision.
+Recovery must check the same evidence before republishing that revision. Disputed evidence
+must never authorize a new transfer, a baseline advance or an inferred deletion.
+
 ### SR-JOB-008 - Failed submission claims are durable and inactive
 
 Failed orchestrator submit claims must move to durable failed-submission evidence instead of

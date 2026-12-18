@@ -198,7 +198,9 @@ a same-volume retained path for the displaced file until completion is recorded.
 Ctrl+C ends the file operation and publishes a `Cancelled` diagnostic outcome with both final
 reports. Wait for exit code `130`. Staged bytes are scoped to the run. After an abrupt process
 exit, the next valid `execute` using the same diagnostic root settles abandoned records whose writers
-have exited. It recovers an already recorded completion revision and otherwise records cancellation.
+have exited. It republishes a pending revision only when the plan, terminal rows and recorded
+decision still match. Damaged evidence stays on disk and the diagnostic run receives a new
+`Unverified` revision. With no pending completion it records cancellation.
 Review a fresh plan before rerunning interrupted work.
 
 ## `report`

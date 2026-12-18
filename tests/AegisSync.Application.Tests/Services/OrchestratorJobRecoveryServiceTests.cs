@@ -174,6 +174,70 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Theory]
+    [InlineData("intent", "intact")]
+    [InlineData("state", "intact")]
+    [InlineData("report.md", "intact")]
+    [InlineData("report.json", "intact")]
+    [InlineData("metadata", "intact")]
+    [InlineData("intent", "truncated")]
+    [InlineData("state", "truncated")]
+    [InlineData("report.md", "plan")]
+    [InlineData("report.json", "generation")]
+    [InlineData("metadata", "verdict")]
+    [InlineData("metadata", "time")]
+    [InlineData("report.json", "changed-row")]
+    public async Task PublicationRetryRequiresTheSameEvidence(string fault, string damage)
+    {
+        var store = new InMemoryJobStore { InterruptAt = fault };
+        var job = await store.SeedJobAsync("publish", JobStatus.Running, "act-0001", "act-0002");
+        var first = await BuildRecovery(store, new RecordingInnerExecutor()).RecoverAsync(Jobs);
+        Assert.Equal(RecoveryOutcome.Running, Assert.Single(first.Jobs).Outcome);
+        var pending = Assert.IsType<JobCompletion>((await store.LoadJobAsync(job.RunId)).Metadata.PendingCompletion);
+        Assert.Equal(JobStatus.Completed, pending.Status);
+
+        var events = Assert.IsType<FakeActionEventLog>(job.EventLog).Events;
+        if (damage == "truncated")
+            events.RemoveAt(events.Count - 1);
+        if (damage == "changed-row")
+            events[^1] = events[^1] with { Message = "substitute evidence" };
+        if (damage == "plan")
+            store.SubstitutePlan(job.RunId, job.Plan with { LeftRoot = @"C:\substitute" });
+        var altered = damage switch
+        {
+            "verdict" => pending with { Status = JobStatus.Cancelled },
+            "generation" => pending with { BaselineGeneration = Guid.NewGuid().ToString("N") },
+            "time" => pending with { RecordedAt = pending.RecordedAt.AddHours(1) },
+            _ => pending
+        };
+        if (altered != pending)
+            await store.WriteCompletionAsync(job, altered, null, TestContext.Current.CancellationToken);
+
+        var executor = new RecordingInnerExecutor();
+        var result = await BuildRecovery(store, executor).CompleteDeferredJobsAsync([job.RunId], [Jobs]);
+        var outcome = Assert.Single(result.Jobs);
+        Assert.False(executor.WasInvoked);
+        var current = (await store.LoadJobAsync(job.RunId)).Metadata;
+        Assert.Null(current.PendingCompletion);
+        var expected = damage == "intact" ? JobStatus.Completed : JobStatus.Unverified;
+        Assert.Equal(expected, current.Status);
+        Assert.Equal(damage == "intact" ? RecoveryOutcome.Completed : RecoveryOutcome.Unverified, outcome.Outcome);
+        Assert.Equal(damage == "intact", pending.Revision == current.CompletionRevision);
+        Assert.NotNull(current.CompletionRevision);
+        foreach (var name in new[] { "report.md", "report.json" })
+        {
+            var report = store.SavedReports[name];
+            Assert.Equal(current.CompletionRevision, report.CompletionRevision);
+            Assert.Equal(current.Status, report.TerminalStatus);
+            Assert.Null(report.BaselineGeneration);
+            if (damage == "intact")
+                Assert.Equal(2, report.Summary.Finalized);
+            else
+                Assert.NotEmpty(report.UnverifiedReason!);
+        }
+    }
+
+
+    [Theory]
     [InlineData(JobStatus.Completed)]
     [InlineData(JobStatus.Failed)]
     [InlineData(JobStatus.Cancelled)]
@@ -638,6 +702,34 @@ public sealed class OrchestratorJobRecoveryServiceTests
         private readonly Dictionary<string, List<JobStatus>> _transitions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, string>> _reports = new(StringComparer.OrdinalIgnoreCase);
         public bool FailNextJsonReportWrite { get; set; }
+        public string? InterruptAt { get; set; }
+        public Dictionary<string, RunReport> SavedReports { get; } = [];
+
+        private void Interrupt(string stage)
+        {
+            if (stage != InterruptAt)
+                return;
+            InterruptAt = null;
+            throw new IOException($"Simulated interruption at {stage}.");
+        }
+
+        public void SubstitutePlan(string id, SyncPlan substitute)
+        {
+            var stored = _jobs[id];
+            _jobs[id] = new JobHandle
+            {
+                RunId = id, JobFolder = stored.JobFolder, Plan = substitute,
+                Metadata = stored.Metadata, EventLog = stored.EventLog
+            };
+        }
+
+        public Task WriteReportAsync(JobHandle job, string name, RunReport report, IRunReportWriter writer,
+            CancellationToken cancellationToken)
+        {
+            Interrupt(name);
+            SavedReports[name] = report;
+            return WriteReportAsync(job, name, writer.Render(report), cancellationToken);
+        }
 
         public Task<JobHandle> SeedJobAsync(
             string runId,
@@ -736,6 +828,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
         public Task WriteCompletionAsync(
             JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome, CancellationToken cancellationToken)
         {
+            if (publishedOutcome is not null)
+                Interrupt("metadata");
             var stored = _jobs[job.RunId];
             var metadata = publishedOutcome is null
                 ? stored.Metadata with { PendingCompletion = completion }
@@ -753,6 +847,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
                 EventLog = stored.EventLog,
                 Metadata = metadata
             };
+            if (publishedOutcome is null)
+                Interrupt("intent");
             return publishedOutcome is null ? Task.CompletedTask : UpdateStatusAsync(job, completion.Status, cancellationToken);
         }
 
@@ -799,8 +895,11 @@ public sealed class OrchestratorJobRecoveryServiceTests
             return Task.CompletedTask;
         }
 
-        public Task WriteCurrentStateAsync(JobHandle job, IReadOnlyList<ActionCurrentState> states, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task WriteCurrentStateAsync(JobHandle job, IReadOnlyList<ActionCurrentState> states, CancellationToken cancellationToken = default)
+        {
+            Interrupt("state");
+            return Task.CompletedTask;
+        }
 
         public Task WriteReportAsync(JobHandle job, string reportFileName, string content, CancellationToken cancellationToken = default)
         {

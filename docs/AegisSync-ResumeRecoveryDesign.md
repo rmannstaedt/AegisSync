@@ -250,6 +250,23 @@ Recovery retries the pending revision if a report write fails. This runs with th
 One pass over the action journal builds the current state and timing observations for the completion
 snapshot. The job store streams both formats through temporary files for that same revision.
 
+The pending record carries two versioned SHA-256 values over structured data. The snapshot
+revision covers the run, reviewed plan, terminal rows, transfer evidence, topology and totals.
+The decision binds that snapshot to the completion revision, time, verdict, explanation,
+superseded revision and any baseline generation. This work reads no synchronized file content.
+The staged settlement identifies the snapshot. The published generation and job metadata
+share the decision, completion revision and totals with the reports.
+
+Recovery replays publication only after confirming that the writers have stopped. It
+reconstructs the terminal rows, checks the binding and rechecks the required endpoint proof.
+It preserves the original journal, including a damaged tail. A missing, altered or unverifiable
+binding yields a separate diagnostic revision and retains the original intent. A retry of that
+diagnostic publication must also match its evidence. Each replacement references the first
+disputed decision and must replace the exact pending record that the writer read. Progress
+repair preserves the journal after terminal publication. A transient read or write failure keeps
+the job pending. Missing dispatch evidence continues to hold reservations when the original
+writers cannot be identified. No recovery of a pending report starts a transfer or root probe.
+
 Routine reconciliation of a verified copy records **Copied and verified.** Startup marks an
 interrupted running job in its metadata. An endpoint that requeues a claimed copy batch at
 startup records its operation and run IDs in `working/<operationId>.endpoint-recovered-claim.json`.
@@ -435,8 +452,9 @@ a new wait. Missing or incomplete endpoint assignments cannot establish cessatio
 
 A submission rejected before dispatch records `rejectedBeforeDispatch` at job creation.
 Only that explicit marker on a Created job with no dispatch proof permits publication of
-a pending failure without assignments. A missing marker or a pending baseline publication
-keeps the normal assignment checks in force.
+a pending failure without assignments. If its evidence is disputed, the diagnostic revision
+must identify that retained failure. A missing marker, a broken link or a pending baseline
+publication keeps the normal assignment checks in force.
 
 If publication of a two-way generation preceded a disputed completion, preserve the
 generation and its predecessors. Verify physical root continuity and the settling run

@@ -484,8 +484,10 @@ public sealed class OrchestratorDeferredCompletionTests
         public string Render(RunReport report) => throw new IOException("Report publication interrupted.");
     }
 
-    [Fact]
-    public async Task RejectedSubmissionFinishesAfterReportInterruption()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectedSubmissionFinishesAfterReportInterruption(bool secondInterruption)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var ct = limit.Token;
@@ -526,10 +528,43 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Equal(RecoveryOutcome.Running, held.Outcome);
         Assert.Single(await host.JobStore.InspectActiveJobsAsync(ct));
         await File.WriteAllTextAsync(metadataPath, saved, ct);
+        if (secondInterruption)
+        {
+            var journal = Path.Combine(host.JobsRoot, run, "action-events.jsonl");
+            var savedJournal = await File.ReadAllTextAsync(journal, ct);
+            await File.AppendAllTextAsync(journal, "{", ct);
+            var interrupted = new OrchestratorJobRecoveryService(host.JobStore, probe, host.Reconciliation, clock,
+                new ReportBuilder(clock), new MarkdownReportWriter(), new InterruptedReport());
+            await interrupted.RecoverAsync("", host.EndpointJobRoots.Values.ToArray(), ct);
+            var stale = await host.JobStore.LoadJobAsync(run, ct);
+            var pending = stale.Metadata;
+            Assert.Equal(JobStatus.Failed, pending.DisputedCompletion?.Status);
+            Assert.Equal(JobStatus.Unverified, pending.PendingCompletion?.Status);
+            Assert.Equal(pending.DisputedCompletion!.Revision, pending.PendingCompletion!.SupersedesRevision);
+            var linked = await File.ReadAllTextAsync(metadataPath, ct);
+            var unlinked = System.Text.Json.Nodes.JsonNode.Parse(linked)!.AsObject();
+            Assert.True(unlinked.Remove("disputedCompletion"));
+            await File.WriteAllTextAsync(metadataPath, unlinked.ToJsonString(), ct);
+            var unknown = Assert.Single((await recovery.RecoverAsync("", host.EndpointJobRoots.Values.ToArray(), ct)).Jobs);
+            Assert.Equal(RecoveryOutcome.Running, unknown.Outcome);
+            await File.WriteAllTextAsync(metadataPath, linked, ct);
+
+            // A restored journal changes the diagnostic snapshot. Interrupt publication
+            // a second time and require the new diagnostic to retain the original rejection.
+            await File.WriteAllTextAsync(journal, savedJournal, ct);
+            await interrupted.RecoverAsync("", host.EndpointJobRoots.Values.ToArray(), ct);
+            var replacement = await host.JobStore.ReadMetadataAsync(run, ct);
+            Assert.Equal(pending.DisputedCompletion, replacement.DisputedCompletion);
+            Assert.Equal(JobStatus.Unverified, replacement.PendingCompletion?.Status);
+            Assert.NotEqual(pending.PendingCompletion.Revision, replacement.PendingCompletion!.Revision);
+            Assert.Equal(pending.DisputedCompletion.Revision, replacement.PendingCompletion.SupersedesRevision);
+            await Assert.ThrowsAsync<InvalidDataException>(() => host.JobStore.WriteCompletionAsync(stale,
+                pending.PendingCompletion with { Revision = Guid.NewGuid() }, null, ct));
+        }
         var result = Assert.Single((await recovery.RecoverAsync("", host.EndpointJobRoots.Values.ToArray(), ct)).Jobs);
-        Assert.Equal(RecoveryOutcome.ExecuteFailed, result.Outcome);
+        Assert.Equal(secondInterruption ? RecoveryOutcome.Unverified : RecoveryOutcome.ExecuteFailed, result.Outcome);
         var finished = await host.JobStore.ReadMetadataAsync(run, ct);
-        Assert.Equal(JobStatus.Failed, finished.Status);
+        Assert.Equal(secondInterruption ? JobStatus.Unverified : JobStatus.Failed, finished.Status);
         Assert.Null(finished.PendingCompletion);
         Assert.Empty(await host.JobStore.InspectActiveJobsAsync(ct));
         Assert.Equal(0, probe.Attempts);

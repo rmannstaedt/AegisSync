@@ -33,7 +33,11 @@ public sealed class TwoWayRunVerification(
     }
 
     public async Task<string> StageVerifiedSettlementAsync(JobHandle job, RunReport report, CancellationToken ct,
-        EndpointPublicationGuard? publication = null)
+        EndpointPublicationGuard? publication = null) =>
+        await StageVerifiedSettlementAsync(job, report, CompletionEvidence.Snapshot(job, report, ct), ct, publication);
+
+    internal async Task<string> StageVerifiedSettlementAsync(JobHandle job, RunReport report, string evidence,
+        CancellationToken ct, EndpointPublicationGuard? publication)
     {
         TwoWayBaselineBuilder.RequireVerifiedResults(job, report, ct);
         var generation = PlanRevision.GroupChildRunId(job.RunId, index: 0);
@@ -43,7 +47,7 @@ public sealed class TwoWayRunVerification(
             throw new InvalidDataException("The baseline changed before verified settlement. Select Refresh in Review.");
         if (await store.FindSettlementAsync(generation, ct) is { } saved)
         {
-            CheckSettlementIdentity(job, generation, captured, saved);
+            CheckSettlementIdentity(job, generation, captured, saved, evidence);
             return generation;
         }
 
@@ -52,22 +56,34 @@ public sealed class TwoWayRunVerification(
         captured = await BindCreatedRootsAsync(job, captured, ct);
         var roots = await ObserveRootsAsync(job, captured, settling: true, publication, ct);
         var settled = TwoWayBaselineBuilder.Build(captured, job.Plan, report, generation, roots[0], roots[1], ct);
+        settled = settled with { Metadata = settled.Metadata with { SnapshotRevision = evidence, RequiresFreshChoices = false } };
         await store.SaveSettlementAsync(settled, ct);
         return generation;
     }
 
-    public async Task PublishSettlementAsync(JobHandle job, string generation, CancellationToken ct)
+    internal async Task PublishSettlementAsync(JobHandle job, JobCompletion intent, CancellationToken ct)
     {
+        if (intent.Status != JobStatus.Completed || intent.BaselineGeneration is not { } generation ||
+            intent.SnapshotRevision is not { } evidence || intent.Summary is null || intent.EvidenceRevision is null ||
+            job.Plan.TwoWayReview is null)
+            throw new InvalidDataException("A verified settlement requires the original completion evidence.");
         var captured = await store.ReadReviewAsync(job.Plan.TwoWayReview!.SnapshotId, ct);
         var settled = await store.FindSettlementAsync(generation, ct)
             ?? throw new InvalidDataException("The verified settlement evidence is missing.");
-        CheckSettlementIdentity(job, generation, captured, settled);
-        await store.PublishAsync(settled, ct);
+        CheckSettlementIdentity(job, generation, captured, settled, evidence);
+        var published = settled.Metadata with
+        {
+            CompletionRevision = intent.Revision, CompletionSummary = intent.Summary,
+            SettlementEvidence = intent.EvidenceRevision
+        };
+        await store.PublishAsync(settled with { Metadata = published }, ct);
     }
 
-    private static void CheckSettlementIdentity(JobHandle job, string id, TwoWaySnapshot captured, TwoWaySnapshot settled)
+    private static void CheckSettlementIdentity(JobHandle job, string id, TwoWaySnapshot captured,
+        TwoWaySnapshot settled, string evidence)
     {
-        if (settled.Metadata.Id != id || settled.Metadata.SettlementRunId != job.RunId ||
+        if (id != PlanRevision.GroupChildRunId(job.RunId, 0) || settled.Metadata.SnapshotRevision != evidence ||
+            settled.Metadata.Id != id || settled.Metadata.SettlementRunId != job.RunId ||
             settled.Metadata.Binding != captured.Metadata.Binding ||
             settled.Metadata.PreviousGeneration != captured.Metadata.PreviousGeneration ||
             settled.Metadata.CompareMode != captured.Metadata.CompareMode ||

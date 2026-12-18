@@ -963,6 +963,10 @@ public sealed class TwoWayServiceTests
     [InlineData("intact")]
     [InlineData("truncated")]
     [InlineData("missing-root")]
+    [InlineData("malformed")]
+    [InlineData("missing")]
+    [InlineData("damaged-settlement")]
+    [InlineData("tail")]
     public async Task PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart(string journal)
     {
         using var limit = Deadline();
@@ -999,6 +1003,20 @@ public sealed class TwoWayServiceTests
         Assert.True(File.Exists(log));
         if (journal is "truncated" or "missing-root")
             await File.WriteAllTextAsync(log, "", ct);
+        if (journal == "malformed")
+            await File.WriteAllTextAsync(log, "broken\ninvalid\n", ct);
+        if (journal == "missing")
+            File.Delete(log);
+        if (journal == "tail")
+            await File.AppendAllTextAsync(log, "{", ct);
+        if (journal == "damaged-settlement")
+        {
+            var descriptor = Directory.GetFiles(retained.Root, "snapshot.json", SearchOption.AllDirectories)
+                .Single(path => path.Contains(Path.Combine("settlements", original.BaselineGeneration!)));
+            var document = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(descriptor, ct))!;
+            document["metadata"]!["settlementRunId"] = "different-run";
+            await File.WriteAllTextAsync(descriptor, document.ToJsonString(), ct);
+        }
         var intact = journal == "intact";
         var expected = intact ? JobStatus.Completed : JobStatus.Unverified;
         await using (var recoveryHost = await OrchestratorHttpHostFixture.StartAsync(retainedState: retained))
@@ -1028,6 +1046,43 @@ public sealed class TwoWayServiceTests
             Assert.Equal(metadata.CompletionRevision, report.CompletionRevision);
             Assert.Equal(expected, report.TerminalStatus);
             Assert.Equal(intact ? original.BaselineGeneration : null, report.BaselineGeneration);
+            Assert.Equal(report.Summary, metadata.CompletionSummary);
+            var job = await recoveryHost.JobStore.LoadJobAsync(run, ct);
+            var markdown = await File.ReadAllTextAsync(Path.Combine(job.JobFolder, "reports", "report.md"), ct);
+            Assert.Contains($"`{report.CompletionRevision}`", markdown);
+            Assert.Contains($"Planned: {report.Summary.Planned}", markdown);
+            Assert.Contains($"Finalized: {report.Summary.Finalized}", markdown);
+            Assert.Contains($"Skipped: {report.Summary.Skipped}", markdown);
+            Assert.Contains($"Failed: {report.Summary.Failed}", markdown);
+            Assert.Contains($"Verification failed: {report.Summary.VerificationFailed}", markdown);
+            using var state = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(job.JobFolder, "current-state.json"), ct));
+            Assert.Equal(report.CompletionRevision, state.RootElement.GetProperty("completionRevision").GetGuid());
+            Assert.Equal(report.Actions.Count, state.RootElement.GetProperty("actions").GetArrayLength());
+            if (intact)
+            {
+                var store = new FileTwoWayBaselineStore(recoveryHost.JobsRoot);
+                var staged = Assert.IsType<TwoWaySnapshot>(await store.FindSettlementAsync(original.BaselineGeneration!, ct));
+                var current = Assert.IsType<TwoWaySnapshot>(await store.ReadCurrentAsync(staged.Metadata.Binding, ct));
+                Assert.Equal(original.SnapshotRevision, staged.Metadata.SnapshotRevision);
+                Assert.NotEmpty(original.EvidenceRevision!);
+                Assert.Equal(original.EvidenceRevision, current.Metadata.SettlementEvidence);
+                Assert.Equal(metadata.SettlementEvidence, current.Metadata.SettlementEvidence);
+                Assert.Equal(report.CompletionRevision, current.Metadata.CompletionRevision);
+                Assert.Equal(report.Summary, current.Metadata.CompletionSummary);
+            }
+            if (journal == "tail")
+            {
+                Assert.EndsWith("{", await File.ReadAllTextAsync(log, ct));
+                var beforeRepair = await File.ReadAllBytesAsync(log, ct);
+                File.Delete(Path.Combine(job.JobFolder, "progress.json"));
+                Assert.Null(await recoveryHost.JobStore.ReadProgressAsync(run, ct));
+                Assert.Equal(JobStatus.Unverified, (await returning.GetJobAsync(run, ct))?.Status);
+                while (await recoveryHost.JobStore.ReadProgressAsync(run, ct) is null)
+                    await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+                Assert.Equal(beforeRepair, await File.ReadAllBytesAsync(log, ct));
+            }
+            if (journal == "missing")
+                Assert.False(File.Exists(log));
             Assert.Contains(original.BaselineGeneration!, await File.ReadAllTextAsync(pointer, ct));
         }
 

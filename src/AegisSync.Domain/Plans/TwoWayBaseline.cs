@@ -50,6 +50,10 @@ public sealed record TwoWaySnapshotMetadata(
     public bool SelectiveComparison { get; init; }
     public ReviewComparisonRules ComparisonRules { get; init; }
     public bool RequiresFreshChoices { get; init; }
+    public string? SnapshotRevision { get; init; }
+    public string? SettlementEvidence { get; init; }
+    public Guid? CompletionRevision { get; init; }
+    public RunReportSummary? CompletionSummary { get; init; }
 }
 
 // The operator's resolution of a difference in the two-way inventory.

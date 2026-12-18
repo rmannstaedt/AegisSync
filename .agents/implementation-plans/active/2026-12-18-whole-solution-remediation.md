@@ -65,7 +65,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | Stage | Original findings | Additional regression | Scope |
 | --- | --- | --- | --- |
 | 1 | H1 closed | R2 closed | Active writers and failure disposition |
-| 2 | H2 | | Consistent transfer evidence |
+| 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 | | Stable completion and replay |
 | 4 | H10 | | History safe for deletion decisions |
 | 5 | M3, M4 | R1 | Waits and truthful status |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 1 accepted, Stage 2 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 2 accepted, Stage 3 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -109,7 +109,7 @@ The implementing agent collects outstanding material decisions before implementa
 
 ### Stage 2 — Require one transfer acceptance rule
 
-**In progress · Contract and verification · H2 · Decision D1.** Put semantic validation in Application's `EndpointCompletionEvidence`. Bind operation, action, side, translated paths, stage, size, algorithm and canonical SHA-256 to the approved digest or corresponding source proof. Let Infrastructure and endpoint stores supply typed observations. Use the same rule in live mapping, `EndpointItemEvidence`, reconciliation, executor and `TwoWayBaselineBuilder`.
+**Accepted · Contract and verification · H2 · Decision D1.** Put semantic validation in Application's `EndpointCompletionEvidence`. Bind operation, action, side, translated paths, stage, size, algorithm and canonical SHA-256 to the approved digest or corresponding source proof. Let Infrastructure and endpoint stores supply typed observations. Use the same rule in live mapping, `EndpointItemEvidence`, reconciliation, executor and `TwoWayBaselineBuilder`.
 
 Use a common fixture suite for Fast and Deep, both directions, item fallback, signed results, restart and baseline construction. Change one field at a time, including equal short digests, unequal valid digests, wrong route, missing proof and valid namespace translation. Require identical outcomes across readers, no premature success and unchanged scan/hash counters. Verify both D1 labels in Jobs before and after restart, including an offline endpoint. Update business rules, UI, artifact and recovery contracts.
 
@@ -117,7 +117,9 @@ Use a controlled clock to test immediately before, exactly at and after the conf
 
 ### Stage 3 — Bind completion to immutable evidence
 
-**Pending · Persistence and recovery · H3 · Decision D1.** In `JobCompletionService`, `JobMetadata`, `FileSystemJobStore`, `JsonlActionEventLog` and `ReportBuilder`, bind the pending revision to the reviewed plan, terminal action snapshot or verified journal prefix, verdict and any settled generation. Validate the entire binding on retry. Only replay publication. Keep diagnostic uncertainty visible and preserve valid partial cancellation reports.
+**In progress · Persistence and recovery · H3 · Decision D1.** In `JobCompletionService`, `JobMetadata`, `FileSystemJobStore`, `JsonlActionEventLog` and `ReportBuilder`, bind the pending revision to the reviewed plan, terminal action snapshot or verified journal prefix, verdict and any settled generation. Validate the entire binding on retry. Only replay publication. Keep diagnostic uncertainty visible and preserve valid partial cancellation reports.
+
+Service regressions: TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart TwoWayServiceTests.ExpiredTwoWayRecoveryOnlyUsesExistingSettlement TwoWayServiceTests.SettlementCannotPublishWhileTheEndpointStillOwnsItsProbe TwoWayServiceTests.RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun OrchestratorDeferredCompletionTests.QueuedWorkWaitsButStoppedWritersWithBadProofFinishUnverified OrchestratorHttpContractTests.PublishedMarkdown_StreamsOnLocalControlChannelAndRejectsAnUnpublishedOrStaleFile OrchestratorDeferredCompletionTests.RejectedSubmissionFinishesAfterReportInterruption TwoWayServiceTests.ScanEfficiency_TwoWayPreparationAndRootOnlySettlement OrchestratorDeferredCompletionTests.DesktopDisconnectedFor160HoursSeesSuccessAfter122HourUninterruptedRun OrchestratorDeferredCompletionTests.DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile OrchestratorDeferredCompletionTests.DestinationMismatchRetainsBothDigestsAndPayloadInPublishedReports
 
 Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry intact, with a shortened journal, a valid substitute plan reusing action IDs, and a different baseline generation. Require the exact same revision and counts in metadata, both reports and the published generation on intact retry. Block mismatches without transfer or rollback of a published generation. Update ResumeRecoveryDesign and persistence rules.
 
@@ -251,6 +253,35 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 3 re-review `a9d9cea2ec1449fbac5e1e0d7f2d4694` passed 1,459 tests with
+  15 opt-in skips. Reproduced journal truncation during terminal progress repair and a
+  broken link to the original rejection when the journal changed between interrupted
+  diagnostic attempts. Restrict tail repair to appendable jobs and keep the first decision
+  linked while checking the exact latest record on replacement. Solution build and nine
+  restart cases passed. The two rejection cases passed again with a stale writer check.
+
+* 2026-12-18 · Stage 3 focused gate `44da58d4e9cd4f0096a04e9ebdec6998` passed 1,456 tests
+  with 15 opt-in skips. The 40 selected Service tests took 35 seconds versus 120 seconds
+  for Stage 2's full Service run. Separately verified report streaming at 10k, 100k and 500k
+  rows with one journal pass each. Reproduced both independent findings. CLI writer acquisition
+  now preserves pending journals, and recovery recognizes a diagnostic revision linked to a
+  rejected submission after another interruption. Missing marker and missing original both
+  hold admission. Settlement lookup now distinguishes absence from access failure. All ten
+  CLI execute cases and both rejection cases passed. Updated the CLI and recovery references.
+
+* 2026-12-18 · Stage 3 reproduced seven Application failures at the intent, current state,
+  Markdown, JSON and metadata boundaries and four Service failures after baseline publication.
+  A changed terminal row, time, verdict or plan could reuse the original revision. Missing and
+  damaged journals or settlements could stall recovery or let it publish success. Application
+  now binds the plan and terminal projection to one decision. Infrastructure preserves the
+  journal and original disputed intent, and publishes matching totals and revision identifiers.
+  The new restart tests inspect both reports, current state, metadata, the generation and
+  subsequent Review. No recovery transfer or repeat root probe. Build clean, 67 Application,
+  22 baseline and 36 targeted Service tests passed. See the recovery design and SR-JOB-007.
+
+* 2026-12-18 · Stage 2 accepted in local commit `baba8372`, gate `09526f87df364e0e8ceade885b00fadc`. H2 closed. Release build and all 8 suites passed, 1,673 tests and 15 opt-in skips. Separate desktop check passed 42/42. The focused reviewer confirmed the durable rejection marker and fresh choices after disputed settlement. It suggested optional nested folder coverage and a named predicate if recovery grows. Accepted tree `27610bd5bbdd94dc7a17a1516a093cd5cbb2b675`.
+* 2026-12-18 · Stage 3 preflight `4bf2acece1534b59ab04e52acd28d1f5`. Application owns binding the saved decision to its reviewed plan, terminal rows and generation. FileSystemJobStore owns atomic publication. Jobs and the next Review must observe a consistent decision without replaying writes.
 
 * 2026-12-18 · Stage 2 gate `f382a3e656304a53955e58a027b2212c` passed 1,671 tests with
   15 opt-in skips. Reproduced both independent findings. Interrupted rejection publication

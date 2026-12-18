@@ -262,11 +262,7 @@ public class OrchestratorJobRecoveryService
         if (job.Metadata.PendingCompletion is { } pending)
         {
             _reconciliation.Observations.Verifying(runId, true);
-            // Only a rejection recorded at creation proves that there were no writers.
-            // A missing dispatch record on its own cannot release reservations.
-            var rejected = job.Metadata is { RejectedBeforeDispatch: true, Status: JobStatus.Created, ExecutionDispatchProof: null }
-                && pending is { Status: JobStatus.Failed, BaselineGeneration: null };
-            if (!rejected && _executor is IEndpointPreconditionedStagedPlanExecutor &&
+            if (!IsRejectedBeforeDispatch(job.Metadata, pending) && _executor is IEndpointPreconditionedStagedPlanExecutor &&
                 (job.Plan.SyncMode == SyncMode.TwoWay || PlanExecutionAdmission.HasDestinationWrites(job.Plan)) &&
                 !TryCreateRecoveryDispatchPreconditions(job, out _, out var pendingProblem))
                 return new RecoveredJob(runId, RecoveryOutcome.Running,
@@ -396,6 +392,21 @@ public class OrchestratorJobRecoveryService
             _ => RecoveryOutcome.Completed
         };
         return new RecoveredJob(job.RunId, outcome, report.UnverifiedReason ?? message);
+    }
+
+    // A diagnostic report can itself be interrupted. Only a recorded rejection and
+    // its bound diagnostic replacement prove there were never endpoint writers.
+    private static bool IsRejectedBeforeDispatch(JobMetadata metadata, JobCompletion pending)
+    {
+        if (!metadata.RejectedBeforeDispatch || metadata.Status != JobStatus.Created ||
+            metadata.ExecutionDispatchProof is not null || pending.BaselineGeneration is not null)
+            return false;
+        if (pending.Status == JobStatus.Failed)
+            return true;
+        return pending.Status == JobStatus.Unverified && pending.SnapshotRevision is { } snapshot &&
+            metadata.DisputedCompletion is { Status: JobStatus.Failed, BaselineGeneration: null } original &&
+            original.Revision == pending.SupersedesRevision &&
+            CompletionEvidence.Bind(pending, snapshot) == pending.EvidenceRevision;
     }
 
     private static bool TryCreateRecoveryDispatchPreconditions(

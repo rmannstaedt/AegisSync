@@ -4,21 +4,21 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 2](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-2--require-one-transfer-acceptance-rule)
+Resume [Stage 3](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-3--bind-completion-to-immutable-evidence)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
-as `02cf92f1` with the H1 and R2 fixes. Inspect EndpointLaunchCoordinator,
-EndpointCessationEvidence, EndpointItemEvidence and their Orchestrator consumers. Preserve the
+as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`. Inspect
+JobCompletionService, ReportBuilder and the two-way settlement and Review consumers. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
 for exact evidence. Ruben chose direct inspection of the entire proposed codebase and Git diff.
 The read-only Windows MXC probe succeeded with the installed desktop CLI. Snapshot.ps1 supplies
 private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. The Stage 1
-receipt is in `artifacts/architecture/runs/1f1892eff0b240af8b0a9c6c5a284326`. Stage 2 must
-unify transfer evidence and handle older inconclusive runs without additional payload reads.
-Commit accepted stages locally through the full pre-commit gate. Do not push.
+receipt is in `artifacts/architecture/runs/1f1892eff0b240af8b0a9c6c5a284326`. The plan records
+later acceptance receipts, affected tests and remaining findings. Preserve read-only recovery
+of a pending publication. Commit accepted stages locally through the pre-commit gate. Do not push.
 
 ### 2026-12-18 · Engineering acceptance
 

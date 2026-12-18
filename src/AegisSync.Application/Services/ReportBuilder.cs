@@ -13,12 +13,7 @@ public sealed class ReportBuilder
     internal async Task<(IReadOnlyList<ActionCurrentState> States, RunReport Report)> BuildSnapshotAsync(
         JobHandle job, CancellationToken cancellationToken, PerformanceObservationBuilder.Accumulator? timing = null)
     {
-        var rows = new Dictionary<string, Row>(job.Plan.Actions.Count, StringComparer.Ordinal);
-        foreach (var action in job.Plan.Actions)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            rows.Add(action.ActionId, new Row());
-        }
+        var rows = EmptyRows(job, cancellationToken);
 
         // The current-state file and both reports must describe the same prefix of the journal.
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
@@ -29,6 +24,26 @@ public sealed class ReportBuilder
             row.Observe(ev);
         }
 
+        return Project(job, rows, cancellationToken);
+    }
+
+    internal (IReadOnlyList<ActionCurrentState> States, RunReport Report) WithoutJournal(JobHandle job, CancellationToken ct) =>
+        Project(job, EmptyRows(job, ct), ct);
+
+    private static Dictionary<string, Row> EmptyRows(JobHandle job, CancellationToken ct)
+    {
+        var rows = new Dictionary<string, Row>(job.Plan.Actions.Count, StringComparer.Ordinal);
+        foreach (var action in job.Plan.Actions)
+        {
+            ct.ThrowIfCancellationRequested();
+            rows.Add(action.ActionId, new Row());
+        }
+        return rows;
+    }
+
+    private (IReadOnlyList<ActionCurrentState> States, RunReport Report) Project(
+        JobHandle job, Dictionary<string, Row> rows, CancellationToken cancellationToken)
+    {
         var states = new List<ActionCurrentState>(rows.Count);
         var entries = new List<ActionReportEntry>(rows.Count);
         foreach (var action in job.Plan.Actions)

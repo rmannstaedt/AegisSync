@@ -13,7 +13,10 @@ public sealed class OneWayReviewHistory(IJobStore jobs, IFileSystem fileSystem)
         {
             var job = await jobs.ReadMetadataAsync(run, ct);
             return job.Status == JobStatus.Completed && job.RunId == run &&
-                job.Owner == JobOwner.Orchestrator && job.PendingCompletion is null;
+                job.Owner == JobOwner.Orchestrator && job.PendingCompletion is null &&
+                job.SettlementEvidence == head.Metadata.SettlementEvidence &&
+                (job.SettlementEvidence is null || job.CompletionRevision == head.Metadata.CompletionRevision &&
+                    job.CompletionSummary == head.Metadata.CompletionSummary);
         }
         catch (Exception ex) when (IsUnavailable(ex)) { return false; }
     }

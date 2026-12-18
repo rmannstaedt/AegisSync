@@ -46,70 +46,55 @@ internal sealed class JobCompletionService(
     {
         if (!await WritersStoppedAsync(job, ct))
             return null;
-        await job.EventLog.FlushAsync(ct);
-        var timing = _performanceObservationBuilder.Begin(job);
-        var (states, report) = await reportBuilder.BuildSnapshotAsync(job, ct, timing);
         var intent = job.Metadata.PendingCompletion;
+        var timing = _performanceObservationBuilder.Begin(job);
+        (IReadOnlyList<ActionCurrentState> states, RunReport report) snapshot;
+        string? dispute = null;
+        try
+        {
+            if (intent is null)
+                await job.EventLog.FlushAsync(ct);
+            snapshot = await reportBuilder.BuildSnapshotAsync(job, ct, timing);
+        }
+        catch (Exception ex) when (intent is not null && ex is InvalidDataException or FileNotFoundException)
+        {
+            // The journal is diagnostic evidence. Leave it intact, with no synthetic transitions.
+            snapshot = reportBuilder.WithoutJournal(job, ct);
+            dispute = $"The pending report cannot be reconstructed. {ex.Message}";
+        }
+        var (states, report) = snapshot;
         if (intent is null && requestedStatus is null && states.Any(state => !ActionStates.IsTerminal(state.State)))
             return null;
 
+        var evidence = CompletionEvidence.Snapshot(job, report, ct);
+        var bindingMatches = intent is not null && intent.Summary == report.Summary &&
+            intent.SnapshotRevision == evidence && CompletionEvidence.Bind(intent, evidence) == intent.EvidenceRevision;
+        if (intent is not null && !bindingMatches)
+            dispute ??= "The plan, terminal action evidence or saved decision differs from the pending report.";
+
         var status = intent?.Status ?? requestedStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
-        var proofFailure = status == JobStatus.Completed ? MissingTransferProof(job, report, ct) : null;
-        if (proofFailure is null && intent?.Status == JobStatus.Completed &&
+        if (status == JobStatus.Completed)
+            dispute ??= MissingTransferProof(job, report, ct);
+        if (dispute is null && intent?.Status == JobStatus.Completed &&
             job.Metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 })
         {
             // Validate the very same snapshot the report will publish. In Fast mode the
             // approved plan alone cannot distinguish two internally consistent digests.
             if (verifyPending is null)
                 throw new EndpointWorkStillRunningException("Pending completion needs endpoint confirmation.");
-            proofFailure = (await verifyPending(states, ct)).DisputedEvidence;
+            dispute = (await verifyPending(states, ct)).DisputedEvidence;
         }
-        if (proofFailure is { } reason)
+        if (dispute is not null)
         {
             status = JobStatus.Unverified;
-            unverifiedReason = reason;
-            if (intent is not null)
-            {
-                intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, UnverifiedReason: reason,
-                    SupersedesRevision: intent.Revision);
-                await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
-            }
+            unverifiedReason = dispute;
+            if (intent is not null && (intent.Status != JobStatus.Unverified || !bindingMatches))
+                intent = await RecordDisputeAsync(job, intent, evidence, report.Summary, dispute, ct);
         }
+        intent = await PreparePublicationAsync(job, report, evidence, intent, status, unverifiedReason, ct);
         if (intent is null)
-        {
-            string? generation = null;
-            string? baselineFailure = null;
-            if (job.Plan.SyncMode == SyncMode.TwoWay && status == JobStatus.Completed)
-            {
-                var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
-                if (control?.CurrentIntent(job.RunId) is { } start && (start.Mode != JobControlMode.Resume || !start.Acknowledged))
-                    return null;
-                try
-                {
-                    generation = await verification.StageVerifiedSettlementAsync(job, report, ct,
-                        new EndpointPublicationGuard(job.Metadata, _clock, control));
-                }
-                catch (InvalidDataException ex)
-                {
-                    status = JobStatus.Failed;
-                    baselineFailure = ex.Message;
-                }
-                if (control?.CurrentIntent(job.RunId) is { } finish && (finish.Mode != JobControlMode.Resume || !finish.Acknowledged))
-                    return null;
-                // Root probes can publish new requests after the first cessation check.
-                // Even a failed probe may still be retiring its request.
-                if (!await WritersStoppedAsync(job, ct))
-                    return null;
-            }
-            intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, generation, baselineFailure, unverifiedReason);
-            await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
-        }
+            return null;
 
-        if (intent.BaselineGeneration is { } settled)
-        {
-            var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
-            await verification.PublishSettlementAsync(job, settled, ct);
-        }
         var observations = CompleteTiming(timing, intent.Status);
         report = await AttachPerformanceSummaryAsync(report, observations, ct);
         report = report with
@@ -127,6 +112,70 @@ internal sealed class JobCompletionService(
         await TryRecordPerformanceObservationsAsync(job, intent.Status, observations, CancellationToken.None);
         return report;
     }
+
+    private async Task<JobCompletion?> PreparePublicationAsync(JobHandle job, RunReport report, string evidence,
+        JobCompletion? intent, JobStatus status, string? unverifiedReason, CancellationToken ct)
+    {
+        if (intent is null)
+        {
+            string? generation = null;
+            string? baselineFailure = null;
+            if (job.Plan.SyncMode == SyncMode.TwoWay && status == JobStatus.Completed)
+            {
+                var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
+                if (control?.CurrentIntent(job.RunId) is { } start && (start.Mode != JobControlMode.Resume || !start.Acknowledged))
+                    return null;
+                try
+                {
+                    generation = await verification.StageVerifiedSettlementAsync(job, report, evidence, ct,
+                        new EndpointPublicationGuard(job.Metadata, _clock, control));
+                }
+                catch (InvalidDataException ex)
+                {
+                    status = JobStatus.Failed;
+                    baselineFailure = ex.Message;
+                }
+                if (control?.CurrentIntent(job.RunId) is { } finish && (finish.Mode != JobControlMode.Resume || !finish.Acknowledged))
+                    return null;
+                // Root probes can publish new requests after the first cessation check.
+                // Even a failed probe may still be retiring its request.
+                if (!await WritersStoppedAsync(job, ct))
+                    return null;
+            }
+            intent = new JobCompletion(Guid.NewGuid(), status, _clock.UtcNow, generation, baselineFailure,
+                unverifiedReason, Summary: report.Summary);
+            intent = await RecordIntentAsync(job, intent, evidence, ct);
+        }
+
+        if (intent.BaselineGeneration is not null)
+        {
+            var verification = twoWay ?? throw new InvalidOperationException("The two-way settlement service is unavailable.");
+            try
+            {
+                await verification.PublishSettlementAsync(job, intent, ct);
+            }
+            catch (Exception ex) when (job.Metadata.PendingCompletion == intent &&
+                ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException)
+            {
+                intent = await RecordDisputeAsync(job, intent, evidence, report.Summary,
+                    $"Cannot prove the saved settlement. {ex.Message}", ct);
+            }
+        }
+        return intent;
+    }
+
+    private async Task<JobCompletion> RecordIntentAsync(JobHandle job, JobCompletion intent, string evidence, CancellationToken ct)
+    {
+        intent = intent with { SnapshotRevision = evidence, EvidenceRevision = CompletionEvidence.Bind(intent, evidence) };
+        await jobStore.WriteCompletionAsync(job, intent, publishedOutcome: null, ct);
+        return intent;
+    }
+
+    private Task<JobCompletion> RecordDisputeAsync(JobHandle job, JobCompletion intent, string evidence,
+        RunReportSummary summary, string reason, CancellationToken ct) =>
+        RecordIntentAsync(job, new JobCompletion(Guid.NewGuid(), JobStatus.Unverified, _clock.UtcNow,
+            UnverifiedReason: reason, SupersedesRevision: job.Metadata.DisputedCompletion?.Revision ?? intent.Revision,
+            Summary: summary), evidence, ct);
 
     private static string? MissingTransferProof(JobHandle job, RunReport report, CancellationToken ct)
     {

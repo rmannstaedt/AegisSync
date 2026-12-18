@@ -41,7 +41,7 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
     public async Task<TwoWaySnapshot?> FindSettlementAsync(string id, CancellationToken cancellationToken)
     {
         var path = Path.Combine(_root, "settlements", Id(id));
-        if (!Directory.Exists(path))
+        if (!MaintenanceRecords.Exists(path, directory: true))
             return null;
         return await ReadSnapshotAsync(path, id, cancellationToken);
     }
@@ -70,7 +70,7 @@ public sealed class FileTwoWayBaselineStore(string jobsRoot) : ITwoWayBaselineSt
             var current = await ReadGenerationAsync(pair, currentId, metadata.Binding, cancellationToken);
             if (current.Metadata.SettlementRunId == metadata.SettlementRunId)
             {
-                if (current.Metadata.Id != metadata.Id || current.Metadata.Binding != metadata.Binding)
+                if (current.Metadata != metadata)
                     throw new InvalidDataException("The same run supplied a different baseline settlement.");
                 return;
             }

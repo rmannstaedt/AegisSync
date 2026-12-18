@@ -172,7 +172,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
 
     private static IActionEventLog CreateJournal(string jobFolder, SyncPlan plan, JobMetadata metadata)
     {
-        var journal = new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"));
+        var journal = new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"),
+            requireExisting: metadata.PendingCompletion is not null);
         var executor = metadata.ExecutionDispatchProof?.ExecutorKind;
         return metadata.Owner == JobOwner.Orchestrator
             ? new ProgressTrackingActionEventLog(journal, plan, new ProgressStorage(jobFolder),
@@ -260,7 +261,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
     public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
         EnumerateSummariesAsync(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken);
 
-    public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
+    public async Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var jobFolder = JobFolder(runId);
@@ -280,13 +281,20 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
         {
-            return Task.FromResult<IAsyncDisposable?>(null);
+            return null;
         }
 
         try
         {
-            JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(jobFolder, "action-events.jsonl"));
-            return Task.FromResult<IAsyncDisposable?>(lease);
+            // A new diagnostic acquires its lease before the job exists. Both owners
+            // must preserve an existing journal once publication has started.
+            if (MaintenanceRecords.Exists(jobFolder, directory: true))
+            {
+                var existing = await ReadJobJsonAsync(jobFolder, cancellationToken);
+                if (existing.PendingCompletion is null && !JobStatuses.IsTerminal(existing.Status))
+                    JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(jobFolder, "action-events.jsonl"));
+            }
+            return lease;
         }
         catch
         {
@@ -308,10 +316,13 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
         var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
         if (current.CompletionRevision == completion.Revision)
             return;
-        // Only a new diagnostic revision may supersede this writer's exact pending intent.
-        var superseding = publishedOutcome is null && current.PendingCompletion is { } original &&
-            job.Metadata.PendingCompletion == original && completion.SupersedesRevision == original.Revision &&
-            completion.Revision != original.Revision && completion.Status == JobStatus.Unverified &&
+        // Compare against the exact current intent even on repeated retries. The
+        // diagnostic points back to the first disputed decision throughout.
+        var superseding = publishedOutcome is null && current.PendingCompletion is { } latest &&
+            job.Metadata.PendingCompletion == latest && job.Metadata.DisputedCompletion == current.DisputedCompletion &&
+            completion.SupersedesRevision == (current.DisputedCompletion ?? latest).Revision &&
+            completion.Revision != latest.Revision && completion.Revision != completion.SupersedesRevision &&
+            completion.Status == JobStatus.Unverified &&
             completion.BaselineGeneration is null && !string.IsNullOrWhiteSpace(completion.UnverifiedReason);
         if (JobStatuses.IsTerminal(current.Status) ||
             (current.PendingCompletion is { } pending && pending != completion && !superseding) ||
@@ -323,7 +334,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
             ? current with
             {
                 PendingCompletion = completion,
-                DisputedCompletion = superseding ? current.PendingCompletion : current.DisputedCompletion
+                DisputedCompletion = current.DisputedCompletion ?? (superseding ? current.PendingCompletion : null)
             }
             : current with
             {
@@ -331,6 +342,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
                 LastUpdatedAt = _clock.UtcNow,
                 PendingCompletion = null,
                 CompletionRevision = completion.Revision,
+                SettlementEvidence = completion.BaselineGeneration is null ? null : completion.EvidenceRevision,
+                CompletionSummary = completion.Summary,
                 FailedActions = publishedOutcome.FailedActions,
                 VerificationFailedActions = publishedOutcome.VerificationFailedActions
             };
@@ -492,7 +505,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
         try
         {
             var report = await JsonSerializer.DeserializeAsync<RunReport>(stream, ReportOptions, cancellationToken);
-            return report is not null && report.RunId == job.RunId && report.CompletionRevision == revision &&
+            return report is not null && (job.Metadata.CompletionSummary is null || job.Metadata.CompletionSummary == report.Summary) &&
+                report.RunId == job.RunId && report.CompletionRevision == revision &&
                 report.TerminalStatus == job.Metadata.Status ? report : null;
         }
         catch (JsonException ex)
@@ -638,6 +652,8 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
             pendingCompletion = metadata.PendingCompletion,
             disputedCompletion = metadata.DisputedCompletion,
             completionRevision = metadata.CompletionRevision,
+            settlementEvidence = metadata.SettlementEvidence,
+            completionSummary = metadata.CompletionSummary,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
                 ? null
                 : new
@@ -771,7 +787,10 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint
             DisputedCompletion = root.TryGetProperty("disputedCompletion", out var disputed) && disputed.ValueKind != JsonValueKind.Null
                 ? disputed.Deserialize<JobCompletion>(Options) : null,
             CompletionRevision = root.TryGetProperty("completionRevision", out var revision) && revision.ValueKind != JsonValueKind.Null
-                ? revision.GetGuid() : null
+                ? revision.GetGuid() : null,
+            CompletionSummary = root.TryGetProperty("completionSummary", out var summary) && summary.ValueKind != JsonValueKind.Null
+                ? summary.Deserialize<RunReportSummary>(Options) : null,
+            SettlementEvidence = root.TryGetProperty("settlementEvidence", out var evidence) ? evidence.GetString() : null
         };
     }
 
