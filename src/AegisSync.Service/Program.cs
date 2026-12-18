@@ -471,6 +471,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<OrchestratorControlService>();
     builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
+    builder.Services.AddSingleton<IAdmissionPlanReader>(planReader);
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
     builder.Services.AddSingleton<IManifestReader>(manifestReader);
     builder.Services.AddSingleton<IManifestWriter>(manifestWriter);

@@ -5,14 +5,15 @@ Updated: 2026-12-18
 ## Current state
 
 The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-is in Stage 7. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
+is in Stage 8. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
 Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
 Stage 4 closed H10 by preventing incomplete history from strengthening a deletion.
 Stage 5 closed M3, M4 and R1. Live waits and published terminal counts survive checkpoint loss.
 Stage 6 closed H4, M1 and M2. Endpoints distinguish file locks and blocked transfer records.
+Stage 7 closed H6, M8. Parked scans release capacity and transfer retries revisit pending rows.
 The [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. 17 original findings
+records direct read-only reviews and the per-interruption recovery setting. 15 original findings
 remain. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).

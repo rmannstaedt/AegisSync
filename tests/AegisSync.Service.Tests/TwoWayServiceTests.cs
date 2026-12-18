@@ -531,6 +531,353 @@ public sealed class TwoWayServiceTests
         Assert.Equal(right, walks.Count(walk => walk.Endpoint == "aegis"));
     }
 
+    [Theory]
+    [InlineData(false, "same")]
+    [InlineData(false, "changed")]
+    [InlineData(false, "expired")]
+    [InlineData(true, "same")]
+    [InlineData(true, "changed")]
+    [InlineData(true, "expired")]
+    public async Task LockedDefinitionReleasesGateAndRetainsAdmissionIdentity(bool dispatch, string resolution)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        using var profiles = new LockingProfiles();
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pauseAtRelease = !dispatch && resolution == "same";
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true, profiles: profiles,
+            wrapSetupGate: gate => new ObservedSetupGate(gate, async () =>
+            {
+                if (pauseAtRelease && profiles.Blocked.Task.IsCompleted && released.TrySetResult())
+                    await resume.Task.WaitAsync(TimeSpan.FromSeconds(8), ct);
+            }));
+        var clock = new AdmissionClock();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress, timeProvider: clock);
+        var pair = dispatch ? NewPair(roots.Root, "pair")
+            : NewPair(roots.Root, "pair", CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "keep.txt", "same", ct);
+        await PutAsync(pair.LeftPath, "new.txt", "new", ct);
+        var other = NewPair(roots.Root, "second", CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        await SaveDefinitionAsync(host, "second", [other], ct);
+        await PutBothAsync(other, "keep.txt", "same", ct);
+        var alternate = await PrepareAsync(client, other, ct, "second");
+        var prepared = await PrepareAsync(client, pair, ct);
+        if (dispatch)
+            prepared = await client.SavePlanApprovalsAsync(new(prepared.PlanPath, [], prepared.PlanRevision,
+                [new("new.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        var dto = new SubmitDto(prepared.PlanPath, false, DefinitionName, "Locked job", pair.Id,
+            prepared.PlanRevision, RequestId: Guid.NewGuid());
+        if (resolution == "expired" || pauseAtRelease)
+        {
+            var settings = await client.GetConfigurationAsync(ct);
+            await client.UpdateConfigurationAsync(settings with { Waits = new(JobRecordMinutes: pauseAtRelease ? 3 : 0) }, ct);
+        }
+        // Each two-way admission round reads the pair and the combined scope.
+        // Lock at the first subsequent dispatch read, or the Mirror approval read.
+        profiles.Arm(dispatch ? 5 : 1);
+        var attempt = client.SubmitAsync(dto, ct);
+        var admitted = dispatch ? await attempt : null;
+        await profiles.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        if (pauseAtRelease)
+        {
+            await released.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            try
+            {
+                Assert.Contains(TimeSpan.FromSeconds(210), clock.Timers);
+                var contender = new SubmitDto(alternate.PlanPath, false, "second", "Second", other.Id,
+                    alternate.PlanRevision, RequestId: Guid.NewGuid());
+                var blocked = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(contender, ct));
+                Assert.Equal(System.Net.HttpStatusCode.Conflict, blocked.StatusCode);
+                Assert.Contains("job-active", blocked.Message);
+                var group = new SubmitGroupDto([new(alternate.PlanPath, other.Id, "Second",
+                    JobDefinitionName: "second", PlanRevision: alternate.PlanRevision)], Guid.NewGuid());
+                await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(group, ct));
+                Assert.Equal(3, clock.Timers.Count(due => due == TimeSpan.FromSeconds(210)));
+                Assert.Contains(TimeSpan.FromSeconds(150), clock.Timers);
+                using var cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SubmitAsync(contender, cancelled.Token));
+            }
+            finally { resume.TrySetResult(); }
+        }
+        if (resolution != "expired")
+        {
+            await profiles.Retried.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            if (!dispatch)
+                Assert.False(attempt.IsCompleted);
+            await client.ListJobsAsync(ct).WaitAsync(TimeSpan.FromSeconds(3), ct);
+            var busy = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.ListProfilesAsync(ct).WaitAsync(TimeSpan.FromSeconds(3), ct));
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, busy.StatusCode);
+            var competing = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                client.SubmitAsync(new SubmitDto(alternate.PlanPath, false, "second", "Second", other.Id,
+                    alternate.PlanRevision, RequestId: Guid.NewGuid()), ct).WaitAsync(TimeSpan.FromSeconds(3), ct));
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, competing.StatusCode);
+            await using (await host.SetupGate.EnterAsync(ct))
+            {
+                profiles.Dispose();
+                if (resolution == "changed")
+                    await SaveDefinitionAsync(host, DefinitionName,
+                        [NewPair(roots.Root, pair.Id, syncMode: SyncMode.OneWayRightToLeft)], ct);
+            }
+        }
+        if (!dispatch && resolution != "same")
+        {
+            var failure = await Assert.ThrowsAsync<HttpRequestException>(() => attempt);
+            if (resolution == "changed")
+                Assert.Contains("mirror-definition-changed", failure.Message);
+            else
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, failure.StatusCode);
+            Assert.Empty(await host.JobStore.ListJobsAsync(ct));
+            return;
+        }
+
+        admitted ??= await attempt;
+        Assert.Equal(admitted.RunId, (await client.SubmitAsync(dto, ct)).RunId);
+        if (resolution != "same")
+        {
+            var folder = Path.Combine(host.SubmitFolder, "failed-submissions", admitted.RunId);
+            while (!Directory.Exists(folder))
+                await Task.Delay(25, ct);
+            var reason = await File.ReadAllTextAsync(Path.Combine(folder, "failure.json"), ct);
+            Assert.Contains(resolution == "expired" ? "Admission blocked by a file lock" : "saved job or folder pair changed", reason);
+            Assert.Empty(await host.JobStore.ListJobsAsync(ct));
+            Assert.False(File.Exists(Path.Combine(pair.RightPath, "new.txt")));
+            // The live queue reader can still have the directory open immediately
+            // after publication. Only retry this test's archival move on Windows contention.
+            var archived = Path.Combine(host.ScratchFolder, "archived-lock-failure");
+            for (var attemptNumber = 0; ; attemptNumber++)
+            {
+                try { Directory.Move(folder, archived); break; }
+                catch (IOException ex) when (attemptNumber < 40 && (ex.HResult & 0xffff) is 5 or 32 or 33)
+                {
+                    await Task.Delay(50, ct);
+                }
+            }
+            var restarted = new FileSystemJobGroupStore(host.JobsRoot, new SystemClock());
+            var recorded = Assert.IsType<SubmissionFailure>(await restarted.ReadFailureAsync(admitted.RunId, ct));
+            var status = Assert.IsType<JobStatusDto>(await client.GetJobAsync(admitted.RunId, ct));
+            Assert.Equal(JobStatus.Failed, status.Status);
+            Assert.Equal(recorded.Message, status.SubmissionFailure);
+            Assert.Equal(admitted, await client.SubmitAsync(dto, ct));
+            return;
+        }
+        while (!(await host.JobStore.ListJobsAsync(ct)).Any(job => JobStatuses.IsTerminal(job.Status)))
+            await Task.Delay(25, ct);
+        var only = Assert.Single(await host.JobStore.ListJobsAsync(ct));
+        Assert.Equal(admitted.RunId, only.RunId);
+        Assert.Equal(JobStatus.Completed, only.Status);
+        Assert.Equal("new", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "new.txt"), ct));
+    }
+
+    [Theory]
+    [InlineData(true, "profile")]
+    [InlineData(false, "profile")]
+    [InlineData(true, "plan")]
+    [InlineData(false, "plan")]
+    [InlineData(false, "staged")]
+    [InlineData(false, "stalled")]
+    public async Task SequentialMirrorLocksRenewOnlyThePendingGroupRequest(bool cancel, string source)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        using var profiles = new LockingProfiles();
+        var plans = new ObservedAdmissionPlans();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            usePerEndpointStagingRoots: true, profiles: profiles, admissionPlans: plans);
+        using var prepare = new HttpOrchestratorControlClient(host.BaseAddress);
+        var children = new List<SubmitGroupPlanDto>();
+        foreach (var name in new[] { "alpha", "beta" })
+        {
+            var pair = NewPair(roots.Root, name, CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+            await SaveDefinitionAsync(host, name, [pair], ct);
+            await PutBothAsync(pair, "keep.txt", "same", ct);
+            await PutAsync(pair.LeftPath, "item.txt", "new", ct);
+            var plan = await PrepareAsync(prepare, pair, ct, name);
+            children.Add(new(plan.PlanPath, name, name, JobDefinitionName: name, PlanRevision: plan.PlanRevision));
+        }
+        var config = await prepare.GetConfigurationAsync(ct);
+        await prepare.UpdateConfigurationAsync(config with { Waits = new(JobRecordMinutes: 3) }, ct);
+        var clock = new AdmissionClock();
+        using var submit = new HttpOrchestratorControlClient(host.BaseAddress, timeProvider: clock);
+        var group = new SubmitGroupDto(children, Guid.NewGuid());
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (source == "stalled")
+        {
+            await using var gate = await host.SetupGate.EnterAsync(ct);
+            var unresponsive = submit.SubmitGroupAsync(group, ct);
+            await plans.FirstRead.Task.WaitAsync(ct);
+            while (!clock.Timers.Contains(TimeSpan.FromSeconds(210)))
+                await Task.Delay(10, ct);
+            clock.Expire(TimeSpan.FromSeconds(210));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unresponsive.WaitAsync(TimeSpan.FromSeconds(5), ct));
+            Assert.Equal(1, clock.Timers.Count(due => due == TimeSpan.FromSeconds(210)));
+            Assert.Empty(await prepare.ListJobGroupsAsync(ct));
+            return;
+        }
+        var reviewed = source == "plan";
+        plans.Second = children[1].PlanPath;
+        string PathFor(int index)
+        {
+            if (reviewed) return children[index].PlanPath;
+            if (source == "profile") return Path.Combine(host.ProfilesFolder, children[index].JobDefinitionName + ".profile.json");
+            var path = new FileSubmitQueue(host.SubmitFolder).ApprovedPlanPath(GroupedRunId.Create(group.RequestId, index));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(children[index].PlanPath, path);
+            return path;
+        }
+        using var alpha = File.Open(PathFor(0), FileMode.Open, FileAccess.Read, FileShare.None);
+        using var beta = File.Open(PathFor(1), FileMode.Open, FileAccess.Read, FileShare.None);
+        var request = submit.SubmitGroupAsync(group, caller.Token);
+        if (source == "staged")
+        {
+            while (!host.Admission.IsRetryingAdmission(group.RequestId, group: true))
+                await Task.Delay(10, ct);
+        }
+        else
+            await (reviewed ? plans.Retried : profiles.Retried).Task.WaitAsync(ct);
+        Assert.True(host.Admission.IsRetryingAdmission(group.RequestId, group: true));
+        Assert.False(host.Admission.IsRetryingAdmission(Guid.NewGuid(), group: true));
+        Assert.False(host.Admission.IsRetryingAdmission(group.RequestId, group: false));
+        alpha.Dispose();
+        if (source == "staged")
+        {
+            while (!File.Exists(new FileSubmitQueue(host.SubmitFolder)
+                .SubmitPath(GroupedRunId.Create(group.RequestId, 0), groupChild: true)))
+                await Task.Delay(10, ct);
+        }
+        else
+            await (reviewed ? plans.SecondLocked : profiles.SecondLocked).Task.WaitAsync(ct);
+        clock.Expire(TimeSpan.FromSeconds(210));
+        while (!request.IsCompleted && clock.Timers.Count(due => due == TimeSpan.FromSeconds(210)) < 2)
+            await Task.Delay(20, ct);
+        Assert.False(request.IsCompleted);
+        if (cancel)
+        {
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
+            while (host.Admission.IsRetryingAdmission(group.RequestId, group: true))
+                await Task.Delay(20, ct);
+            Assert.Empty(await prepare.ListJobGroupsAsync(ct));
+        }
+        beta.Dispose();
+        var receipt = cancel ? await prepare.SubmitGroupAsync(group, ct) : await request;
+        Assert.Equal(2, receipt.Children.Count);
+        Assert.Equal(receipt.GroupId, Assert.Single(await prepare.ListJobGroupsAsync(ct)).GroupId);
+        var recovered = await prepare.SubmitGroupAsync(group, ct);
+        Assert.Equal(receipt.Children.ToArray(), recovered.Children.ToArray());
+        Assert.False(host.Admission.IsRetryingAdmission(group.RequestId, group: true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReportHeaderWaitHonorsTheControlTimeout(bool deep)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        server.Start();
+        var clock = new AdmissionClock();
+        using var client = new HttpOrchestratorControlClient($"http://{server.LocalEndpoint}", timeProvider: clock);
+        var read = deep ? client.DownloadDeepVerificationMarkdownAsync("id", Stream.Null, ct)
+            : client.DownloadRunMarkdownAsync("id", Stream.Null, ct);
+        using var stalled = await server.AcceptTcpClientAsync(ct);
+        clock.Expire(TimeSpan.FromSeconds(150));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read.WaitAsync(TimeSpan.FromSeconds(3), ct));
+        Assert.False(ct.IsCancellationRequested);
+    }
+
+    private sealed class ObservedAdmissionPlans : IAdmissionPlanReader
+    {
+        private int _busy;
+        public string? Second { get; set; }
+        public TaskCompletionSource FirstRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Retried { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondLocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<SyncPlan> ReadForAdmissionAsync(string path, CancellationToken ct)
+        {
+            FirstRead.TrySetResult();
+            try { return await new JsonSyncPlanReader().ReadForAdmissionAsync(path, ct); }
+            catch (FileBusyException)
+            {
+                if (Second == path) SecondLocked.TrySetResult();
+                if (Interlocked.Increment(ref _busy) > 1) Retried.TrySetResult();
+                throw;
+            }
+        }
+    }
+
+    private sealed class AdmissionClock : TimeProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<TimeSpan> Timers { get; } = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<TimeSpan, Action> _expire = new();
+
+        public void Expire(TimeSpan due) => _expire[due]();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _expire[dueTime] = () => callback(state);
+            Timers.Enqueue(dueTime);
+            return TimeProvider.System.CreateTimer(callback, state, dueTime, period);
+        }
+    }
+
+    // Hold the original attempt immediately after releasing its lease. A competing
+    // request must already see its owner before any retry or delay can run.
+    private sealed class ObservedSetupGate(ISetupWorkGate inner, Func<Task> released) : ISetupWorkGate
+    {
+        public Task<Guid> ReadRevisionAsync(CancellationToken ct) => inner.ReadRevisionAsync(ct);
+        public Task AdvanceRevisionAsync(CancellationToken ct) => inner.AdvanceRevisionAsync(ct);
+        public async Task<IAsyncDisposable> EnterAsync(CancellationToken ct = default) =>
+            new Lease(await inner.EnterAsync(ct), released);
+
+        private sealed class Lease(IAsyncDisposable innerLease, Func<Task> after) : IAsyncDisposable
+        {
+            public async ValueTask DisposeAsync()
+            {
+                await innerLease.DisposeAsync();
+                await after();
+            }
+        }
+    }
+
+    private sealed class LockingProfiles : IProfileRepository, IDisposable
+    {
+        private readonly JsonProfileRepository _inner = new();
+        private int _remaining;
+        private FileStream? _file;
+        public TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Retried { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SecondLocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Arm(int read) => Volatile.Write(ref _remaining, read);
+        public void Dispose() => Interlocked.Exchange(ref _file, null)?.Dispose();
+        public Task WriteAsync(SyncProfile profile, string path, CancellationToken ct = default) =>
+            _inner.WriteAsync(profile, path, ct);
+
+        public async Task<SyncProfile> ReadAsync(string path, CancellationToken ct = default)
+        {
+            if (Interlocked.Decrement(ref _remaining) == 0)
+                _file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            try { return await _inner.ReadAsync(path, ct); }
+            catch (IOException)
+            {
+                if (Path.GetFileName(path) == "beta.profile.json")
+                    SecondLocked.TrySetResult();
+                if (!Blocked.TrySetResult())
+                    Retried.TrySetResult();
+                throw;
+            }
+        }
+    }
+
     [Fact]
     public async Task ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate() =>
         await MeasureAdmissionAsync(3, changeBetweenRounds: true);

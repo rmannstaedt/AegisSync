@@ -16,7 +16,7 @@ public sealed class JobAdmissionException(
 
 // Checks exact reviewed revisions and commits the queue receipt that authorizes child submissions.
 public sealed class JobAdmissionService(
-    ISyncPlanReader planReader,
+    IAdmissionPlanReader planReader,
     IPlanSafetyGuard safetyGuard,
     DestinationSpaceScheduler destinationSpace,
     IJobGroupStore groups,
@@ -32,6 +32,10 @@ public sealed class JobAdmissionService(
     IRunTimingProvider? recovery = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
+    private readonly AdmissionRecordWait _recordWait = new();
+
+    public bool IsRetryingAdmission(Guid requestId, bool group) =>
+        _recordWait.IsRetrying((group ? "group-" : JobGroupRecord.SingleSubmissionPrefix) + requestId.ToString("N"));
 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct)
     {
@@ -57,10 +61,20 @@ public sealed class JobAdmissionService(
         var groupId = $"{admissionPrefix}{requestId:N}";
         var fingerprint = PlanRevision.ComputeGroupAdmission(items);
         var setupRevision = await gate.ReadRevisionAsync(ct);
+        var minutes = (recovery?.GetRunTiming().Waits ?? WaitLimits.Defaults).JobRecordMinutes;
+        return await _recordWait.RunAsync(groupId, fingerprint, minutes, reserve =>
+            TrySubmitAsync(items, requestId, admissionPrefix, groupId, fingerprint, setupRevision, reserve, ct), ct);
+    }
+
+    private async Task<SubmitGroupResultDto> TrySubmitAsync(
+        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix,
+        string groupId, string fingerprint, Guid setupRevision, Action reserve, CancellationToken ct)
+    {
         var previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
 
+        _recordWait.CheckOwner(groupId, fingerprint);
         var plans = new List<SyncPlan>(items.Count);
         var children = new List<JobGroupChildRecord>(items.Count);
         for (var index = 0; index < items.Count; index++)
@@ -87,6 +101,8 @@ public sealed class JobAdmissionService(
         previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
+        // Claim the retry slot before any protected profile read can release this lease.
+        reserve();
         await RequireCompleteTwoWayReviewAsync(plans, items, ct);
         // Under the profile writer's gate and after checking any committed receipt.
         for (var index = 0; index < plans.Count; index++)
@@ -174,9 +190,10 @@ public sealed class JobAdmissionService(
         SyncPlan plan;
         try
         {
-            plan = await planReader.ReadAsync(path, ct);
+            plan = await planReader.ReadForAdmissionAsync(path, ct);
         }
         catch (OperationCanceledException) { throw; }
+        catch (FileBusyException) { throw; }
         catch (Exception ex)
         {
             throw new JobAdmissionException("plan-read-failed", ex.Message, path);
@@ -226,6 +243,7 @@ public sealed class JobAdmissionService(
         {
             profile = await profiles.ReadAsync(Path.Combine(workspace.ProfilesFolder, item.JobDefinitionName + ".profile.json"), ct);
         }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
             throw Changed();
@@ -268,6 +286,7 @@ public sealed class JobAdmissionService(
         {
             throw new JobAdmissionException(ex.ErrorCode, ex.Message);
         }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new JobAdmissionException("two-way-evidence-unavailable", ex.Message);

@@ -337,6 +337,7 @@ public static class OrchestratorEngineEndpoints
                 {
                     return Results.StatusCode(ClientClosedRequestStatusCode);
                 }
+                catch (FileBusyException) { throw; }
                 catch (Exception)
                 {
                     // Skip unreadable profiles; they show up via /profiles individually.
@@ -592,7 +593,7 @@ public static class OrchestratorEngineEndpoints
 
         return new SyncProfile
         {
-            SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? "1" : dto.SchemaVersion,
+            SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? SyncProfile.CurrentSchemaVersion : dto.SchemaVersion,
             Id = definitionId,
             Name = dto.Name,
             FolderPairs = folderPairs,

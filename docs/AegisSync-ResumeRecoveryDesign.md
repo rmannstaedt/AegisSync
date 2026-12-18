@@ -262,6 +262,24 @@ at roughly 50 ms intervals for the configured wait (default two minutes). Admiss
 probes. A known journal with missing metadata blocks admission even if the temporary
 publication gap outlasts its retry window. Status may report temporary unavailability.
 
+A sharing violation during an approval check leaves the saved definition unknown.
+The admission reader surfaces contention on reviewed and staged plans immediately
+so a second retry loop cannot obscure a wait or restart the clock.
+The Orchestrator releases the setup gate before the next attempt, waits roughly
+50 ms and repeats validation with the same request ID, plan revisions and setup
+generation. A committed receipt is authoritative. A competing start cannot take
+over a pending wait. A queued two-way child uses its captured job-record limit
+and repeats the dispatch checks after the gate is available. If the limit expires
+before admission, return temporary unavailability. A genuine change to a reviewed
+folder or direction requires new approval. The desktop and CLI allow
+submission responses at least the configured job-record wait plus 30 seconds,
+with a 150-second minimum transport timeout. Caller cancellation still applies.
+Ordinary control requests keep their separate timeout. This includes the time to
+receive report headers. If several records are locked in succession, the client can
+renew a submission timeout while the Orchestrator confirms recent contention for
+that same request ID and submission type. It keeps the original POST outstanding.
+An unavailable response is uncertain until the receipt can be checked.
+
 If the source endpoint loses access to destination staging during a copy, the source item records
 `WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that
 grows from one to 32 seconds. The retry time, remaining file-failure attempts, and proofs from

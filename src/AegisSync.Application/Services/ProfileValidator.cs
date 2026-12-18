@@ -8,6 +8,10 @@ public static class ProfileValidator
     {
         var results = new List<PreflightCheckResult>();
 
+        if (profile.SchemaVersion != SyncProfile.CurrentSchemaVersion)
+            results.Add(new PreflightCheckResult(PreflightSeverity.Error, "PROFILE_SCHEMA_UNSUPPORTED",
+                $"Unsupported profile schema version '{profile.SchemaVersion}'.", "profile.schemaVersion"));
+
         if (string.IsNullOrWhiteSpace(profile.Id))
         {
             results.Add(new PreflightCheckResult(

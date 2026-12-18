@@ -295,6 +295,11 @@ public static class OrchestratorHttpEndpoints
             }
         });
 
+        app.MapGet("/jobs/submit/{requestId:guid}/waiting", (Guid requestId, JobAdmissionService admission) =>
+            Results.Ok(admission.IsRetryingAdmission(requestId, group: false)));
+        app.MapGet("/job-groups/submit/{requestId:guid}/waiting", (Guid requestId, JobAdmissionService admission) =>
+            Results.Ok(admission.IsRetryingAdmission(requestId, group: true)));
+
         app.MapPost("/jobs/submit", (
             SubmitDto request, JobAdmissionService admission, CancellationToken ct) =>
             MapAdmissionAsync(() => admission.SubmitAsync(request, ct)));
@@ -460,6 +465,7 @@ public static class OrchestratorHttpEndpoints
             };
             return ex.IsConflict ? Results.Conflict(error) : Results.BadRequest(error);
         }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             return Results.Conflict(new { error = "submit-write-failed", detail = ex.Message });

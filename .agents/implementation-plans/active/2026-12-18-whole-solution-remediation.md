@@ -70,7 +70,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 4 | H10 closed | | History safe for deletion decisions |
 | 5 | M3, M4 closed | R1 closed | Waits and truthful status |
 | 6 | H4, M1, M2 closed | | Endpoint attempts, path policy and record contention |
-| 7 | H6, M8 | | Parked scans and bounded retry work |
+| 7 | H6, M8 closed | | Parked scans and bounded retry work |
 | 8 | M9, M14 | | Profile contention and schema validation |
 | 9 | H5, M13 | | Independent editors and lossless saves |
 | 10 | H7, H8, M6 | | Preparation ownership, recovery and inventory lifetime |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 6 accepted, Stage 7 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 7 accepted, Stage 8 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -150,15 +150,17 @@ Test one failing row before two good rows on each endpoint. Exercise access deni
 
 ### Stage 7 — Release worker capacity and bound repeated work
 
-**In progress · Scheduling and measured performance · H6, M8.** In `EndpointWorkRunner`, `ScanFileWaits`, volume scheduling and `FileEndpointRunPreparationWorker`, separate waiting work from executing slots. Bound accepted backlog, preserve signed claim ownership, cancellation and original lock journals. Distinguish absent workers from a known queue. Four waiting requests must not exhaust the five-minute pickup budget of a healthy fifth.
+**Accepted · Scheduling and measured performance · H6, M8.** In `EndpointWorkRunner`, `ScanFileWaits`, volume scheduling and `FileEndpointRunPreparationWorker`, separate waiting work from executing slots. Bound accepted backlog, preserve signed claim ownership, cancellation and original lock journals. Distinguish absent workers from a known queue. Four waiting requests must not exhaust the five-minute pickup budget of a healthy fifth.
 
-Service regressions: EndpointHostedServiceOwnershipTests OrchestratorEngineHttpContractTests.WizardTask_RunPreparation_PreparesBothEndpointsAndReturnsPlan OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorDeferredCompletionTests.RestartSettlesFailedSourceWithoutDispatchingItsPreparedDestination TwoWayServiceTests.ScanEfficiency_FastMirrorRemovesWithoutReadingContent TwoWayServiceTests.ScanEfficiency_TwoWayPreparationAndRootOnlySettlement TwoWayServiceTests.SettlementCannotPublishWhileTheEndpointStillOwnsItsProbe
+
 
 Use a controlled clock and five scan requests within one preparation. Park four and let the fifth finish on an idle volume while another job remains blocked. Test release, cancellation, restart and expiry separately. Compare the same large batch with 1, 100 and 1,000 blocked rows near the start and end. Record artifact opens, journal bytes, per-poll work and peak memory before and after. Remove repeated completed-row and whole-lock-set work where measured, using revision-bound cursors or bounded deltas with validated reconstruction. Prove missing or corrupt optimization data cannot skip work. Require evidence of bounded retry cost, no lost terminal rows and no weakened expiry. Update scheduling and quality docs.
 
 ### Stage 8 — Protect approved profiles during contention and writes
 
-**Pending · Admission and persistence · M9, M14.** Through `JsonProfileRepository`, `JobAdmissionService`, `TwoWayReviewService` and dispatch, propagate typed busy results. Release shared gates before retry. Retain the same receipt and recheck all admission conditions on reacquisition. Hold the profile before admission and during child dispatch. Release it unchanged, edited and after the contention budget. Confirm one effective job, responsive status and controls, no competing job start and only a real change invalidates approval.
+**In progress · Admission and persistence · M9, M14.** Through `JsonProfileRepository`, `JobAdmissionService`, `TwoWayReviewService` and dispatch, propagate typed busy results. Release shared gates before retry. Retain the same receipt and recheck all admission conditions on reacquisition. Hold the profile before admission and during child dispatch. Release it unchanged, edited and after the contention budget. Confirm one effective job, responsive status and controls, no competing job start and only a real change invalidates approval.
+
+Service regressions: TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsForAcceptedReviews OrchestratorEngineHttpContractTests.Profiles_UnsupportedVersionCannotCreateOrHideTheCurrentRevision OrchestratorEngineHttpContractTests.Profiles_SaveListGet_RoundTrips OrchestratorEngineHttpContractTests.Profiles_ConcurrentEditorsCannotOverwriteOrDeleteTheWinningRevision OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata OrchestratorHttpContractTests.SeparateSubmissions_RespectDurablePathAndVolumeReservations OrchestratorHttpContractTests.FailedSingleAdmissionSurvivesQueueCleanupAndDuplicateSubmission OrchestratorHttpContractTests.Group_ChildWithRecordedSubmissionFailureIsFailed OrchestratorHttpContractTests.SubmitGroup_LostResponseCanRetryFromTheReceiptAndRejectsChangedContent OrchestratorHttpContractTests.AdmissionDoesNotHoldTheSetupGateDuringPlanAccessAndRejectsAnInterveningClear TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest TwoWayServiceTests.ReportHeaderWaitHonorsTheControlTimeout
 
 Align `ProfileValidator`, `OrchestratorEngineEndpoints` and every profile writer with the supported reader version before atomic replacement. Test unsupported create and replace, missing legacy version and valid version 1. Check listing, exact previous revision and successful reload. Stop if a caller can hide a saved definition or bypass stale-revision checks. Update profile API and persistence contracts.
 
@@ -269,6 +271,47 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 8 third review corrections. The second fallback passed
+  1,770 tests with 15 skips. The normal plan reader had an internal wait under
+  which all admission retry activity disappeared. A required admission reader
+  now surfaces locked reviewed and replayed staged plans immediately. Tests
+  advance the HTTP timer under sequential plan and staged-plan locks, check
+  the same receipt, cancel in flight and reject renewal without activity.
+  The test-only archival move hit Windows access denial once and now retries
+  transient contention for at most two seconds. Solution build and 19 focused
+  service cases passed.
+
+* 2026-12-18 · Stage 8 second review corrections. The first fallback ran 1,766
+  tests successfully with 15 skips. Re-review found the streaming report header
+  timeout and sequential record waits needed separate coverage. A stalled TCP
+  listener now proves both report header deadlines. Two real exclusive profile
+  locks plus a manually fired transport timer exercise renewal for an active
+  request and cancellation while the second record is still busy. The read-only
+  wait query does not repeat submission. Build and all 15 focused cases passed.
+
+* 2026-12-18 · Stage 8 independent review corrections. Pausing an admission
+  immediately after gate release reproduced the competing commit. Reserve
+  the retry slot before the protected read, keep delays outside the gate and
+  release ownership on all exits. The owned HTTP transport now allows 210 s
+  for a three-minute job-record setting on single and grouped admission.
+  A timer probe also checks the unchanged 150 s control timeout and caller
+  cancellation. Locked dispatch failures remain visible from a fresh group
+  store and through status after moving the queue evidence. All 11 selected
+  service cases and the solution build passed. The fixture change requires
+  the full gate fallback.
+
+* 2026-12-18 · Stage 8 verification. Real exclusive profile handles exposed five
+  failures across six Mirror admission and two-way dispatch cases. The expired
+  dispatch case now also checks the reason. Unsupported creates and replacements
+  previously succeeded. Both the HTTP client and repository now reject them.
+  The solution built and all seven HTTP cases and five repository checks passed,
+  covering retries outside the setup gate, contention reporting, competing starts,
+  committed receipt reuse, unchanged and edited definitions, legacy version
+  defaulting, the winning revision, reload and a subsequent valid edit.
+
+* 2026-12-18 · Stage 7 accepted in local commit `cbb6846b`, gate `5c01062af138494dab05b60f9bc96e88`. H6, M8 closed. Release gate passed 1,492 tests with 15 skips. Accepted tree `cc3a7b7a12ffb2d02125ac1e7d60420543e860a1`. Includes the additional scan safeguard after `143ca684`.
+* 2026-12-18 · Stage 8 preflight `bb5f05fe547f4e28b399a50edb0d1e00`. Recheck admission on typed profile contention and refuse incompatible writes before replacement.
 
 * 2026-12-18 · Stage 7 follow-up after `143ca684` (1,492 passed and 15 opt-in skips,
   gate `839deee8877a47c3aba967eb46e4c9d3`, tree `d500cebbc969d5e12a2db5e94907e08fc4990b71`).

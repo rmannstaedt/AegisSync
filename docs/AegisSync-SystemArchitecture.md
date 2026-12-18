@@ -270,6 +270,17 @@ Registration and removal are installation operations outside the sync workflow.
 
 Saved job edits and deletes carry the revision read by the operator. The Orchestrator checks
 that revision under the setup work gate and publishes a complete replacement profile atomically.
+A missing legacy schema version reads as version 1. The profile API validates the
+supported version before publishing any file. Unsupported versions return HTTP 400
+with `PROFILE_SCHEMA_UNSUPPORTED`. The repository checks the version on direct writes
+as well. The original bytes, revision and listing survive a rejected edit. A busy
+definition returns HTTP 503 with `file-busy` instead of disappearing from a listing.
+
+For a delayed submission the local client can query
+`GET /jobs/submit/{requestId}/waiting` or `GET /job-groups/submit/{requestId}/waiting`.
+A boolean true means that the matching admission owner has retried a busy
+record in the last 30 seconds. This only renews a transport wait. Neither value
+establishes acceptance, rejection or authority to send a new request ID.
 A stale edit or delete returns a conflict. Endpoint control replies include the effective intent
 and its revision for each affected run.
 The Orchestrator assigns a durable definition identity on creation and keeps it across edits.

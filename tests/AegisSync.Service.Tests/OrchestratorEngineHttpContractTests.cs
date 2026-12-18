@@ -1383,6 +1383,31 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
+    public async Task Profiles_UnsupportedVersionCannotCreateOrHideTheCurrentRevision()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var ct = TestContext.Current.CancellationToken;
+        const string name = "version-test";
+        var saved = await SaveProfileAsync(client, name, "Original", @"C:\Left", @"H:\Right");
+        var profile = Assert.IsType<ProfileDto>(await client.GetProfileAsync(name, ct));
+        var foreign = profile with { SchemaVersion = "51", Name = "Unusable" };
+        foreach (var request in new[] { new SaveProfileRequestDto("other", foreign), new(name, foreign, saved.Revision) })
+        {
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SaveProfileAsync(request, ct));
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, error.StatusCode);
+            Assert.Contains("PROFILE_SCHEMA_UNSUPPORTED", error.Message);
+        }
+        Assert.Null(await client.GetProfileAsync("other", ct));
+        Assert.Equal(saved.Revision, Assert.Single(await client.ListProfilesAsync(ct)).Revision);
+        var original = Assert.IsType<ProfileDto>(await client.GetProfileAsync(name, ct));
+        Assert.Equal(saved.Revision, original.Revision);
+        Assert.Equal("Original", original.Name);
+        var updated = await client.SaveProfileAsync(new(name, original with { Name = "Supported" }, saved.Revision), ct);
+        Assert.Equal(updated.Revision, (await client.GetProfileAsync(name, ct))?.Revision);
+    }
+
+    [Fact]
     public async Task Profiles_GetUnknown_ReturnsNull()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

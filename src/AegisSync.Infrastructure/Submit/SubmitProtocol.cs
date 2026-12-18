@@ -233,7 +233,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var path = SubmitPath(request.RunId, request.GroupId is not null);
         if (request.GroupId is not null && File.Exists(submit.PlanPath))
         {
-            var stagedPlan = await new JsonSyncPlanReader().ReadAsync(submit.PlanPath, cancellationToken);
+            var stagedPlan = await new JsonSyncPlanReader().ReadForAdmissionAsync(submit.PlanPath, cancellationToken);
             if (PlanExecutionAdmission.CheckRevision(stagedPlan, submit.PlanRevision) is not null)
                 throw new InvalidDataException($"Staged plan diverges for run '{request.RunId}'.");
 

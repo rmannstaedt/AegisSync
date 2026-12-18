@@ -87,7 +87,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         IEndpointWorkArtifactStore? artifacts = null,
         TempDirectory? retainedState = null,
         IClock? serviceClock = null,
-        EndpointSpoolAvailability? observationAvailability = null)
+        EndpointSpoolAvailability? observationAvailability = null,
+        Func<ISetupWorkGate, ISetupWorkGate>? wrapSetupGate = null,
+        IAdmissionPlanReader? admissionPlans = null)
     {
         var tmp = retainedState ?? new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -175,6 +177,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
         builder.Services.AddSingleton<IFileSystem>(fs);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
+        builder.Services.AddSingleton<IAdmissionPlanReader>(admissionPlans ?? new JsonSyncPlanReader());
         builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
@@ -257,7 +260,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IReviewInventoryStore, FileReviewInventoryStore>();
         builder.Services.AddSingleton<RunPreparationDirector>();
         var submitQueue = new FileSubmitQueue(submitFolder, jobGroupStore);
-        var setupWorkGate = new FileSetupWorkGate(submitFolder);
+        ISetupWorkGate setupWorkGate = new FileSetupWorkGate(submitFolder);
+        setupWorkGate = wrapSetupGate?.Invoke(setupWorkGate) ?? setupWorkGate;
         builder.Services.AddSingleton<ISetupWorkGate>(setupWorkGate);
         builder.Services.AddSingleton<ISetupDataCleanupJournal>(cleanupJournal ?? new FileSetupDataCleanupJournal(submitFolder));
         builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);

@@ -299,12 +299,12 @@ public sealed class OrchestratorHttpContractTests
     }
 
     // Keeps a prepared plan read in progress while the test uses the real setup gate.
-    private sealed class WaitingPlanReader(SyncPlan plan) : ISyncPlanReader
+    private sealed class WaitingPlanReader(SyncPlan plan) : IAdmissionPlanReader
     {
         public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource AllowRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        public async Task<SyncPlan> ReadForAdmissionAsync(string sourcePath, CancellationToken cancellationToken = default)
         {
             Reading.TrySetResult();
             await AllowRead.Task.WaitAsync(cancellationToken);
