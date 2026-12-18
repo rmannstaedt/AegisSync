@@ -1,3 +1,83 @@
+# Compare syntax, not added lines. A new return inside a test could weaken an assertion.
+function Test-OnlyNewMethods {
+    param([string] $Old, [string] $New, [string] $ClassName)
+    $after = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($New).GetRoot()
+    if ($after.ContainsDiagnostics -or $after.ContainsDirectives -or $after.Members.Count -ne 1 -or
+        $after.Members[0] -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.FileScopedNamespaceDeclarationSyntax] -or
+        $after.Members[0].Members.Count -ne 1) { return $false }
+    $class = $after.Members[0].Members[0]
+    if ($class -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax] -or
+        $class.Identifier.ValueText -cne $ClassName) { return $false }
+    foreach ($directive in $after.DescendantNodes()) {
+        if ($directive -is [Microsoft.CodeAnalysis.CSharp.Syntax.UsingDirectiveSyntax] -and
+            ($directive.GlobalKeyword.RawKind -ne 0 -or $null -ne $directive.Alias)) { return $false }
+        # Attributes can control discovery per data row, including a named Skip on InlineData.
+        if ($directive -is [Microsoft.CodeAnalysis.CSharp.Syntax.AttributeArgumentSyntax] -and
+            ($null -ne $directive.NameEquals -or $null -ne $directive.NameColon)) { return $false }
+    }
+
+    $existing = @()
+    if ($Old) {
+        $before = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Old).GetRoot()
+        if ($before.ContainsDiagnostics -or $before.ContainsDirectives) { return $false }
+        $existing = @($before.DescendantNodes() | Where-Object {
+            $_ -is [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax]
+        } | ForEach-Object { $_.Identifier.ValueText })
+    } elseif (($class.Modifiers.ValueText -join ' ') -cnotin 'public','public sealed' -or
+              $class.AttributeLists.Count -or $null -ne $class.BaseList -or $null -ne $class.TypeParameterList -or
+              $null -ne $class.ParameterList -or $after.AttributeLists.Count) { return $false }
+
+    $remaining = $New
+    $added = 0
+    for ($i = $class.Members.Count - 1; $i -ge 0; $i--) {
+        $method = $class.Members[$i]
+        if ($method -isnot [Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax] -or
+            $existing -ccontains $method.Identifier.ValueText) {
+            if (!$Old) { return $false }
+            continue
+        }
+        if (!$method.AttributeLists.Count -or !$method.Modifiers.Count -or
+            $method.ToString() -match '\b(Skip|SkipWhen|SkipUnless|SkipIf|SkipExceptions|Explicit)\b' -or
+            ($method.Modifiers.ValueText -join ' ') -cnotin 'public','public async' -or
+            $method.ReturnType.ToString() -cnotin 'void','Task' -or $null -ne $method.TypeParameterList -or
+            $method.Identifier.ValueText -in 'Dispose','InitializeAsync','DisposeAsync') {
+            return $false
+        }
+        $theory = $method.AttributeLists.Count -gt 1
+        $attributeName = if ($theory) { 'Theory' } else { 'Fact' }
+        foreach ($list in $method.AttributeLists) {
+            if ($null -ne $list.Target -or $list.Attributes.Count -ne 1) { return $false }
+            $attribute = $list.Attributes[0]
+            if ($attribute.Name.ToString() -cne $attributeName -or
+                ($attributeName -ne 'InlineData' -and $null -ne $attribute.ArgumentList)) { return $false }
+            $attributeName = 'InlineData'
+        }
+        $remaining = $remaining.Remove($method.Span.Start, $method.Span.Length)
+        $added++
+    }
+    if (!$added -or !$Old) { return ($added -gt 0) }
+    $reduced = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($remaining).GetRoot()
+    return $before.IsEquivalentTo($reduced)
+}
+
+function Get-TestReviewScope {
+    param([string[]] $Paths, [string] $Parent, [string] $Source)
+    if (!$Paths -or @($Paths | Where-Object {
+        $_ -cnotmatch '^tests/AegisSync\.(Application|Cli|Domain|Infrastructure|Presentation(\.Wpf)?|Service)\.Tests/(\w+/)*\w+Tests\.cs$'
+    }).Count) { return 'Fix' }
+    foreach ($path in $Paths) {
+        if (!(Test-Path -LiteralPath "$Source/$path" -PathType Leaf)) { return 'Tests' }
+        $old = ''
+        if (Invoke-GateGit ls-tree --name-only $Parent -- $path) {
+            $old = (Invoke-GateGit show --no-textconv "$Parent`:$path") -join "`n"
+        }
+        if (!(Test-OnlyNewMethods $old ([IO.File]::ReadAllText("$Source/$path")) ([IO.Path]::GetFileNameWithoutExtension($path)))) {
+            return 'Tests'
+        }
+    }
+    return 'Additions'
+}
+
 # Validate identity, coverage and disposition separately from the reviewer's exit code.
 function Read-ReviewDecision {
     param([string] $File, [string] $Scope, [string] $Schema)
@@ -42,21 +122,24 @@ git -C ../repository.git diff --no-ext-diff --no-textconv --no-renames --stat re
 Return the two hashes in that order joined by a single hyphen as scope. Never guess identities.
 Read ../focus.txt for the review scope. When present, ../corrections.diff is a diff of the prior
 and current proposed changes. Read it and the prior blockers for focused re-review. If unrelated
-changes are present or coverage is uncertain, perform a full review. Recheck all serious regressions.
+changes are present or prior coverage is uncertain, review the entire current fix. Keep the scope
+on the fix unless focus.txt explicitly requires the final whole-solution review.
 
 Read ../signals.json and the standards under ../work/ including AGENTS.md, .agents/standards/
 {automated-review,architecture-principles,coding-standards}.md and the code-review and
 architecture-review project guidance under .agents/skills/<skill>/references/project-guidance.md.
-The Release build, architecture checks and noninteractive tests passed. No approval on tests alone.
-For a first review examine the entire diff in manageable sections, including additions, tests,
-deletions, docs and tooling. Use Git with paths relative to repository root, for example
+Read ../selection.json and ../suites.json. Release, architecture and required tests passed.
+If Service selection is focused, verify the changed scenarios and downstream readers are covered.
+Block material omissions. No approval on tests alone.
+For each fix, inspect all its behavioral changes including additions, deletions and supporting
+tests. Read relevant documentation and tooling changes. Use paths relative to repository root, e.g.
 git -C ../repository.git diff --no-ext-diff --no-textconv --no-renames refs/review/parent refs/review/proposal -- src/
 The same changes with context are in ../change.diff. Use git -C ../repository.git show refs/review/parent:path
 for older versions. Read the actual materialized files under ../work/ as checkout transformations can
-differ from Git blobs. Inspect the solution and dependency graph. Trace each affected responsibility
-through the entire codebase, including unchanged consumers, alternate implementations, composition,
-tests, serialized contracts, restart paths and downstream readers. Use targeted searches and file reads,
-not just filenames or diff hunks. Check for truncation and read further sections when needed.
+differ from Git blobs. Follow affected responsibilities across project boundaries to unchanged
+callers, adapters, tests, durable artifacts, restart paths and downstream readers as applicable.
+Use targeted searches and reads. Do not audit unrelated areas or repeat unaffected checks.
+Check for truncation and read further sections when needed.
 
 Report specific evidence for each SOLID principle, ownership before and after, safety, coverage and
 increased signals. Look for duplicated policy, widened exceptions, weakened tests, new debt, broad
@@ -131,7 +214,7 @@ function Get-ReviewFocus {
         $proposal = Get-Content -LiteralPath "$prior/proposal.json" -Raw | ConvertFrom-Json
         if ($proposal.Parent -cne $Scope.Split('-')[0] -or
             $proposal.Scope -cne "$($proposal.Parent)-$($proposal.Tree)" -or
-            (Compare-Object $Paths $proposal.Files -CaseSensitive)) { return }
+            !@($Paths | Where-Object { $proposal.Files -ccontains $_ }).Count) { return }
         if (Test-Path -LiteralPath "$prior/accepted.txt") {
             # A commit of the same accepted bytes still gets a fresh independent verdict.
             if ($proposal.Scope -cne $Scope -or [IO.File]::ReadAllText("$prior/accepted.txt").Trim() -cne $Scope -or
@@ -151,7 +234,8 @@ function Get-ReviewFocus {
 Focused independent re-review after $($review.scope). Verify every prior blocker, all corrections
 in ../corrections.diff and their affected callers, contracts, tests and safety behavior. Report
 the resolution of each blocker. Block unresolved issues and any newly discovered serious regression.
-If changes are unrelated to these fixes, perform a full review of the current proposal.
+Include added and removed files. If changes are unrelated or earlier coverage was incomplete,
+inspect the entire current fix and its affected behavior.
 BEGIN PRIOR BLOCKERS
 $($review.blockers -join [Environment]::NewLine)
 END PRIOR BLOCKERS
@@ -160,7 +244,8 @@ END PRIOR BLOCKERS
 
 # Serialize decisions across PowerShell processes in this checkout. Only a live handle owns the lock.
 function Invoke-ExclusiveReview {
-    param([string] $Evidence, [string] $Scope, [string[]] $Paths, [string] $Schema, [scriptblock] $ReviewAndVerify)
+    param([string] $Evidence, [string] $Scope, [string[]] $Paths, [string] $Schema, [scriptblock] $ReviewAndVerify,
+        [switch] $TestAdditions)
     $file = Join-Path (Split-Path -Parent $Evidence) "$Scope.lock"
     try {
         $lease = [IO.File]::Open($file, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Write, [IO.FileShare]::None)
@@ -170,7 +255,11 @@ function Invoke-ExclusiveReview {
     try {
         $focus = Get-ReviewFocus $Evidence $Scope $Paths $Schema
         & $ReviewAndVerify $focus
-        Assert-ReviewResult "$Evidence/review.json" $Scope $Schema
+        if ($TestAdditions) {
+            $null = New-Item -ItemType File -Path "$Evidence/test-additions.txt" -Value $Scope
+        } else {
+            Assert-ReviewResult "$Evidence/review.json" $Scope $Schema
+        }
         $null = New-Item -ItemType File -Path "$Evidence/accepted.txt" -Value $Scope
     } finally { $lease.Dispose() }
 }
@@ -227,7 +316,7 @@ function Invoke-IndependentReview {
     param([string] $Tree, [string] $Scope, [string] $Evidence, [string] $Focus)
     $schema = Join-Path $Tree 'tools/architecture/review.schema.json'
     $log = Join-Path $Evidence 'review.log'
-    if (!$focus) { $focus = 'Full first review of the entire proposal and affected responsibilities.' }
+    if (!$focus) { $focus = 'Review the proposed fix and its affected behavior, including the regression tests.' }
     $focus | Set-Content -LiteralPath "$Evidence/review-scope.txt"
     $directory = [IO.Directory]::GetParent($Tree).FullName
     Copy-Item -LiteralPath "$Evidence/review-scope.txt" -Destination "$directory/focus.txt"

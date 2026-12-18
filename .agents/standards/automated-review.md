@@ -22,13 +22,20 @@ nonignored new files. Inspect preflight scope first. Keep unrelated work and pri
 For a selected staged subset, `Commit` verifies only the index. Never stage unrelated work for a review.
 
 - A fresh temporary export isolates compilation, tests and review. The hook uses the actual Git index, including partial staging.
-  Verification includes the Release solution, all noninteractive suites, performance cases, baseline analysis and gate self-checks.
-  The gate compares unfiltered discovery from each compiled test assembly against every reported case.
+  Verification includes the Release solution, all eight noninteractive suites, performance cases,
+  baseline analysis and gate self-checks. Full coverage is the default.
+  The gate compares the required cases from unfiltered discovery against every reported case.
   Results must match by assembly and display name, including the number of occurrences.
   Only the explicit WPF opt-in skip reason is allowed. A second clean export of the same proposal supplies
   the reviewer with pristine sources and schema after verification. The parent, tree ID and materialized
   file paths and bytes must agree across the build, review and final exports.
-- A separate read-only Codex session examines the actual Git diff and the complete proposed codebase.
+- Test-only changes limited to new, ordinary Fact or Theory methods in conventional test classes
+  run deterministic verification without a reviewer call. Require identical pre-existing C# syntax
+  after removing those methods. Record `test-additions.txt` alongside acceptance. Edits to existing
+  tests require an independent review limited to changed tests and potential loss of coverage.
+  Infrastructure, architecture tests and coverage controls require independent review.
+- For changes requiring independent review, a separate read-only Codex session has access to
+  the actual Git diff and the complete proposed codebase.
   Start in a separate empty directory to keep proposed instructions out of CLI configuration. Supply
   bounded instructions. The reviewer reads the parent and proposed tree IDs from private Git refs,
   opens the pristine checkout, standards and design signals directly and traces changes through
@@ -47,19 +54,39 @@ For a selected staged subset, `Commit` verifies only the index. Never stage unre
 - Only a successful exit and matching `accepted.txt` inside the new run directory count as local code acceptance.
   Never reuse a previous receipt. Cite the scope, result, tests and remaining limitations in the completion report.
   Do not mark the stage complete, proceed to dependent stages, or commit on failure.
-- The first independent review covers the full proposal. After rejection the next reviewer receives the
+- Each independent review focuses on the fix, including supporting tests, affected callers,
+  failure paths and later readers. At plan closure perform a whole-solution review against the ledger.
+  After rejection the next reviewer receives the
   blockers, changes between proposals and full current evidence. Focus on the fixes and affected behavior.
-  Block any newly discovered serious regression. Unrelated changes, a changed parent or file set, or unusable
-  history require a full review. An unchanged rejected proposal cannot obtain a pass by resubmission.
+  Include added and removed files. Block any newly discovered serious regression. Unrelated changes,
+  a different parent or insufficient earlier coverage require inspecting the current fix from the start.
+  An unchanged rejected proposal cannot obtain a pass by resubmission.
   Each rejection must match its original parent and tree. Invalid responses remain diagnostic only.
   A competing review of the same proposal in the same checkout stops before invoking a second reviewer.
   An exclusive file handle covers the history check through disposition, final verification and receipt.
   A byte-identical commit of accepted work receives fresh independent confirmation. Build, test and final
-  identity checks always run in full for code acceptance.
+  identity checks always run for the current proposal.
 - Ordinary README, top-level documentation, individual plan, progress and handoff Markdown changes alone require link and consistency checks.
   Decision records, architecture context, nested agent instructions and templates always require the gate.
   Governance, standards, skill, template, hook, build and CI changes require the code gate.
 - Builds and tests provide evidence for specific cases. Release and live two-machine acceptance remain separate.
+
+## Whole-solution remediation
+
+Use the commit hook once for each authorized stage commit. A separate working-tree acceptance
+before the same commit duplicates the independent review. Resolve findings before proceeding.
+
+For local stages 2–13 of the active 18 December whole-solution plan, identify affected Service
+classes or methods in the changed plan, under the single in-progress stage. Include integration
+cases for downstream readers, failure and restart paths. Use a single line such as
+`Service regressions: MirrorRecoveryTests TwoWayServiceTests.FastOverwritePreservesOldFileOnStagedChecksumMismatch`.
+Remove it on advancing. The other seven suites still run in full. Selection is a proposal for the
+independent reviewer to assess. Missing coverage blocks acceptance. Omit the line if uncertain.
+
+The full suite runs for unmatched names, unrecognized paths, unmapped Service test files,
+tooling, architecture checks, shared project configuration, Stage 14 and Windows CI.
+Never use a focused receipt for final verification or release. Check `selection.json`,
+`required.txt`, `discovered.txt` and the results in the same evidence directory.
 
 ## Review criteria
 

@@ -266,6 +266,12 @@ pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
 pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
 ```
 
+When committing an authorized stage, use the pre-commit gate as its acceptance check.
+Skip the duplicate `-Mode Accept` invocation. The active whole-solution remediation plan can
+[select Service regressions](../.agents/standards/automated-review.md#whole-solution-remediation)
+for intermediate local stages. Check `selection.json` for the actual test scope. Full coverage
+remains mandatory for gate changes, final integration and CI.
+
 The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes
 partially staged application changes. The hook checks its executable bit and compares the bootstrap
 scripts to the staged blobs before loading helpers. It checks those same entries and the exported
@@ -275,9 +281,13 @@ marked skip-worktree or assume-unchanged. They leave the Git flags intact. The s
 complete proposed index, including those paths. The eight required suites still apply if a project disappears.
 Each invocation gets its own evidence folder under
 `artifacts/architecture/runs`. Inspect the proposal, test results, signals, review and acceptance
-record there. The first review covers the full proposal. Follow-up reviews check prior blockers,
+record there. Each review covers the proposed fix and affected behavior. At remediation plan
+closure, review the entire solution. Follow-up reviews check prior blockers,
 corrections and affected behavior using the full current evidence for context. New serious
 regressions still block acceptance. These files include diffs, source and local paths. Keep them private.
+Ordinary test additions alone have a `test-additions.txt` receipt after deterministic checks.
+Changes to existing tests receive focused coverage review. Test infrastructure and gate changes
+always require independent review.
 The independent reviewer reads Git and the complete proposed solution on demand from an isolated
 directory. A private Git database names the parent and proposed tree under `refs/review/` and reads
 existing objects by hash. No temporary commits, branches or refs are added to the developer's repository.

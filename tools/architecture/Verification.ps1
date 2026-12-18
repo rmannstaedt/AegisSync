@@ -83,11 +83,71 @@ function Assert-Discovery {
     }
 }
 
-# Run the same deterministic checks locally and on the Windows CI runner.
+# A local stage may select Service classes or individual methods. All other assemblies
+# run in full. Resolve names against unfiltered discovery, never against reported results.
+function Get-StageSelection {
+    param([string[]] $Paths, [string[]] $Lines, [string[]] $Inventory)
+    $plan = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
+    if ($Paths -cnotcontains $plan -or !$Lines -or !$Inventory) { return }
+    $stage = $null
+    $active = $null
+    $names = $null
+    foreach ($line in $Lines) {
+        if ($line -cmatch '^### Stage (\d+) ') { $stage = [int]$Matches[1] }
+        elseif ($line -cmatch '^## ') { $stage = $null }
+        elseif ($line -cmatch '^\*\*In progress ·') {
+            if ($active -or $stage -notin (2..13)) { return }
+            $active = $stage
+        } elseif ($line -cmatch '^Service regressions:') {
+            if ($names -or !$active -or $active -ne $stage -or
+                $line -cnotmatch '^Service regressions: ([A-Za-z_]\w*(?:\.\w+)?(?: [A-Za-z_]\w*(?:\.\w+)?)*)$') { return }
+            $names = $Matches[1].Split(' ')
+        }
+    }
+    if (!$names) { return }
+    $classes = @($names | ForEach-Object { $_.Split('.')[0] })
+    $tests = $false
+    foreach ($path in $Paths) {
+        if ($path -ceq $plan -or $path -cmatch '^(docs/[^/]+|\.agents/context/(progress|HANDOFF|decisions))\.md$') { continue }
+        if ($path -cmatch '^src/AegisSync\.(Application|Cli|Domain|Infrastructure|Presentation(\.Wpf)?|Service(\.Endpoint(\.Aegis)?)?)/.+\.(cs|xaml)$') { continue }
+        if ($path -cmatch '^tests/AegisSync\.Service\.Tests/(\w+)\.cs$') {
+            if ($classes -cnotcontains $Matches[1]) { return }
+        } elseif ($path -cnotmatch '^tests/AegisSync\.(Application|Cli|Domain|Infrastructure|Presentation(\.Wpf)?)\.Tests/.+\.cs$') { return }
+        $tests = $true
+    }
+    if (!$tests) { return }
+
+    $found = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $cases = [Collections.Generic.List[string]]::new()
+    foreach ($case in $Inventory) {
+        if (!$case.StartsWith('aegissync.service.tests|', [StringComparison]::Ordinal)) { $cases.Add($case); continue }
+        if ($case -cnotmatch '^aegissync\.service\.tests\|AegisSync\.Service\.Tests\.(\w+)\.(\w+)(?:\(|$)') { return }
+        $class = $Matches[1]
+        $method = "$class.$($Matches[2])"
+        if ($names -ccontains $class) { $null = $found.Add($class); $cases.Add($case) }
+        elseif ($names -ccontains $method) { $null = $found.Add($method); $cases.Add($case) }
+    }
+    if ($found.Count -ne $names.Count) { return }
+    $clauses = foreach ($name in $names) {
+        if ($name.Contains('.')) { "FullyQualifiedName=AegisSync.Service.Tests.$name" }
+        else { "FullyQualifiedName~AegisSync.Service.Tests.$name." }
+    }
+    return [pscustomobject]@{
+        Stage = $active
+        Filter = 'FullyQualifiedName!~AegisSync.Service.Tests.|' + ($clauses -join '|')
+        Cases = $cases.ToArray()
+    }
+}
+
+# CI never passes proposal paths and always requires the complete inventory.
 function Invoke-Verification {
-    param([string] $Tree, [string] $Evidence)
+    param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @())
     Push-Location -LiteralPath $Tree
     try {
+        $planPath = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
+        $planLines = if ($LocalPaths -ccontains $planPath -and (Test-Path -LiteralPath $planPath)) {
+            Get-Content -LiteralPath $planPath
+        }
         $env:AEGISSYNC_RUN_UI_TESTS = '0'
         $env:AEGISSYNC_RUN_PERF_TESTS = '1'
         $results = Join-Path $Evidence 'tests'
@@ -97,8 +157,21 @@ function Invoke-Verification {
         Assert-AnalysisReceipts $Tree $analysis.FullName
         $expected = @(Get-UnfilteredCases)
         $expected | Set-Content -LiteralPath "$Evidence/discovered.txt"
-        $unfiltered = '-p:VSTestTestCaseFilter=', '-p:VSTestSetting=', '-p:RunSettingsFilePath=', '-p:VSTestCLIRunSettings='
-        & dotnet test AegisSync.slnx -c Release --no-build --no-restore -nodeReuse:false -m:1 @unfiltered --logger trx --results-directory $results
+        $target = $null
+        if ($LocalPaths -ccontains $planPath) {
+            $target = Get-StageSelection $LocalPaths $planLines $expected
+        }
+        $filter = ''
+        if ($target) {
+            $expected = $target.Cases
+            $filter = $target.Filter
+            Write-Host "Focused Service checks for Stage $($target.Stage). Seven other suites in full."
+        }
+        $expected | Set-Content -LiteralPath "$Evidence/required.txt"
+        $selection = @{ Filter=$filter; Required=$expected.Count; Full=(!$target) }
+        $selection | ConvertTo-Json | Set-Content -LiteralPath "$Evidence/selection.json"
+        $settings = "-p:VSTestTestCaseFilter=$filter", '-p:VSTestSetting=', '-p:RunSettingsFilePath=', '-p:VSTestCLIRunSettings='
+        & dotnet test AegisSync.slnx -c Release --no-build --no-restore -nodeReuse:false -m:1 @settings --logger trx --results-directory $results
         if ($LASTEXITCODE -ne 0) { throw 'Noninteractive verification failed.' }
 
         $suites = @{}

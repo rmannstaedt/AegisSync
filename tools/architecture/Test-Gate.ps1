@@ -125,6 +125,40 @@ function Test-ReviewerProcess {
         (Get-Process -Id $childId -ErrorAction SilentlyContinue)) { throw 'Reviewer timeout did not stop the child and retain diagnostics.' }
 }
 
+$baseline = 'namespace A; public sealed class RetryTests { [Fact] public void Existing() { Assert.True(Ok()); } }'
+$extra = '[Fact] public void Another() { Assert.False(Invalid()); }'
+$insert = $baseline.Insert($baseline.Length - 1, $extra)
+foreach ($prefix in 'global /*comment*/ using FactAttribute = Other;', 'using Fact = Other;', 'global using X;') {
+    if (Test-OnlyNewMethods '' "$prefix $baseline" 'RetryTests') { throw 'A using can alter test discovery.' }
+}
+foreach ($attr in '[Fact(Skip="slow")]', '[Other]', '[Fact][ModuleInitializerAttribute]', '[Theory][Custom]') {
+    if (Test-OnlyNewMethods '' $baseline.Replace('[Fact]', $attr) 'RetryTests') { throw "Unsupported attribute $attr" }
+}
+if (!(Test-OnlyNewMethods '' $baseline.Replace('[Fact]', '[Theory][InlineData(1)]').Replace('Existing()', 'Existing(int value)') 'RetryTests')) {
+    throw 'An ordinary new theory should require deterministic verification only.'
+}
+foreach ($arg in 'Skip = "Set AEGISSYNC_RUN_UI_TESTS=1 to run WPF UI automation tests."',
+         'Explicit = true','S\u006bip = "escaped"','SkipUnless = "SomeCondition"','custom: 2') {
+    $theory = '[Theory][InlineData(1, ' + $arg + ')] public void Added(int value) { Assert.Equal(1, value); }'
+    if ((Test-OnlyNewMethods '' "namespace A; public class RetryTests { $theory }" 'RetryTests') -or
+        (Test-OnlyNewMethods $baseline $insert.Replace($extra, $theory) 'RetryTests')) {
+        throw "Named arguments on a theory row require independent coverage review. $arg"
+    }
+}
+if (!(Test-OnlyNewMethods '' $baseline 'RetryTests') -or !(Test-OnlyNewMethods $baseline $insert 'RetryTests')) {
+    throw 'A standalone new test or method should only need deterministic verification.'
+}
+foreach ($unsafe in $insert.Replace('True(Ok())','True(true)'), $insert.Replace('Assert.True','return; Assert.True'),
+    $insert.Replace('Another','Existing'), $insert.Replace('[Fact]', '[Fact(Skip="slow")]'),
+    $insert.Replace('public sealed', '[Collection("x")] public sealed'), $insert.Replace('Another','Dispose')) {
+    if (Test-OnlyNewMethods $baseline $unsafe 'RetryTests') { throw 'Existing coverage may have changed.' }
+}
+if ((Get-TestReviewScope @('tests/AegisSync.Architecture.Tests/GateTests.cs') 'p' 's') -ne 'Fix' -or
+    (Get-TestReviewScope @('tests/AegisSync.Service.Tests/Fixture.cs') 'p' 's') -ne 'Fix' -or
+    (Get-TestReviewScope @('tests/AegisSync.Service.Tests/JobTests.cs','src/App.cs') 'p' 's') -ne 'Fix') {
+    throw 'Production or enforcement changes always require independent review.'
+}
+
 $suites = @{}
 foreach ($suite in 'Application','Architecture','Cli','Domain','Infrastructure','Presentation','Presentation.Wpf','Service') {
     $suites["AegisSync.$suite.Tests"] = 1
@@ -149,6 +183,42 @@ foreach ($name in $suites.Keys) {
     Assert-Blocked { Assert-RequiredSuites $missing @($missing.Keys) }
 }
 Assert-Blocked { Assert-RequiredSuites $suites @('AegisSync.Future.Tests') }
+
+# Only an explicitly scoped local remediation proposal can narrow Service execution.
+$planFile = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
+$planText = @('### Stage 3 — Recovery', '**In progress · Recovery**', 'Service regressions: RetryTests.Intact QueueTests')
+$inputs = @($planFile, 'src/AegisSync.Application/Services/Retry.cs', 'tests/AegisSync.Service.Tests/RetryTests.cs')
+$inventory = @(
+    'aegissync.architecture.tests|Architecture.Layering'
+    'aegissync.service.tests|AegisSync.Service.Tests.RetryTests.Intact(index: 1)'
+    'aegissync.service.tests|AegisSync.Service.Tests.RetryTests.Intact(index: 2)'
+    'aegissync.service.tests|AegisSync.Service.Tests.QueueTests.New'
+    'aegissync.service.tests|AegisSync.Service.Tests.RetryTests.IntactButUnrelated'
+)
+$pick = Get-StageSelection $inputs $planText $inventory
+Assert-Discovery $inventory[0..3] $pick.Cases
+Assert-Blocked { Assert-Discovery $pick.Cases $inventory[0..2] }
+foreach ($path in 'tools/architecture/Review.ps1','Directory.Build.props','tests/AegisSync.Service.Tests/Another.cs',
+        'tests/AegisSync.Architecture.Tests/Policy.cs','src/New/Other.cs','.agents/standards/automated-review.md') {
+    if (Get-StageSelection ($inputs + $path) $planText $inventory) { throw "Narrowed an uncertain change to $path." }
+}
+foreach ($bad in '14','4','duplicate','typo','unmatched','empty','multi') {
+    $modified = $planText.Clone()
+    switch ($bad) {
+        '14' { $modified[0] = '### Stage 14 — Close' }
+        '4' { $modified[1] = '**Accepted**' }
+        'duplicate' { $modified += $planText }
+        'typo' { $modified[2] += ' MissingTests' }
+        'unmatched' { $modified[2] = 'Service regressions: QueueTests' }
+        'empty' { $modified[2] = '' }
+        'multi' { $modified += 'Service regressions: QueueTests' }
+    }
+    if (Get-StageSelection $inputs $modified $inventory) { throw "Unsafe stage selection for $bad." }
+}
+if ((Get-StageSelection @() $planText $inventory) -or
+    (Get-StageSelection $inputs $planText ($inventory + 'aegissync.service.tests|Other.Suite'))) {
+    throw 'Only known local proposals with conventional Service names can narrow coverage.'
+}
 
 $fixture = @'
 <TestRun>
@@ -213,9 +283,12 @@ try {
             throw 'Re-review must include the prior blockers and actual corrections.'
         }
         Assert-Blocked { Get-ReviewFocus $current.FullName 'parent-old' $paths $schema }
+        if ((Get-ReviewFocus $current.FullName 'parent-new' ($paths + 'src/New.cs') $schema) -notlike 'Focused independent*') {
+            throw 'A file added to resolve a blocker must be covered by the correction review.'
+        }
         if ((Get-ReviewFocus $current.FullName 'different-new' $paths $schema) -or
             (Get-ReviewFocus $current.FullName 'parent-new' @('other.cs') $schema)) {
-            throw 'A different proposal must start a full review.'
+            throw 'A different proposal must review the new fix from the start.'
         }
         # A later review of B must never allow unchanged A to be resubmitted.
         $between = New-Item -ItemType Directory -Path "$($output.FullName)/between"

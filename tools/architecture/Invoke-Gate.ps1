@@ -61,14 +61,15 @@ try {
         exit 0
     }
 
-    if (!(Test-ReviewRequired $change.Files)) {
+    $closingPlan = $change.Files -cmatch '^\.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation\.md$'
+    if (!$closingPlan -and !(Test-ReviewRequired $change.Files)) {
         Write-Host 'No code or enforcement changes in this proposal.'
         exit 0
     }
     $work = Join-Path $scratch.FullName 'work'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
-    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence }
+    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence $change.Files }
 
     # Never read sources or the response schema from a directory in which the build ran.
     $review = New-Item -ItemType Directory -Path "$($scratch.FullName)/review"
@@ -78,19 +79,29 @@ try {
     Assert-SameExport $fingerprint $source
     $objects = Invoke-GateGit rev-parse --path-format=absolute --git-path objects
     Copy-Item -LiteralPath "$evidence/signals.json" -Destination $review.FullName
+    Copy-Item -LiteralPath "$evidence/selection.json","$evidence/suites.json" -Destination $review.FullName
     Copy-Item -LiteralPath "$($review.FullName)/change.diff" -Destination "$evidence/proposal.diff"
+    $scopeKind = Get-TestReviewScope $change.Files $change.Parent $source
     Invoke-ExclusiveReview $evidence $change.Scope $change.Files "$source/tools/architecture/review.schema.json" {
         param($focus)
-        Invoke-OutsideGateCheckout {
-            New-ReviewRepository $review.FullName $objects $fresh
-            Invoke-IndependentReview $source $change.Scope $evidence $focus
+        if ($scopeKind -eq 'Tests') {
+            $focus = "$focus`nReview only changes to tests and their impact on coverage. Check for weakened assertions, missing cases, altered fakes and hidden failures."
+        }
+        if ($closingPlan) {
+            $focus = "$focus`nFinal whole-solution review. Examine all layers and the full remediation ledger, including unchanged areas, cross-stage interactions, safety, architecture and test coverage. Verify all 26 findings and both regressions against the implementation."
+        }
+        if ($scopeKind -ne 'Additions') {
+            Invoke-OutsideGateCheckout {
+                New-ReviewRepository $review.FullName $objects $fresh
+                Invoke-IndependentReview $source $change.Scope $evidence $focus
+            }
         }
         Assert-SameExport $fingerprint $source
         $check = New-Item -ItemType Directory -Path "$($scratch.FullName)/after"
         $after = Get-GateSnapshot $check.FullName -Staged:$staged -Export
         if ($change.Scope -cne $after.Scope) { throw 'Proposal changed during verification. Run the gate again.' }
         Assert-SameExport $fingerprint "$($check.FullName)/work"
-    }
+    } -TestAdditions:($scopeKind -eq 'Additions')
 } finally {
     # Only the disposable export and private Git index created by this invocation.
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
@@ -106,4 +117,4 @@ try {
         [IO.Directory]::Delete($scratch.FullName, $true)
     }
 }
-Write-Host 'Build, tests and independent review passed for the unchanged proposal.'
+Write-Host "Required checks passed for the unchanged proposal ($scopeKind)."
