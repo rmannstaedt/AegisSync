@@ -284,9 +284,16 @@ be shown as an in-wizard multiline status/activity field while a new job is bein
 separate top-level navigation page. The field is visible only when it has data and is empty when a
 fresh definition begins.
 
-Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
-requests cleanup of existing wizard task records and resets the local definition state. Within one
-running UI session, unfinished definitions are kept in the current wizard flow. The primary
+Opening the desktop resets only that window. Other desktops can observe a preparation or Review
+without taking it over, cancelling it or clearing its plans. An open Review belongs to its desktop
+until the user closes Review, the desktop exits or the Orchestrator accepts Run. After a desktop
+crash the next attempt must prepare again. A failed control request or Orchestrator restart leaves
+an existing desktop's Review available for retry. If the destination-space check cannot reach
+the service, explain why Run was not sent. Clicking Run again must repeat that check. If the
+service may already have accepted the request, use the same request ID to retrieve its receipt.
+Never admit another run merely because a reply was lost. If any earlier job's status cannot be
+established, keep the current Review and its choices. Block new preparation, Refresh and Run
+until the Orchestrator can establish that no job is active. The primary
 left-navigation creation action says `Add job` and opens the named-job editor rather than resuming
 or exposing temporary wizard task records.
 

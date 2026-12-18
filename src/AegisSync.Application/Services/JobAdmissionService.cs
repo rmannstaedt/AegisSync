@@ -29,29 +29,35 @@ public sealed class JobAdmissionService(
     TwoWayReviewService? twoWayReview = null,
     IProfileRepository? profiles = null,
     WizardWorkspaceOptions? workspace = null,
-    IRunTimingProvider? recovery = null)
+    IRunTimingProvider? recovery = null,
+    ReviewLifetime? reviews = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
     private readonly AdmissionRecordWait _recordWait = new();
 
+    // A claim can move from the queue to durable execution during inspection.
+    public async Task<string?> FindIncumbentAsync(CancellationToken ct) =>
+        (await queue.ListAcceptedRunIdsAsync(ct)).FirstOrDefault() ??
+        (await jobs.ReservationProbe.InspectActiveJobsAsync(ct)).FirstOrDefault(j => j.Owner == JobOwner.Orchestrator)?.RunId;
+
     public bool IsRetryingAdmission(Guid requestId, bool group) =>
         _recordWait.IsRetrying((group ? "group-" : JobGroupRecord.SingleSubmissionPrefix) + requestId.ToString("N"));
 
-    public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct)
+    public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct, ReviewDesktop? desktop = null)
     {
         var plan = new SubmitGroupPlanDto(request.PlanPath, request.FolderPairId, DisplayName: null,
             request.SafetyOverrideApproved, request.JobDefinitionName, request.JobName, request.PlanRevision,
             request.SafetyAssessmentRevision);
-        var receipt = await SubmitPlansAsync([plan], request.RequestId, JobGroupRecord.SingleSubmissionPrefix, ct);
+        var receipt = await SubmitPlansAsync([plan], request.RequestId, JobGroupRecord.SingleSubmissionPrefix, desktop, ct);
         return receipt.Children.Single();
     }
 
     // The request identity lets a client recover the committed receipt after losing its response.
-    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct) =>
-        SubmitPlansAsync(request.Plans, request.RequestId, "group-", ct);
+    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct, ReviewDesktop? desktop = null) =>
+        SubmitPlansAsync(request.Plans, request.RequestId, "group-", desktop, ct);
 
     private async Task<SubmitGroupResultDto> SubmitPlansAsync(
-        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix, CancellationToken ct)
+        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix, ReviewDesktop? desktop, CancellationToken ct)
     {
         if (requestId == Guid.Empty)
             throw new JobAdmissionException("request-id-required", "Submission requires a stable request ID.");
@@ -63,12 +69,12 @@ public sealed class JobAdmissionService(
         var setupRevision = await gate.ReadRevisionAsync(ct);
         var minutes = (recovery?.GetRunTiming().Waits ?? WaitLimits.Defaults).JobRecordMinutes;
         return await _recordWait.RunAsync(groupId, fingerprint, minutes, reserve =>
-            TrySubmitAsync(items, requestId, admissionPrefix, groupId, fingerprint, setupRevision, reserve, ct), ct);
+            TrySubmitAsync(items, requestId, admissionPrefix, groupId, fingerprint, setupRevision, reserve, desktop, ct), ct);
     }
 
     private async Task<SubmitGroupResultDto> TrySubmitAsync(
         IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix,
-        string groupId, string fingerprint, Guid setupRevision, Action reserve, CancellationToken ct)
+        string groupId, string fingerprint, Guid setupRevision, Action reserve, ReviewDesktop? desktop, CancellationToken ct)
     {
         var previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
@@ -107,12 +113,12 @@ public sealed class JobAdmissionService(
         // Under the profile writer's gate and after checking any committed receipt.
         for (var index = 0; index < plans.Count; index++)
             await RequireCurrentMirrorAsync(plans[index], items[index], ct);
-        // Check the queue before the store. A claim can move from the queue to durable execution during inspection.
-        var incumbent = (await queue.ListAcceptedRunIdsAsync(ct)).FirstOrDefault() ??
-            (await jobs.ReservationProbe.InspectActiveJobsAsync(ct)).FirstOrDefault(j => j.Owner == JobOwner.Orchestrator)?.RunId;
+        var incumbent = await FindIncumbentAsync(ct);
         if (incumbent is not null)
             throw new JobAdmissionException("job-active",
                 $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
+        IReadOnlyList<WizardTaskDto> reviewed = reviews is null ? [] :
+            await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct, includeEarlierRevisions: true);
         // All pairs share the setting captured at approval. Retrying an existing receipt
         // must not change its policy when Settings has since been edited.
         var saved = previous?.Group.Children[0];
@@ -149,6 +155,7 @@ public sealed class JobAdmissionService(
             }, ct);
         }
 
+        reviews?.BindAdmission(reviewed, groupId);
         await groups.CommitAdmissionAsync(groupId, ct);
         return Receipt(group);
     }

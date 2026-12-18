@@ -153,6 +153,37 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.Equal(2, result.DeletedEntries);
     }
 
+    private static async Task RegisterImportAsync(string root)
+    {
+        var path = Path.Combine(root, "scan.imported.manifest.jsonl");
+        await File.WriteAllTextAsync(path, "{}");
+        var artifacts = new FileReviewArtifacts(new(root, root, EndpointJobRootMap.FromDictionary(
+            new Dictionary<string, string> { ["aegis"] = root, ["firebird"] = root })));
+        artifacts.Register(path, "wiz-owned");
+    }
+
+    [Fact]
+    public async Task ScratchPreviewRejectsReplacedImportAndPreservesUnownedFiles()
+    {
+        await RegisterImportAsync(_dir.Root);
+        var path = Path.Combine(_dir.Root, "scan.imported.manifest.jsonl");
+        var lookalike = Path.Combine(_dir.Root, "unknown.plan.json");
+        await File.WriteAllTextAsync(lookalike, "keep");
+        var target = new SetupDataResetCleanupTarget("Scratch", _dir.Root,
+            SetupDataResetTargetKind.WizardScratch, SetupDataResetCleanupMode.OwnedArtifactsOnly);
+        var cleaner = new FileSystemSetupDataCleaner();
+        var preview = await cleaner.PreviewAsync(target);
+        Assert.Contains(preview.Entries, x => x.Path == path);
+        Assert.DoesNotContain(preview.Entries, x => x.Path == lookalike);
+        File.Move(path, path + ".saved");
+        await File.WriteAllTextAsync(path, "{}");
+        var result = await cleaner.CleanAsync(target, preview);
+        Assert.Equal(SetupDataResetPathStatus.Rejected, result.Status);
+        Assert.Equal("{}", await File.ReadAllTextAsync(path));
+        Assert.Equal("keep", await File.ReadAllTextAsync(lookalike));
+        Assert.DoesNotContain((await cleaner.PreviewAsync(target)).Entries, x => x.Path == path);
+    }
+
     [Fact]
     public async Task CleanAsync_OwnedArtifactsOnly_DeletesMarkedChildRootButKeepsContainer()
     {
@@ -163,7 +194,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
             SetupDataResetTargetKind.WizardScratch,
             "Test scratch root.",
             DateTimeOffset.UtcNow);
-        await File.WriteAllTextAsync(Path.Combine(child, "scan.manifest.jsonl"), "{}");
+        await RegisterImportAsync(child);
         await File.WriteAllTextAsync(Path.Combine(root, "keep.txt"), "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
@@ -177,7 +208,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.True(Directory.Exists(root));
         Assert.False(Directory.Exists(child));
         Assert.True(File.Exists(Path.Combine(root, "keep.txt")));
-        Assert.Equal(3, result.DeletedEntries);
+        Assert.Equal(4, result.DeletedEntries);
     }
 
     [Fact]
@@ -190,7 +221,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
             SetupDataResetTargetKind.WizardScratch,
             "Test scratch root.",
             DateTimeOffset.UtcNow);
-        await File.WriteAllTextAsync(Path.Combine(child, "scan.manifest.jsonl"), "{}");
+        await RegisterImportAsync(child);
         await File.WriteAllTextAsync(Path.Combine(child, "keep.txt"), "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
@@ -203,7 +234,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
         Assert.True(Directory.Exists(root));
         Assert.True(Directory.Exists(child));
-        Assert.False(File.Exists(Path.Combine(child, "scan.manifest.jsonl")));
+        Assert.False(File.Exists(Path.Combine(child, "scan.imported.manifest.jsonl")));
         Assert.True(File.Exists(Path.Combine(child, SetupDataOwnershipMarker.FileName)));
         Assert.True(File.Exists(Path.Combine(child, "keep.txt")));
         Assert.Equal("Owned root contains unrecognized entries; the root folder will be kept.", result.Reason);

@@ -13,6 +13,19 @@ public static class OrchestratorHttpEndpoints
         app.Use(async (context, next) =>
         {
             try { await next(context); }
+            catch (WizardTaskStartBlockedException ex) when (!context.Response.HasStarted)
+            {
+                context.Response.StatusCode = StatusCodes.Status409Conflict;
+                await context.Response.WriteAsJsonAsync(new { error = ex.ErrorCode, status = ex.JobStatus,
+                    taskId = ex.TaskId, detail = ex.Message }, context.RequestAborted);
+            }
+            catch (InvalidDataException ex) when (!context.Response.HasStarted &&
+                (context.Request.Path.StartsWithSegments("/wizard") || context.Request.Path.StartsWithSegments("/plan")))
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await context.Response.WriteAsJsonAsync(new { error = "preparation-record-unavailable", detail = ex.Message },
+                    context.RequestAborted);
+            }
             catch (FileBusyException ex) when (!context.Response.HasStarted)
             {
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -301,12 +314,12 @@ public static class OrchestratorHttpEndpoints
             Results.Ok(admission.IsRetryingAdmission(requestId, group: true)));
 
         app.MapPost("/jobs/submit", (
-            SubmitDto request, JobAdmissionService admission, CancellationToken ct) =>
-            MapAdmissionAsync(() => admission.SubmitAsync(request, ct)));
+            SubmitDto request, JobAdmissionService admission, HttpContext context, CancellationToken ct) =>
+            MapAdmissionAsync(() => admission.SubmitAsync(request, ct, ReviewCaller.Read(context))));
 
         app.MapPost("/job-groups/submit", (
-            SubmitGroupDto request, JobAdmissionService admission, CancellationToken ct) =>
-            MapAdmissionAsync(() => admission.SubmitGroupAsync(request, ct)));
+            SubmitGroupDto request, JobAdmissionService admission, HttpContext context, CancellationToken ct) =>
+            MapAdmissionAsync(() => admission.SubmitGroupAsync(request, ct, ReviewCaller.Read(context))));
 
         app.MapPost("/job-groups/{groupId}/cancel", (
             string groupId, OrchestratorControlService controls, CancellationToken ct) =>

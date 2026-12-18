@@ -37,6 +37,9 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
                 ? WindowsLocalControlChannel.CreateClient(new Uri(WindowsLocalControlChannel.LocalAddress(baseAddress)).Port)
                 : throw new PlatformNotSupportedException("Local Orchestrator control requires Windows.")
             : new HttpClient { BaseAddress = address };
+        using var process = Process.GetCurrentProcess();
+        _http.DefaultRequestHeaders.Add(ReviewDesktop.Header,
+            $"{process.Id}/{process.StartTime.ToUniversalTime().Ticks}/{Guid.NewGuid():N}");
         _time = timeProvider ?? TimeProvider.System;
         _http.Timeout = Timeout.InfiniteTimeSpan;
         _ownsHttp = true;
@@ -411,6 +414,12 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
         return result?.Deleted ?? 0;
+    }
+
+    public async Task DiscardReviewAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await DeleteAsync("wizard/review", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
     }
 
     public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)

@@ -329,10 +329,11 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Func<RunPreparationRequestDto, Task<WizardTaskDto>>? StartRunPreparationTaskFactory { get; set; }
     public TaskCompletionSource? RunPreparationTaskStartedSignal { get; set; }
     public bool CancelWizardTaskLeavesTaskCancelling { get; set; }
+    public Exception? CancelWizardFailure { get; set; }
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
-    public TaskCompletionSource? ClearWizardTasksDelayGate { get; set; }
-    public TaskCompletionSource? ClearWizardTasksRequestedSignal { get; set; }
+    private int _profileLists;
+    public TaskCompletionSource? FirstProfileListDelayGate { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
     public Func<string, CancellationToken, Task<WizardTaskDto?>>? GetWizardTaskFactory { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
@@ -597,6 +598,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
         WizardTaskCancelCalls.Add(taskId);
+        if (CancelWizardFailure is { } failure) throw failure;
         var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
         var existingIsActive = existing?.Status is "Queued" or "Running" or "Cancelling";
         var status = CancelWizardTaskLeavesTaskCancelling && existingIsActive
@@ -632,16 +634,22 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return deleted;
     }
 
-    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    public int DiscardReviewCalls { get; private set; }
+    public Exception? DiscardFailure { get; set; }
+    public Task DiscardReviewAsync(CancellationToken cancellationToken = default)
     {
-        ClearWizardTasksRequestedSignal?.TrySetResult();
-        if (ClearWizardTasksDelayGate is not null)
-            await ClearWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+        DiscardReviewCalls++;
+        return DiscardFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
+
+    public Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
 
         ClearWizardTaskCalls++;
         var deleted = WizardTasks.Count;
         WizardTasks.Clear();
-        return deleted;
+        return Task.FromResult(deleted);
     }
 
     private static WizardTaskDto CompletedTask(
@@ -668,6 +676,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
     {
         ListProfilesRequestedSignal?.TrySetResult();
+        if (Interlocked.Increment(ref _profileLists) == 1 && FirstProfileListDelayGate is not null)
+            await FirstProfileListDelayGate.Task.WaitAsync(cancellationToken);
         if (ListProfilesDelayGate is not null)
             await ListProfilesDelayGate.Task.WaitAsync(cancellationToken);
 

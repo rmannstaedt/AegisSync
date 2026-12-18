@@ -17,6 +17,7 @@ public sealed class RunPreparationDirector
     private readonly IClock _clock;
     private readonly ILogger<RunPreparationDirector> _logger;
     private readonly IReviewInventoryStore? _reviewInventories;
+    private readonly IReviewArtifacts? _artifacts;
 
     public RunPreparationDirector(
         IEndpointRunPreparationWorker endpointWorker,
@@ -27,7 +28,8 @@ public sealed class RunPreparationDirector
         IFileSystem fileSystem,
         IClock clock,
         ILogger<RunPreparationDirector>? logger = null,
-        IReviewInventoryStore? reviewInventories = null)
+        IReviewInventoryStore? reviewInventories = null,
+        IReviewArtifacts? artifacts = null)
     {
         _endpointWorker = endpointWorker;
         _manifestImporter = manifestImporter;
@@ -38,6 +40,7 @@ public sealed class RunPreparationDirector
         _clock = clock;
         _logger = logger ?? NullLogger<RunPreparationDirector>.Instance;
         _reviewInventories = reviewInventories;
+        _artifacts = artifacts;
     }
 
     // A pair can advance once its own evidence is ready, independently of other endpoint roots.
@@ -300,7 +303,7 @@ public sealed class RunPreparationDirector
                         runId,
                         operation.Request.OperationId.Value,
                         overall.ElapsedMilliseconds);
-                    imported = await ImportEndpointManifestsAsync([endpointResult], pipelineToken);
+                    imported = await ImportEndpointManifestsAsync([endpointResult], wizardTaskId, pipelineToken);
                     _logger.LogInformation(
                         "Run preparation {RunId} manifest import completed for operation {OperationId} in {ImportElapsedMs} ms with {ManifestCount} manifest(s) at {ElapsedMs} ms.",
                         runId,
@@ -542,7 +545,7 @@ public sealed class RunPreparationDirector
 
     private async Task<Dictionary<ManifestKey, EndpointManifestImportResult>> ImportEndpointManifestsAsync(
         IReadOnlyList<EndpointPreparationResult> endpointResults,
-        CancellationToken cancellationToken)
+        string? wizardTaskId, CancellationToken cancellationToken)
     {
         var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
         foreach (var endpointResult in endpointResults)
@@ -553,6 +556,7 @@ public sealed class RunPreparationDirector
                 try
                 {
                     imported = await _manifestImporter.ImportManifestAsync(manifest, cancellationToken);
+                    _artifacts?.Register(imported.ImportedManifestPath, wizardTaskId);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

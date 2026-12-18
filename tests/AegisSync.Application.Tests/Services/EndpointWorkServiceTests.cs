@@ -433,6 +433,12 @@ public sealed class EndpointWorkServiceTests
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fifth = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var otherReturning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fs.BeforeMove = (from, to) =>
+        {
+            if (from == WorkingPath("op-other") && to == IncomingPath("op-other"))
+                otherReturning.TrySetResult();
+        };
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var successes = 0;
@@ -479,8 +485,11 @@ public sealed class EndpointWorkServiceTests
                 fs.AddFile(path, "{}"u8.ToArray(), Now);
             }
             await fifth.Task.WaitAsync(TimeSpan.FromSeconds(3), limit.Token);
+            // Shutdown can interrupt a claim while it is still in Working. Require the admission
+            // decision before cancellation so the test observes the busy launch being returned.
+            await otherReturning.Task.WaitAsync(limit.Token);
             Assert.Equal(1, successes);
-            Assert.True(fs.HasFile(IncomingPath("op-other")) || fs.HasFile(WorkingPath("op-other")));
+            Assert.True(fs.HasFile(WorkingPath("op-other")) || fs.HasFile(IncomingPath("op-other")));
             if (release)
             {
                 Volatile.Write(ref unlocked, true);

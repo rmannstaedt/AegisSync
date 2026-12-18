@@ -197,6 +197,11 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.RefreshReviewCommand.ExecuteAsync(null);
         Assert.False(vm.CanSubmit);
+        Assert.True(vm.ShowPlanReviewRows);
+        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-2").IsSkipped);
+        Assert.Equal("keep.flac", vm.PlanReviewStep.FilterText);
+        await vm.SubmitAsync();
+        Assert.Empty(client.GroupSubmissions);
         Assert.True(vm.RefreshReviewCommand.CanExecute(null));
         client.ProfilesByName["backup"] = client.ProfilesByName["backup"] with { FolderPairs = [photos, music] };
         await vm.RefreshReviewCommand.ExecuteAsync(null);
@@ -1077,6 +1082,39 @@ public sealed class NewJobWizardViewModelTests
         Assert.Null(sent.JobDefinitionName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Submit_WhenServiceIsDownCanRetryRunWithoutLosingReview(bool timeout)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview, JobName = "Photos" };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\current.plan.json", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Fast", TotalActions: 1,
+            CopyNew: 1, CopyOverwrite: 0, Skipped: 0, TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)],
+            PlanRevision: "same-revision"));
+        client.DestinationSpaceCheckResultFactory = _ => timeout
+            ? throw new TaskCanceledException("Transport timeout")
+            : throw new HttpRequestException("Service offline");
+
+        await vm.SubmitAsync();
+        Assert.True(vm.IsSubmitMessageFailure);
+        Assert.Contains("Orchestrator", vm.SubmitMessage);
+        Assert.Contains("Run", vm.SubmitMessage);
+        Assert.Empty(client.Submissions);
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.SubmitCommand.CanExecute(null));
+
+        client.DestinationSpaceCheckResultFactory = null;
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal(2, client.DestinationSpaceCheckCalls.Count);
+        Assert.Equal("same-revision", Assert.Single(client.Submissions).PlanRevision);
+        Assert.NotNull(vm.LastSubmittedRunId);
+    }
+
     [Fact]
     public async Task Submit_RetrySingleRunReusesTheReviewedRequestId()
     {
@@ -1521,7 +1559,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task InitializeFreshDefinition_ClearsAllWizardTasksAndLocalDefinition()
+    public async Task InitializeFreshDefinition_ResetsOnlyThisWindowAndPreservesOtherPreparations()
     {
         var client = new FakeOrchestratorControlClient();
         client.WizardTasks.Add(new WizardTaskDto(
@@ -1543,8 +1581,8 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.InitializeFreshDefinitionAsync();
 
-        Assert.Equal(1, client.ClearWizardTaskCalls);
-        Assert.Empty(client.WizardTasks);
+        Assert.Equal(0, client.ClearWizardTaskCalls);
+        Assert.Equal(["old-completed", "still-running"], client.WizardTasks.Select(task => task.TaskId));
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
         Assert.Null(vm.JobName);
         Assert.Null(vm.PairsStep.LeftPath);
@@ -1849,12 +1887,19 @@ public sealed class NewJobWizardViewModelTests
         await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.True(vm.IsPreparingPlanReview);
+        client.CancelWizardFailure = new TaskCanceledException("Cancellation timed out");
+        await vm.CloseFocusedSurfaceAsync();
+        Assert.False(returnedToJobs);
+        Assert.Contains("Cancellation timed out", vm.SubmitMessage);
+        Assert.Equal(0, client.DiscardReviewCalls);
+        Assert.True(vm.CanCloseFocusedSurface);
 
+        client.CancelWizardFailure = null;
         await vm.CloseFocusedSurfaceAsync();
         await startTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         Assert.True(returnedToJobs);
-        Assert.Equal(["prep-still-cancelling"], client.WizardTaskCancelCalls);
+        Assert.Equal(["prep-still-cancelling", "prep-still-cancelling"], client.WizardTaskCancelCalls);
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
     }
 

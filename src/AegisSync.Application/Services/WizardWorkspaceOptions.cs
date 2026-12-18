@@ -8,6 +8,9 @@ public sealed record WizardWorkspaceOptions(
     string? ProfilesFolder = null,
     string? DeepVerificationRoot = null)
 {
+    // Populated only by the Orchestrator for the lifetime of a single preparation.
+    internal string? ReviewTaskId { get; init; }
+
     public string ResolveScratchFolder() =>
         string.IsNullOrWhiteSpace(ScratchFolder)
             ? Path.Combine(JobsRoot, "WizardScratch")

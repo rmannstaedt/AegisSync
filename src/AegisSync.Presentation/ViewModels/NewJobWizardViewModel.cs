@@ -66,6 +66,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     private bool _hasFailedTwoWayPair;
     private bool _savingTwoWayChoice;
     private ReviewRefreshChoices? _refreshChoices;
+    private bool _closingReview;
+    private bool _refreshRequired;
     private CompareMode? _runCompareMode;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
@@ -76,6 +78,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private int _activePreparationGeneration;
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
+    private bool _canRetrySpaceCheck;
     private RetainedRunObserver? _retainedRun;
     private JobReviewPlansDto? _retainedPlans;
     private CancellationTokenSource? _retainedReviewLoad;
@@ -213,7 +216,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         (PlanReviewStep.HasActions || HasReviewedPlansToSubmit) && !_definitionSubmitted;
     public bool ShowRefreshReviewButton => IsFinalPlanReview && !_definitionSubmitted && _jobPairs.Count > 0;
     public bool CanChangeReviewActions =>
-        IsFinalPlanReview && !_definitionSubmitted && !IsPreparingPlanReview && CanEditReview;
+        IsFinalPlanReview && !_definitionSubmitted && !IsPreparingPlanReview && !_refreshRequired && CanEditReview;
 
     private bool HasTwoWayConflicts => PlanReviewStep.Actions.Any(action => action.NeedsResolution);
     private bool HasUnsettledTwoWayReview => _hasFailedTwoWayPair || _savingTwoWayChoice || HasTwoWayConflicts;
@@ -375,7 +378,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         !CompareStep.IsRunning &&
         PlanReviewStep.HasPlan &&
         (PlanReviewStep.HasActions || PlanReviewStep.HasPreparationWarning);
-    public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs;
+    public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs && !IsSubmitting && !_closingReview;
 
     public NewJobWizardViewModel(
         IOrchestratorControlClient client,
@@ -429,13 +432,34 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCloseFocusedSurface))]
     public async Task CloseFocusedSurfaceAsync(CancellationToken ct = default)
     {
-        var revision = ++_draftRevision;
-        StopRetainedReview();
-        if (IsPreparingPlanReview && CompareStep.CanCancel)
-            await CompareStep.CancelAsync(ct);
-        if (revision != _draftRevision)
+        if (!CanCloseFocusedSurface) return;
+        var revision = _draftRevision;
+        _closingReview = true;
+        NotifyAllCanExecute();
+        try
+        {
+            if (IsPreparingPlanReview && CompareStep.CanCancel)
+                await CompareStep.CancelAsync(ct);
+            if (!_definitionSubmitted && revision == _draftRevision && CurrentStep == WizardStep.PlanReview)
+                await _client.DiscardReviewAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            if (revision == _draftRevision)
+                SetSubmitMessage($"Could not close Review. Retry after the Orchestrator is available. {ex.Message}",
+                    SubmitMessagePresentation.Failure);
             return;
+        }
+        finally
+        {
+            _closingReview = false;
+            NotifyAllCanExecute();
+        }
+        if (revision != _draftRevision) return;
 
+        _draftRevision++;
+        StopRetainedReview();
         CancelActivePreparation();
         _savingTwoWayChoice = false;
         IsSubmitting = false;
@@ -451,7 +475,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
-        if (HasUnsettledTwoWayReview)
+        if (_closingReview || _refreshRequired || IsPreparingPlanReview || HasUnsettledTwoWayReview || IsSubmitting || _definitionSubmitted)
             return;
         NormalizeSubmitPathInputs();
         JobName = CleanJobName(JobName);
@@ -496,16 +520,15 @@ public partial class NewJobWizardViewModel : ObservableObject
                         JobName));
             }
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             if (revision != _draftRevision)
                 return;
             var message = _pendingSubmission is null
-                ? $"Run failed: {ex.Message}"
-                : _pendingSubmission.IsSingle
-                    ? $"Could not confirm submission. Retry Run to check the same request. {ex.Message}"
-                    : $"Could not confirm group submission. Retry Run to check the same request. {ex.Message}";
+                ? $"Run was not sent. Check the Orchestrator and click Run again. {ex.Message}"
+                : (_pendingSubmission.IsSingle ? "Could not confirm submission." : "Could not confirm group submission.") +
+                  $" Check the Orchestrator and click Run again to check the same request ({_pendingSubmission.Request.RequestId:D}). {ex.Message}";
             SetSubmitMessage(message, SubmitMessagePresentation.Failure);
             AppendWizardStatus(SubmitMessage);
         }
@@ -813,6 +836,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private async Task RefreshDestinationSpaceBlockAsync(CancellationToken ct)
     {
+        _canRetrySpaceCheck = false;
         if (_hasFailedTwoWayPair || HasTwoWayConflicts)
         {
             PlanReviewStep.ExecutionBlockText = _hasFailedTwoWayPair
@@ -847,14 +871,15 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ? null
                 : "Cannot run yet: " + string.Join(" ", errors.Select(FormatPreflightIssueForUser));
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
+            // Run retries the check. It still cannot submit until a fresh check succeeds.
+            _canRetrySpaceCheck = true;
             PlanReviewStep.ExecutionBlockText =
-                "Cannot run yet: destination-space safety could not be proved. " + ex.Message;
+                "Run was not sent. Destination space could not be checked. " +
+                "Check the Orchestrator and click Run again. " + ex.Message;
         }
         finally
         {
@@ -881,13 +906,13 @@ public partial class NewJobWizardViewModel : ObservableObject
         _ => false
     };
 
-    public bool CanSubmit => !_definitionSubmitted
+    public bool CanSubmit => !_definitionSubmitted && !_closingReview && !_refreshRequired
         && (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
         && !IsPreparingPlanReview
         && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
         && HasActionsReadyToSubmit
         && !HasUnsettledTwoWayReview
-        && !PlanReviewStep.HasExecutionBlock
+        && (!PlanReviewStep.HasExecutionBlock || _canRetrySpaceCheck)
         && !PlanReviewStep.IsCheckingExecutionSafety
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
@@ -1048,11 +1073,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task InitializeFreshDefinitionAsync(CancellationToken ct = default)
     {
         BeginFreshDefinition();
-        try { await _client.ClearWizardTasksAsync(ct); }
-        catch
-        {
-            // Startup cleanup is best effort; local job-definition state is still reset.
-        }
         await RefreshProfilesAsync(ct);
     }
 
@@ -1118,6 +1138,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         StopRetainedReview();
         CancelActivePreparation();
         _destinationSpaceCheckVersion++;
+        _refreshRequired = false;
+        _canRetrySpaceCheck = false;
         _destinationSpaceCheckCts?.Cancel();
         _pendingSubmission = null;
         _refreshChoices = null;
@@ -1456,7 +1478,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
 
     private bool CanRefreshReview => ShowRefreshReviewButton && !IsPreparingPlanReview && CanEditReview;
-    private bool CanEditReview => !_savingTwoWayChoice && !IsSubmitting && _pendingSubmission is null;
+    private bool CanEditReview => !_closingReview && !_savingTwoWayChoice && !IsSubmitting && _pendingSubmission is null;
 
     public IReadOnlyList<ReviewActionOption> GetReviewActionOptions(IReadOnlyCollection<SyncPlanRowViewModel> rows)
     {
@@ -1580,18 +1602,25 @@ public partial class NewJobWizardViewModel : ObservableObject
             new(target.Path, target.IsFolder, requested.ToString());
     }
 
+    private void ResetReviewForPreparation()
+    {
+        _reviewedPlans.Clear();
+        _preparationWarningText = null;
+        _hasFailedTwoWayPair = false;
+        PlanReviewStep.Reset();
+        PlanPath = null;
+    }
+
     private async Task RunPrepareForAllPairsAsync(CancellationToken ct, ReviewRefreshChoices? refreshChoices = null)
     {
         var activePreparation = BeginActivePreparation(ct);
         _destinationSpaceCheckCts?.Cancel();
-        _reviewedPlans.Clear();
-        _preparationWarningText = null;
-        _hasFailedTwoWayPair = false;
+        // A refused Refresh leaves the previous rows visible, but they cannot authorize Run.
+        _refreshRequired = refreshChoices is not null;
+        if (!_refreshRequired) ResetReviewForPreparation();
         SetPreparationSummaryAvailable(false);
-        PlanReviewStep.Reset();
         PreflightStep.Reset();
         CompareStep.Reset();
-        PlanPath = null;
         SetSubmitMessage(null);
         CurrentStep = WizardStep.PlanReview;
         IsPreparingPlanReview = true;
@@ -1603,6 +1632,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         try
         {
+            var nextPairs = _jobPairs.ToArray();
+            var nextName = JobName;
+            var nextId = _currentJobDefinitionId;
             if (refreshChoices is not null && _currentJobDefinitionName is { } definitionName)
             {
                 var profile = await _client.GetProfileAsync(definitionName, activePreparation.Cts.Token);
@@ -1615,24 +1647,22 @@ public partial class NewJobWizardViewModel : ObservableObject
                 if (pairs.Length == 0)
                     throw new InvalidOperationException("The saved job needs a folder pair before refreshing Review.");
 
-                _currentJobDefinitionId = profile.Id;
-                JobName = string.IsNullOrWhiteSpace(profile.Name) ? definitionName : profile.Name;
-                _jobPairs.Clear();
-                _jobPairs.AddRange(pairs);
-                refreshChoices.RetainBoundPairs(_jobPairs);
-                PairsStep.LoadPairs(_jobPairs);
+                nextId = profile.Id;
+                nextName = string.IsNullOrWhiteSpace(profile.Name) ? definitionName : profile.Name;
+                nextPairs = pairs;
+                refreshChoices.RetainBoundPairs(nextPairs);
             }
 
-            var preparedPairs = _jobPairs.Select(pair => ToRunPreparationPair(pair) with
+            var preparedPairs = nextPairs.Select(pair => ToRunPreparationPair(pair) with
             {
                 DirectionChoices = refreshChoices?.DirectionsFor(pair)
             }).ToArray();
             var result = await CompareStep.RunPreparationAsync(
                 new RunPreparationRequestDto(
-                    JobName,
+                    nextName,
                     preparedPairs,
                     _currentJobDefinitionName,
-                    _currentJobDefinitionId,
+                    nextId,
                     refreshChoices?.PreviousTwoWayReviews()),
                 activePreparation.Cts.Token);
             if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
@@ -1651,6 +1681,16 @@ public partial class NewJobWizardViewModel : ObservableObject
                 return;
             }
 
+            if (_refreshRequired)
+            {
+                ResetReviewForPreparation();
+                _currentJobDefinitionId = nextId;
+                JobName = nextName;
+                _jobPairs.Clear();
+                _jobPairs.AddRange(nextPairs);
+                PairsStep.LoadPairs(_jobPairs);
+                _refreshRequired = false;
+            }
             RememberPreparedPairResults(result.PairResults, refreshChoices, preparedPairs);
             if (result.PairResults.All(pair => pair.Status == "Planned" && pair.Plan is not null))
                 _refreshChoices = null;

@@ -9,6 +9,275 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorEngineHttpContractTests
 {
     [Fact]
+    public async Task WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var root = new TempDirectory();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var selector = Random.Shared.Next(20000, 64000);
+        const string mode = "OneWayLeftToRight";
+        var pairs = new[] { "one", "two" }.Select(id => new FolderPairDto(id, id, true,
+            Path.Combine(root.Root, id + "-left"), Path.Combine(root.Root, id + "-right"), null, null,
+            mode, "Fast", "ModifiedAndNewFilesOnly", "Delete", "LeaveUnresolved")).ToArray();
+        foreach (var pair in pairs)
+        {
+            Directory.CreateDirectory(pair.LeftPath);
+            Directory.CreateDirectory(pair.RightPath);
+            await File.WriteAllTextAsync(Path.Combine(pair.LeftPath, "data.txt"), pair.Id, ct);
+        }
+
+        Task<OrchestratorHttpHostFixture> Open() => OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, endpointStartGate: start.Task, localControlSelector: selector,
+            enablePreparationControls: true, retainedState: root);
+        using var first = new HttpOrchestratorControlClient($"aegissync://localhost:{selector}");
+        using var second = new HttpOrchestratorControlClient($"aegissync://localhost:{selector}");
+        var request = new RunPreparationRequestDto("Both", pairs.Select(p => new RunPreparationFolderPairDto(
+            p.Id, p.Id, true, p.LeftPath, p.RightPath, null, null, mode, "Fast")).ToArray(), JobDefinitionName: "both");
+        SubmitGroupDto run;
+        await using (var host = await Open())
+        {
+            await first.SaveProfileAsync(new("both", new ProfileDto("1", "both", "Both", pairs, [])), ct);
+            var active = await first.StartRunPreparationTaskAsync(request, ct);
+            try
+            {
+                while ((await first.GetWizardTaskAsync(active.TaskId, ct))?.Status == "Queued")
+                    await Task.Delay(20, ct);
+                Assert.Single(await second.ListWizardTasksAsync(ct));
+                await Blocked(() => second.StartRunPreparationTaskAsync(request, ct));
+                await Blocked(() => second.CancelWizardTaskAsync(active.TaskId, ct));
+                await Blocked(() => second.ClearWizardTasksAsync(ct));
+            }
+            finally { start.TrySetResult(); }
+            var completed = await WaitForWizardTaskAsync(first, active.TaskId);
+            Assert.True(completed.Status == "Succeeded", completed.ErrorMessage);
+            var plans = completed.RunPreparationResult!.PairResults;
+            Assert.Equal(2, plans.Count);
+            run = new(plans.Select(p => new SubmitGroupPlanDto(p.Plan!.PlanPath, p.FolderPairId,
+                p.DisplayName, false, "both", "Both", p.Plan.PlanRevision)).ToArray(), Guid.NewGuid());
+            await Blocked(() => second.StartRunPreparationTaskAsync(request, ct));
+            await Blocked(() => second.SubmitGroupAsync(run, ct));
+            Assert.Equal(0, await second.ClearCompletedWizardTasksAsync(ct));
+            await second.DiscardReviewAsync(ct);
+            Assert.All(run.Plans, p => Assert.True(File.Exists(p.PlanPath)));
+        }
+
+        var offline = await Record.ExceptionAsync(() => first.SubmitGroupAsync(run, ct));
+        Assert.False(ct.IsCancellationRequested);
+        Assert.True(offline is HttpRequestException or TimeoutException or OperationCanceledException,
+            offline?.ToString() ?? "An unavailable Orchestrator cannot accept Run.");
+
+        SubmitGroupResultDto receipt;
+        await using (var restarted = await Open())
+        {
+            await Blocked(() => second.StartRunPreparationTaskAsync(request, ct));
+            receipt = await first.SubmitGroupAsync(run, ct);
+            Assert.Equal(2, receipt.Children.Count);
+            Assert.Equal(receipt.GroupId, (await first.SubmitGroupAsync(run, ct)).GroupId);
+            await first.DiscardReviewAsync(ct);
+            await Blocked(() => second.StartRunPreparationTaskAsync(request, ct));
+            Assert.True((await new FileSystemJobGroupStore(restarted.JobsRoot, new SystemClock())
+                .FindAdmissionAsync(receipt.GroupId, ct))!.IsCommitted);
+        }
+
+        await using (var reopened = await Open())
+        {
+            var recovered = await first.SubmitGroupAsync(run, ct);
+            Assert.Equal(receipt.GroupId, recovered.GroupId);
+            Assert.Equal(receipt.Children.ToArray(), recovered.Children.ToArray());
+            Assert.Single(await first.ListJobGroupsAsync(ct));
+        }
+
+        static async Task Blocked(Func<Task> action)
+        {
+            var ex = await Assert.ThrowsAsync<HttpRequestException>(action);
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, ex.StatusCode);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(true, "missing")]
+    [InlineData(true, "omitted")]
+    [InlineData(true, "null")]
+    [InlineData(true, "duplicate")]
+    [InlineData(true, "different")]
+    [InlineData(false, null)]
+    public async Task WizardTask_ExitedDesktopDiscardsOnlyItsOwnUnreferencedArtifacts(bool referenced, string? damage)
+    {
+        using var root = new TempDirectory();
+        await using (var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true, retainedState: root))
+            await CheckDiscardAsync(host, referenced, damage);
+
+        if (referenced) return;
+        await using var restarted = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, retainedState: root);
+        using var third = new HttpOrchestratorControlClient(restarted.BaseAddress);
+        var left = Path.GetFullPath(Path.Combine(restarted.JobsRoot, "..", "From"));
+        var right = Path.GetFullPath(Path.Combine(restarted.JobsRoot, "..", "To"));
+        var direct = await third.PlanAsync(new(Path.Combine(restarted.ScratchFolder, "from.manifest.jsonl"),
+            Path.Combine(restarted.ScratchFolder, "to.manifest.jsonl"), "OneWayLeftToRight", "Checksum"));
+        var afterRestart = Assert.Single((await third.PrepareRunAsync(new("draft",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast")],
+            JobDefinitionName: "draft"))).Plans);
+        await SubmitProtocol.WriteAsync(new SubmitRequest
+        {
+            RunId = "direct-plan", PlanPath = direct.PlanPath, SubmittedAt = DateTimeOffset.UtcNow
+        }, restarted.SubmitFolder);
+        await third.DiscardReviewAsync();
+        Assert.True(File.Exists(direct.PlanPath));
+        Assert.False(File.Exists(afterRestart.PlanPath));
+        var retained = Assert.Single(Directory.GetFiles(Path.Combine(restarted.ScratchFolder, "Tasks"),
+            "unknown.txt", SearchOption.AllDirectories));
+        Assert.Equal("preserve", await File.ReadAllTextAsync(retained));
+        var standalone = Assert.Single(await third.ListWizardTasksAsync(),
+            task => task.Kind == "Plan" && task.PlanResult?.PlanPath != direct.PlanPath);
+        Assert.True(File.Exists(standalone.PlanResult!.PlanPath));
+        Assert.Equal("keep", await File.ReadAllTextAsync(
+            Path.Combine(restarted.ScratchFolder, "Tasks", standalone.TaskId, "user.txt")));
+    }
+
+    private static async Task CheckDiscardAsync(OrchestratorHttpHostFixture host, bool referenced, string? damage)
+    {
+        using var first = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var second = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "From")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "To")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(left, "file.txt"), "contents");
+        const string name = "draft";
+        await SaveProfileAsync(first, name, name, left, right, compareMode: "Fast");
+        var request = new RunPreparationRequestDto(name,
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast")],
+            JobDefinitionName: name);
+        var plan = Assert.Single((await first.PrepareRunAsync(request)).Plans);
+        var revised = await first.SavePlanApprovalsAsync(new(plan.PlanPath,
+            [new(Assert.Single(plan.Actions).ActionId, "Ignore")], plan.PlanRevision));
+        var sidecars = Directory.GetFiles(host.ScratchFolder, "*.review-inventory.json");
+        Assert.Equal(2, sidecars.Length);
+        var imports = Directory.GetFiles(host.ScratchFolder, "*.imported.manifest.jsonl");
+        Assert.Equal(2, imports.Length);
+        var unknown = Path.Combine(host.ScratchFolder, "unrelated.review-inventory.json");
+        await File.WriteAllTextAsync(unknown, "keep");
+        if (referenced)
+            await SubmitProtocol.WriteAsync(new SubmitRequest { RunId = "pending",
+                PlanPath = revised.PlanPath, SubmittedAt = DateTimeOffset.UtcNow }, host.SubmitFolder);
+
+        if (damage is not null)
+        {
+            var marker = revised.PlanPath + ".aegis-review";
+            var saved = await File.ReadAllTextAsync(marker);
+            var fields = System.Text.Json.Nodes.JsonNode.Parse(saved)!.AsObject();
+            if (damage == "missing") File.Delete(marker);
+            else
+            {
+                if (damage == "omitted") Assert.True(fields.Remove("TaskId"));
+                if (damage == "null") fields["TaskId"] = null;
+                if (damage == "different") fields["TaskId"] = "wiz-other";
+                await File.WriteAllTextAsync(marker, damage == "duplicate"
+                    ? saved.Insert(1, "\"TaskId\":\"other\",") : fields.ToJsonString());
+            }
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                first.SavePlanApprovalsAsync(new(revised.PlanPath, [], revised.PlanRevision)));
+        }
+        if (!referenced)
+        {
+            var queue = new FileSubmitQueue(host.SubmitFolder);
+            var malformed = Path.Combine(host.SubmitFolder, "bad.submit.json");
+            Directory.CreateDirectory(host.SubmitFolder);
+            await File.WriteAllTextAsync(malformed, "{broken");
+            Assert.Null(await queue.TryClaimAsync(malformed));
+            Assert.NotNull(await queue.TryFailUnreadableClaimAsync(malformed, "Unreadable"));
+            Assert.Empty(queue.ListReferencedPlanPaths());
+        }
+
+        var task = Assert.Single(await first.ListWizardTasksAsync());
+        Assert.Null(task.Review);
+        task = host.WizardTaskStore.Read(task.TaskId)!;
+        var lease = task.Review!;
+        // A reused process ID must never revive the previous owner's Review.
+        host.WizardTaskStore.Save(task with { Review = lease with
+            { Desktop = lease.Desktop with { StartedUtcTicks = lease.Desktop.StartedUtcTicks - 1 } } });
+        if (referenced)
+        {
+            var claim = Assert.Single(Directory.GetFiles(host.SubmitFolder, "*.submit.json"));
+            using var locked = File.Open(claim, FileMode.Open, FileAccess.Read, FileShare.None);
+            var busy = await Assert.ThrowsAsync<HttpRequestException>(() => second.DiscardReviewAsync());
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, busy.StatusCode);
+            Assert.All(sidecars.Concat(imports), path => Assert.True(File.Exists(path)));
+            Assert.True(File.Exists(revised.PlanPath));
+        }
+        if (damage is not null)
+        {
+            var unknownOwner = await Assert.ThrowsAsync<HttpRequestException>(() => second.DiscardReviewAsync());
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, unknownOwner.StatusCode);
+            Assert.All(sidecars.Concat(imports).Append(plan.PlanPath).Append(revised.PlanPath),
+                path => Assert.True(File.Exists(path)));
+            return;
+        }
+        await second.DiscardReviewAsync();
+        Assert.Contains("Desktop exited", await File.ReadAllTextAsync(
+            Path.Combine(host.ScratchFolder, "Tasks", "review-history.jsonl")));
+        Assert.Equal(referenced, File.Exists(plan.PlanPath));
+        Assert.Equal(referenced, File.Exists(revised.PlanPath));
+        Assert.All(sidecars.Concat(imports), path => Assert.Equal(referenced, File.Exists(path)));
+        Assert.Equal("keep", await File.ReadAllTextAsync(unknown));
+        if (!referenced)
+        {
+            var fresh = Assert.Single((await second.PrepareRunAsync(request)).Plans);
+            Assert.NotEqual(plan.PlanPath, fresh.PlanPath);
+            var revisedAgain = await second.ChangeReviewDirectionsAsync(new(fresh.PlanPath, [], fresh.PlanRevision,
+                [new("file.txt", false, nameof(TwoWayChoice.Skip))]));
+            var child = Assert.Single(await second.ListWizardTasksAsync(), t => t.Kind == "ReviewDirectionChange");
+            var unrelated = Path.Combine(host.ScratchFolder, "Tasks", child.TaskId, "unknown.txt");
+            await File.WriteAllTextAsync(unrelated, "preserve");
+            await second.DiscardReviewAsync();
+            Assert.False(File.Exists(fresh.PlanPath));
+            Assert.False(File.Exists(revisedAgain.PlanPath));
+            await second.ClearCompletedWizardTasksAsync();
+            Assert.Equal("preserve", await File.ReadAllTextAsync(unrelated));
+
+            var from = await WriteManifestAsync(Path.Combine(host.ScratchFolder, "from.manifest.jsonl"),
+                "L", ("track.txt", "contents"));
+            var to = await WriteManifestAsync(Path.Combine(host.ScratchFolder, "to.manifest.jsonl"), "R");
+            var pending = await second.StartPlanTaskAsync(new(from, to, "OneWayLeftToRight", "Checksum"));
+            var standalone = await WaitForWizardTaskAsync(second, pending.TaskId);
+            Assert.Equal("Succeeded", standalone.Status);
+            var keep = Path.Combine(host.ScratchFolder, "Tasks", pending.TaskId, "user.txt");
+            await File.WriteAllTextAsync(keep, "keep");
+            await second.ClearCompletedWizardTasksAsync();
+            Assert.NotNull(await second.GetWizardTaskAsync(pending.TaskId));
+            Assert.True(File.Exists(standalone.PlanResult!.PlanPath));
+            Assert.True(File.Exists(standalone.PlanResult.PlanPath + ".aegis-review"));
+        }
+    }
+
+    [Fact]
+    public async Task WizardTask_LegacyReviewNeedsExplicitDiscardAndNoLiveEndpointWork()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
+        using var first = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var next = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "From")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "To")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(left, "file.txt"), "contents");
+        await SaveProfileAsync(first, "old", "Old", left, right, compareMode: "Fast");
+        var request = new RunPreparationRequestDto("Old",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast")],
+            JobDefinitionName: "old");
+        var original = Assert.Single((await first.PrepareRunAsync(request)).Plans);
+        var task = Assert.Single(await first.ListWizardTasksAsync());
+        host.WizardTaskStore.Save(task with { Review = null });
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => next.StartRunPreparationTaskAsync(request));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, error.StatusCode);
+        Assert.True(File.Exists(original.PlanPath));
+        Assert.Equal(1, await next.ClearWizardTasksAsync());
+        Assert.False(File.Exists(original.PlanPath));
+        Assert.NotEqual(original.PlanPath, Assert.Single((await next.PrepareRunAsync(request)).Plans).PlanPath);
+    }
+
+    [Fact]
     public async Task WizardTask_RunPreparation_PreparesBothEndpointsAndReturnsPlan()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
@@ -398,6 +667,12 @@ public sealed class OrchestratorEngineHttpContractTests
         await Put(left, "edited", "third change", stamp.AddMinutes(2));
         var intact = await ReviewAsync();
         AssertConflicts(intact);
+        // Direction changes reuse the existing inventories. They can still diagnose incomplete
+        // history while the admission guard prevents a new scan, Refresh or Run.
+        var frozen = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
+        Task<PlanResultDto> ReconsiderAsync() => client.ChangeReviewDirectionsAsync(new(frozen.PlanPath, [],
+            frozen.PlanRevision, [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+
         if (gap == "damaged")
         {
             foreach (var field in new[] { "jobDefinitionId", "folderPairId" })
@@ -412,16 +687,30 @@ public sealed class OrchestratorEngineHttpContractTests
             await File.WriteAllTextAsync(jobFile, "{broken", ct);
         else
             File.Delete(jobFile);
-        var incomplete = await ReviewAsync();
+        var blocked = await Assert.ThrowsAsync<HttpRequestException>(() => client.PrepareRunAsync(request, ct));
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, blocked.StatusCode);
+        var safety = new SuspiciousBatchPlanSafetyGuard().Assess(await new JsonSyncPlanReader().ReadAsync(frozen.PlanPath, ct));
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(
+            new(frozen.PlanPath, safety.IsBlocked, definition, "History", "pair-1", frozen.PlanRevision,
+                safety.IsBlocked ? PlanRevision.ComputeSafetyAssessment(safety) : null, Guid.NewGuid()), ct));
+        Assert.True(rejected.StatusCode == System.Net.HttpStatusCode.Conflict, rejected.Message);
+        var incomplete = await ReconsiderAsync();
         AssertConflicts(incomplete);
         foreach (var row in incomplete.Actions.Where(row => row.RelativePath != "separate"))
             Assert.Contains("history", row.Message, StringComparison.OrdinalIgnoreCase);
         var revised = await client.ChangeReviewDirectionsAsync(new(incomplete.PlanPath, [], incomplete.PlanRevision,
             [new("gone", false, nameof(TwoWayChoice.RightToLeft))]), ct);
         Assert.Equal("CopyNew", revised.Actions.Single(row => row.RelativePath == "gone").Type);
+        var refresh = await Assert.ThrowsAsync<HttpRequestException>(() => ReviewAsync(revised));
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, refresh.StatusCode);
+        await File.WriteAllTextAsync(jobFile, saved, ct);
         var refreshed = await ReviewAsync(revised);
         Assert.Equal("CopyNew", refreshed.Actions.Single(row => row.RelativePath == "gone").Type);
         Assert.True(refreshed.Actions.Single(row => row.RelativePath == "edited").NeedsResolution);
+        if (gap == "damaged")
+            await File.WriteAllTextAsync(jobFile, "{broken", ct);
+        else
+            File.Delete(jobFile);
         var planFile = Path.Combine(Path.GetDirectoryName(jobFile)!, "plan.json");
         var planText = await File.ReadAllTextAsync(planFile, ct);
         if (gap == "damaged")
@@ -430,7 +719,7 @@ public sealed class OrchestratorEngineHttpContractTests
             {
                 var ambiguous = planText.Insert(planText.LastIndexOf('}'), "," + duplicate);
                 await File.WriteAllTextAsync(planFile, ambiguous, ct);
-                AssertUnknownScope(await ReviewAsync());
+                AssertUnknownScope(await ReconsiderAsync());
             }
             await File.WriteAllTextAsync(planFile,
                 planText.Replace("\"approval\":", "\"approval\":\"Skipped\",\"approval\":", StringComparison.Ordinal), ct);
@@ -440,7 +729,7 @@ public sealed class OrchestratorEngineHttpContractTests
             var unsupported = System.Text.Json.Nodes.JsonNode.Parse(planText)!;
             unsupported["schemaVersion"] = "unknown";
             await File.WriteAllTextAsync(planFile, unsupported.ToJsonString(), ct);
-            AssertUnknownScope(await ReviewAsync());
+            AssertUnknownScope(await ReconsiderAsync());
         }
         await File.WriteAllTextAsync(jobFile, saved, ct);
         AssertUnknownScope(await ReviewAsync());
@@ -457,9 +746,9 @@ public sealed class OrchestratorEngineHttpContractTests
         }, cancellationToken: ct, folderPairId: "pair-1");
         await host.JobStore.UpdateStatusAsync(unrelated, JobStatus.Completed, ct);
         await File.WriteAllTextAsync(Path.Combine(unrelated.JobFolder, "job.json"), "{broken", ct);
-        AssertConflicts(await ReviewAsync());
+        AssertConflicts(await ReconsiderAsync());
         await File.WriteAllTextAsync(Path.Combine(unrelated.JobFolder, "plan.json"), "{broken", ct);
-        AssertUnknownScope(await ReviewAsync());
+        AssertUnknownScope(await ReconsiderAsync());
 
         static void AssertUnknownScope(PlanResultDto plan)
         {
@@ -735,6 +1024,126 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal("pair-1", pairResult.FolderPairId);
         Assert.Equal("Planned", pairResult.Status);
         Assert.NotNull(pairResult.Plan);
+    }
+
+    [Fact]
+    public async Task WizardTask_RestartRetriesLockedPreparationLedger()
+    {
+        using var root = new TempDirectory();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        const string id = "unsettled";
+        const string operation = "prep-locked";
+        string ledger;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(retainedState: root))
+        {
+            first.WizardTaskStore.Save(new WizardTaskDto(id, "RunPreparation", "Running",
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, new("Preparing", 0, 0, 0, null),
+                null, null, null, JobDefinitionName: "original"));
+            var controls = Assert.IsAssignableFrom<IPreparationControlStore>(first.WizardTaskStore);
+            controls.SavePreparationControls([new(id, null, [new("firebird", operation)])]);
+            ledger = Path.Combine(first.ScratchFolder, "Tasks", "preparation-controls.json");
+        }
+        using var handle = File.Open(ledger, FileMode.Open, FileAccess.Read, FileShare.None);
+        await using var restart = await OrchestratorHttpHostFixture.StartAsync(
+            retainedState: root, orchestrationClock: new SystemClock(), enablePreparationControls: true);
+        while (restart.RecoveryStatus.Snapshot.Status != "failed") await Task.Delay(20, ct);
+        var controlPath = EndpointJobLayout.ControlRequestPath(restart.EndpointJobRoots["firebird"], operation);
+        Assert.False(File.Exists(controlPath));
+        using var client = new HttpOrchestratorControlClient(restart.BaseAddress);
+        await client.ListJobsAsync(ct);
+        handle.Dispose();
+        while (restart.WizardTaskStore.Read(id)?.Status != "Cancelled") await Task.Delay(20, ct);
+        Assert.True(File.Exists(controlPath));
+        var store = Assert.IsAssignableFrom<IPreparationControlStore>(restart.WizardTaskStore);
+        Assert.Empty(store.ReadPreparationControls());
+    }
+
+    [Fact]
+    public async Task WizardTask_CommittedReviewCannotBeReusedBeforeReconciliation()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "From")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "To")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(left, "file.txt"), "contents", ct);
+        const string name = "draft";
+        await SaveProfileAsync(client, name, name, left, right, compareMode: "Fast");
+        var plan = Assert.Single((await client.PrepareRunAsync(new(name,
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast")],
+            JobDefinitionName: name), ct)).Plans);
+        var run = new SubmitDto(plan.PlanPath, false, name, name, "pair-1", plan.PlanRevision, null, Guid.NewGuid());
+        var receipt = await client.SubmitAsync(run, ct);
+        while (!(await host.JobStore.ListJobsAsync(ct)).Any(j => j.RunId == receipt.RunId && j.Status == JobStatus.Completed))
+            await Task.Delay(20, ct);
+        var task = Assert.Single(host.WizardTaskStore.Inspect(ct));
+        Assert.NotNull(task.Review?.AdmissionId);
+        // Replay the restart boundary after commit, before the background owner has saved closure.
+        void RestoreBoundary() => host.WizardTaskStore.Save(task with { Review = task.Review! with { Closed = null } });
+        RestoreBoundary();
+        var duplicate = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitAsync(run with { RequestId = Guid.NewGuid() }, ct));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, duplicate.StatusCode);
+        RestoreBoundary();
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SavePlanApprovalsAsync(new(plan.PlanPath, [], plan.PlanRevision), ct));
+        Assert.Equal(receipt, await client.SubmitAsync(run, ct));
+        Assert.Single(await host.JobStore.ListJobsAsync(ct));
+    }
+
+    [Fact]
+    public async Task WizardTask_BusyAtRestartCannotBeOmittedOrSuperseded()
+    {
+        using var root = new TempDirectory();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        const string id = "unsettled";
+        string path;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(retainedState: root))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            await SaveProfileAsync(client, "other", "Other", @"C:\Left", @"H:\Right");
+            first.WizardTaskStore.Save(new WizardTaskDto(id, "RunPreparation", "Running",
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, new("Preparing", 0, 0, 0, null),
+                null, null, null, JobDefinitionName: "original"));
+            path = Path.Combine(first.ScratchFolder, "Tasks", id, "task.json");
+        }
+        var original = await File.ReadAllTextAsync(path, ct);
+        using var handle = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        await using var restart = await OrchestratorHttpHostFixture.StartAsync(
+            retainedState: root, orchestrationClock: new SystemClock(), enablePreparationControls: true);
+        using var second = new HttpOrchestratorControlClient(restart.BaseAddress);
+        while (restart.RecoveryStatus.Snapshot.Status is "not-started" or "recovering")
+            await Task.Delay(20, ct);
+        Assert.Equal("failed", restart.RecoveryStatus.Snapshot.Status);
+        async Task Unavailable(string code)
+        {
+            var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+                second.StartDeepVerificationTaskAsync(new("other"), ct));
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, error.StatusCode);
+            Assert.Contains(code, error.Message);
+            var list = await Assert.ThrowsAsync<HttpRequestException>(() => second.ListWizardTasksAsync(ct));
+            Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, list.StatusCode);
+            await using var gate = await restart.SetupGate.EnterAsync(ct);
+        }
+        await Unavailable("file-busy");
+        handle.Dispose();
+        await File.WriteAllTextAsync(path, "{", ct);
+        await Unavailable("preparation-record-unavailable");
+        File.Delete(path);
+        await Unavailable("preparation-record-unavailable");
+        await File.WriteAllTextAsync(path, original, ct);
+        while (restart.RecoveryStatus.Snapshot.Status != "complete")
+            await Task.Delay(30, ct);
+        var recovered = Assert.Single(await second.ListWizardTasksAsync(ct));
+        Assert.Equal(id, recovered.TaskId);
+        Assert.Equal("Cancelled", recovered.Status);
     }
 
     [Fact]
@@ -1048,7 +1457,7 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
-    public async Task WizardTask_ClearAll_RemovesAllPreparationRecords()
+    public async Task WizardTask_ClearAll_RequiresSettlementBeforeClearingRecords()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
@@ -1094,6 +1503,11 @@ public sealed class OrchestratorEngineHttpContractTests
                 WriteIndented = true
             }));
 
+        var blocked = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearWizardTasksAsync());
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.True(File.Exists(completed.PlanResult.PlanPath));
+        Assert.Equal("Running", (await client.GetWizardTaskAsync(manual.TaskId))!.Status);
+        host.WizardTaskStore.Save(manual with { Status = "Cancelled", CompletedAt = DateTimeOffset.UtcNow });
         var deleted = await client.ClearWizardTasksAsync();
 
         Assert.True(deleted >= 2);
@@ -1102,7 +1516,7 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
-    public async Task WizardTask_ClearAll_RemovesOrphanScratchArtifactsButKeepsSubmitReferencedPlans()
+    public async Task WizardTask_ClearAll_PreservesUnknownLookalikesAndReferencedPlans()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
@@ -1126,8 +1540,8 @@ public sealed class OrchestratorEngineHttpContractTests
 
         Assert.Equal(0, deleted);
         Assert.True(File.Exists(referencedPlan));
-        Assert.False(File.Exists(orphanPlan));
-        Assert.False(File.Exists(orphanManifest));
+        Assert.True(File.Exists(orphanPlan));
+        Assert.True(File.Exists(orphanManifest));
     }
 
     [Fact]
@@ -1609,7 +2023,8 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.JobsRoot));
         Assert.Empty(Directory.EnumerateFiles(aegisJobsRoot, "*", SearchOption.AllDirectories));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.ProfilesFolder));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(host.ScratchFolder));
+        Assert.Equal(["left.manifest.jsonl", "plan.plan.json"],
+            Directory.EnumerateFileSystemEntries(host.ScratchFolder).Select(Path.GetFileName).Order().ToArray());
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.DeepVerificationRoot));
     }
 
@@ -1771,6 +2186,8 @@ public sealed class OrchestratorEngineHttpContractTests
             Actions = []
         };
         await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        new FileReviewArtifacts(new(host.JobsRoot, host.ScratchFolder,
+            EndpointJobRootMap.FromDictionary(host.EndpointJobRoots))).Register(path, null);
         var preview = await client.PreviewClearAllDataAsync(["WizardScratch"]);
 
         var clear = client.ClearAllDataAsync(["WizardScratch"], preview.Revision);

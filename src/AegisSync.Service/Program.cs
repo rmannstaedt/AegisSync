@@ -500,6 +500,9 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(wizardWorkspace);
     builder.Services.AddSingleton<IEndpointManifestImporter>(manifestImporter);
     builder.Services.AddSingleton<EndpointDeepVerificationService>();
+    builder.Services.AddSingleton<IReviewArtifacts, FileReviewArtifacts>();
+    builder.Services.AddSingleton<IDesktopProcesses, DesktopProcesses>();
+    builder.Services.AddSingleton<ReviewLifetime>();
     builder.Services.AddSingleton<IReviewInventoryStore, FileReviewInventoryStore>();
     builder.Services.AddSingleton<RunPreparationDirector>();
     builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);

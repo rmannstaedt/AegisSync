@@ -42,6 +42,26 @@ public sealed class WizardTaskServiceTests
     }
 
     [Fact]
+    public void Restart_MissingRegisteredTaskBlocksAnotherJobUntilTheEndpointSettles()
+    {
+        var store = new InMemoryWizardTaskStore();
+        var clock = new FakeClock(Now);
+        var controls = new PreparationControlLedger(store, clock);
+        controls.Register("lost", ManagedEndpointRoles.Left, EndpointOperationId.Parse("unsettled"), default);
+        var restarted = new PreparationControlLedger(store, clock);
+        var service = CreateService(new BlockingEndpointRunPreparationWorker(), store, preparationControl: restarted);
+
+        service.RecoverInterruptedTasks(default);
+        Assert.Contains("lost", service.ListActiveTaskIds());
+        var pending = Assert.Single(restarted.Pending());
+        Assert.Throws<WizardTaskStartBlockedException>(() => service.StartDeepVerification("other", DataProfile()));
+        restarted.Acknowledge("lost", Assert.Single(pending.Targets));
+        service.FinishPreparationCancellation("lost");
+        Assert.Empty(service.ListActiveTaskIds());
+        Assert.Null(service.Get("lost"));
+    }
+
+    [Fact]
     public async Task StopAsync_CancelsAndDrainsRunningWizardTasks()
     {
         var worker = new BlockingEndpointRunPreparationWorker();
@@ -299,7 +319,6 @@ public sealed class WizardTaskServiceTests
                     ["aegis"] = @"C:\EndpointJobs"
                 }),
                 ProfilesFolder: @"C:\Profiles"),
-            fs,
             clock,
             new EndpointDeepVerificationService(
                 worker,
@@ -556,8 +575,12 @@ public sealed class WizardTaskServiceTests
             }
         }
 
-        public IReadOnlyList<WizardTaskDto> List()
+        public IReadOnlyList<WizardTaskState> ListForMaintenance(CancellationToken ct) =>
+            Inspect(ct).Select(t => new WizardTaskState(t.TaskId, t.Status)).ToArray();
+
+        public IReadOnlyList<WizardTaskDto> Inspect(CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 return _tasks.Values.ToArray();

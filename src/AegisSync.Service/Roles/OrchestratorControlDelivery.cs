@@ -39,7 +39,15 @@ public sealed class OrchestratorControlDelivery(
         if (preparationControl is null || wizardTasks is null)
             return;
 
-        foreach (var task in preparationControl.Pending())
+        IReadOnlyList<PreparationControlTask> pending;
+        try { pending = preparationControl.Pending(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Preparation controls unavailable for {EndpointId}. Retrying delivery.", endpoint.Value);
+            return;
+        }
+
+        foreach (var task in pending)
         {
             try
             {

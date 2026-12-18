@@ -27,11 +27,14 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
             if (!TryTaskPath(taskId, out var path))
                 return null;
 
-            if (!File.Exists(path))
+            if (!MaintenanceRecords.Exists(_tasksRoot, directory: true) ||
+                !MaintenanceRecords.Exists(Path.GetDirectoryName(path)!, directory: true))
                 return null;
-
-            var task = JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(path), JsonOptions);
-            return task is not null && IsPersistedTaskSafe(task, taskId) ? task : null;
+            if (!MaintenanceRecords.Exists(path))
+                throw new InvalidDataException($"Preparation '{taskId}' has no task record.");
+            var task = ReadTask(path);
+            ValidateTask(task, taskId);
+            return task;
         }
     }
 
@@ -44,6 +47,7 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
 
     public IReadOnlyList<WizardTaskState> ListForMaintenance(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (!MaintenanceRecords.Exists(_tasksRoot, directory: true))
@@ -65,6 +69,7 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
                         throw new InvalidDataException("Task identity does not match its directory.");
                     states.Add(state);
                 }
+                catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(file, ex); }
                 catch (JsonException ex)
                 {
                     throw new InvalidDataException("Unreadable task record during maintenance inspection.", ex);
@@ -74,40 +79,52 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
         }
     }
 
-    public IReadOnlyList<WizardTaskDto> List()
+    public IReadOnlyList<WizardTaskDto> Inspect(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            if (!Directory.Exists(_tasksRoot))
+            if (!MaintenanceRecords.Exists(_tasksRoot, directory: true))
                 return [];
-
             var tasks = new List<WizardTaskDto>();
             foreach (var directory in Directory.EnumerateDirectories(_tasksRoot))
             {
+                ct.ThrowIfCancellationRequested();
                 var taskId = Path.GetFileName(directory);
-                if (!EndpointJobLayout.IsSafeSegment(taskId))
-                    continue;
-
-                var file = Path.Combine(directory, "task.json");
-                if (!File.Exists(file))
-                    continue;
-
-                try
-                {
-                    var task = JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(file), JsonOptions);
-                    if (task is not null && IsPersistedTaskSafe(task, taskId))
-                        tasks.Add(task);
-                }
-                catch
-                {
-                    // Ignore malformed task records; per-task reads expose them as unavailable.
-                }
+                var path = Path.Combine(directory, "task.json");
+                if (!MaintenanceRecords.Exists(directory, directory: true) || !MaintenanceRecords.Exists(path))
+                    throw new InvalidDataException($"Preparation '{taskId}' has no task record.");
+                var task = ReadTask(path);
+                ValidateTask(task, taskId);
+                tasks.Add(task);
             }
 
-            return tasks
-                .OrderByDescending(t => t.CreatedAt)
-                .ToArray();
+            return tasks.OrderByDescending(t => t.CreatedAt).ToArray();
         }
+    }
+
+    private static void ValidateTask(WizardTaskDto task, string taskId)
+    {
+        if (!IsPersistedTaskSafe(task, taskId) || task.TaskId != taskId ||
+            task.Status is not ("Queued" or "Running" or "Cancelling" or "Succeeded" or "Failed" or "Cancelled") ||
+            task.Kind is not ("Plan" or "Preflight" or "DeepVerification" or "RunPreparation" or "ReviewDirectionChange" or "Scan") ||
+            task.Progress is null ||
+            task is { Kind: "RunPreparation", Status: "Succeeded", RunPreparationResult: null } ||
+            task.Review is { } lease && (lease.Desktop.ProcessId <= 0 || lease.Desktop.StartedUtcTicks <= 0 ||
+                lease.Desktop.Instance == Guid.Empty || lease.Closed is not (null or ReviewLease.Accepted or ReviewLease.Exited or ReviewLease.Discarded)))
+            throw new InvalidDataException($"Preparation '{taskId}' has an invalid identity, kind or status.");
+    }
+
+    private static WizardTaskDto ReadTask(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return JsonSerializer.Deserialize<WizardTaskDto>(stream, MaintenanceJson)
+                ?? throw new InvalidDataException($"Empty preparation record '{path}'.");
+        }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(path, ex); }
+        catch (JsonException ex) { throw new InvalidDataException($"Unreadable preparation record '{path}'.", ex); }
     }
 
     public void Save(WizardTaskDto task)
@@ -121,7 +138,7 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
                 "Wizard scratch workspace.",
                 task.CreatedAt);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            WriteTaskFile(path, JsonSerializer.Serialize(task, JsonOptions));
+            WriteTaskFile(path, JsonSerializer.Serialize(task, JsonOptions), durable: task.Review is not null && task.Status is "Queued" or "Succeeded");
         }
     }
 
@@ -132,14 +149,18 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
             var path = Path.Combine(_tasksRoot, "preparation-controls.json");
             try
             {
-                var tasks = JsonSerializer.Deserialize<PreparationControlTask[]>(File.ReadAllText(path), JsonOptions)
+                var tasks = JsonSerializer.Deserialize<PreparationControlTask[]>(File.ReadAllText(path), MaintenanceJson)
                     ?? throw new InvalidDataException("The preparation control ledger is empty.");
-                if (tasks.Any(task => !EndpointJobLayout.IsSafeSegment(task.TaskId) || task.Targets is null ||
-                    task.Targets.Any(target => !EndpointJobLayout.IsSafeSegment(target.EndpointId) ||
+                if (tasks.Any(task => task is null) ||
+                    tasks.Select(task => task.TaskId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tasks.Length ||
+                    tasks.Any(task => !EndpointJobLayout.IsSafeSegment(task.TaskId) || task.Targets is null ||
+                    task.Targets.Any(target => target is null || !EndpointJobLayout.IsSafeSegment(target.EndpointId) ||
                                                !EndpointJobLayout.IsSafeSegment(target.OperationId))))
                     throw new InvalidDataException("The preparation control ledger has an invalid operation identity.");
                 return tasks;
             }
+            catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(path, ex); }
+            catch (JsonException ex) { throw new InvalidDataException("Malformed preparation controls.", ex); }
             catch (FileNotFoundException) { return []; }
             catch (DirectoryNotFoundException) { return []; }
         }
@@ -162,44 +183,31 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationCo
             if (!TryTaskDirectory(taskId, out var directory))
                 return false;
 
-            if (!Directory.Exists(directory))
+            if (!MaintenanceRecords.Exists(directory, directory: true))
                 return false;
 
-            try
-            {
-                Directory.Delete(directory, recursive: true);
-                return true;
-            }
-            catch
-            {
+            var file = Path.Combine(directory, "task.json");
+            if (!MaintenanceRecords.Exists(file) ||
+                Directory.EnumerateFileSystemEntries(directory).Any(entry => entry != file))
                 return false;
-            }
+
+            var record = new SetupDataResetPreviewItem(file, SetupDataResetPreviewItemKind.File);
+            var folder = new SetupDataResetPreviewItem(directory, SetupDataResetPreviewItemKind.Directory);
+            var folderIdentity = SystemFileSystem.InspectSetupEntry(folder);
+            var recordIdentity = SystemFileSystem.InspectSetupEntry(record);
+            var task = ReadTask(file);
+            if (!IsPersistedTaskSafe(task, taskId) || task.Status is not ("Succeeded" or "Failed" or "Cancelled"))
+                return false;
+            SystemFileSystem.InspectSetupEntry(record, recordIdentity);
+            SystemFileSystem.InspectSetupEntry(folder, folderIdentity);
+            return true;
         }
     }
 
     public int DeleteAll()
     {
         lock (_gate)
-        {
-            if (!Directory.Exists(_tasksRoot))
-                return 0;
-
-            var deleted = 0;
-            foreach (var directory in Directory.EnumerateDirectories(_tasksRoot))
-            {
-                try
-                {
-                    Directory.Delete(directory, recursive: true);
-                    deleted++;
-                }
-                catch
-                {
-                    // Best effort cleanup; remaining records can be retried on the next pass.
-                }
-            }
-
-            return deleted;
-        }
+            return Inspect(default).Count(task => Delete(task.TaskId));
     }
 
     private static bool IsPersistedTaskSafe(WizardTaskDto task, string expectedTaskId) =>

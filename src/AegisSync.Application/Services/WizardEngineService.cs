@@ -13,6 +13,7 @@ public sealed class WizardEngineService
     private readonly EndpointPathNamespaces _endpointPaths;
     private readonly TwoWayReviewService? _twoWayReview;
     private readonly IReviewInventoryStore? _reviewInventories;
+    private readonly IReviewArtifacts? _artifacts;
 
     public WizardEngineService(
         IManifestReader manifestReader,
@@ -24,7 +25,8 @@ public sealed class WizardEngineService
         IClock clock,
         EndpointPathNamespaces? endpointPaths = null,
         TwoWayReviewService? twoWayReview = null,
-        IReviewInventoryStore? reviewInventories = null)
+        IReviewInventoryStore? reviewInventories = null,
+        IReviewArtifacts? artifacts = null)
     {
         _manifestReader = manifestReader;
         _planWriter = planWriter;
@@ -36,6 +38,7 @@ public sealed class WizardEngineService
         _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
         _twoWayReview = twoWayReview;
         _reviewInventories = reviewInventories;
+        _artifacts = artifacts;
     }
 
     public async Task<PlanResultDto> PlanAsync(
@@ -137,7 +140,11 @@ public sealed class WizardEngineService
         if (updated.Actions.SequenceEqual(plan.Actions))
             return SyncPlanDtoMapper.ToDto(plan, request.PlanPath);
 
-        return await WriteReviewAsync(updated, workspace, cancellationToken);
+        var result = await WriteReviewAsync(updated, workspace, cancellationToken);
+        if (plan.SyncMode.IsOneWay() && _reviewInventories is not null && workspace.ReviewTaskId is not null &&
+            await _reviewInventories.ReadAsync(request.PlanPath, request.PlanRevision!, cancellationToken) is { } inventory)
+            await _reviewInventories.SaveAsync(result.PlanPath, result.PlanRevision!, inventory, cancellationToken);
+        return result;
     }
 
     // Direction edits have no endpoint worker. They can only use the inventories behind this plan revision.
@@ -280,6 +287,7 @@ public sealed class WizardEngineService
         var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
         var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}-{NewScratchArtifactId()}.plan.json");
         await _planWriter.WriteAsync(plan, planPath, ct);
+        _artifacts?.Register(planPath, workspace.ReviewTaskId);
         return SyncPlanDtoMapper.ToDto(plan, planPath);
     }
 

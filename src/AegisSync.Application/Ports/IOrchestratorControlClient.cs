@@ -69,6 +69,7 @@ public interface IOrchestratorControlClient
     Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task DiscardReviewAsync(CancellationToken cancellationToken = default);
     Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default);
 
@@ -347,7 +348,8 @@ public sealed record WizardTaskDto(
     RunPreparationSnapshotDto? PreparationSnapshot = null,
     IReadOnlyList<WizardTaskActivityDto>? Activity = null,
     RunPreparationProgressDto? RunPreparationProgress = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    ReviewLease? Review = null);
 
 // Projects an observed task event for activity display.
 public sealed record WizardTaskActivityDto(

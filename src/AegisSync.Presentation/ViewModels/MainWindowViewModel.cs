@@ -69,6 +69,8 @@ public partial class MainWindowViewModel : ObservableObject
         if (!ShouldNavigateToJobsForWindowClose)
             return false;
 
+        await NewJob.CloseFocusedSurfaceAsync(ct);
+        if (ShouldNavigateToJobsForWindowClose) return true;
         CurrentPage = AppPage.Jobs;
         try { await JobsList.RefreshAsync(ct); }
         catch
@@ -102,7 +104,7 @@ public partial class MainWindowViewModel : ObservableObject
         try { await NewJob.InitializeFreshDefinitionAsync(); }
         catch
         {
-            // Startup cleanup/profile defaults are best effort; the Jobs page must remain usable.
+            // Loading profile defaults are best effort; the Jobs page must remain usable.
         }
     }
 

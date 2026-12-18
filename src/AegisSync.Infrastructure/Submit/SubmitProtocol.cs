@@ -293,7 +293,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
     public IReadOnlySet<string> ListReferencedPlanPaths()
     {
         var planPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!Directory.Exists(_submitFolder))
+        if (!MaintenanceRecords.Exists(_submitFolder, directory: true))
             return planPaths;
 
         foreach (var path in EnumerateSubmitReferenceFiles())
@@ -559,13 +559,13 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             yield return path;
 
         var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
-        if (!Directory.Exists(failedRoot))
+        if (!MaintenanceRecords.Exists(failedRoot, directory: true))
             yield break;
 
         foreach (var folder in Directory.EnumerateDirectories(failedRoot))
         {
             var failurePath = Path.Combine(folder, "failure.json");
-            if (!Path.GetFileName(folder).StartsWith('.') && File.Exists(failurePath))
+            if (!Path.GetFileName(folder).StartsWith('.') && MaintenanceRecords.Exists(failurePath))
                 yield return failurePath;
         }
     }
@@ -575,21 +575,25 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         try
         {
             using var stream = File.OpenRead(jsonPath);
-            using var document = JsonDocument.Parse(stream);
-            if (!document.RootElement.TryGetProperty("planPath", out var planPathElement) ||
-                planPathElement.ValueKind != JsonValueKind.String)
-            {
+            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = document.RootElement;
+            // An archived unreadable claim has no recoverable plan path. A live claim must always carry one.
+            if (Path.GetFileName(jsonPath) == "failure.json" && root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("planPath", out var path) && path.ValueKind == JsonValueKind.Null &&
+                root.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String && version.ValueEquals("1") &&
+                root.TryGetProperty("runId", out var run) && run.ValueKind == JsonValueKind.String &&
+                run.ValueEquals(Path.GetFileName(Path.GetDirectoryName(jsonPath))) &&
+                root.TryGetProperty("claimFileName", out var claim) && claim.ValueKind == JsonValueKind.String &&
+                claim.GetString()!.EndsWith(".processing.json", StringComparison.OrdinalIgnoreCase))
                 return;
-            }
-
-            var planPath = planPathElement.GetString();
-            if (!string.IsNullOrWhiteSpace(planPath))
-                planPaths.Add(Path.GetFullPath(planPath));
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("planPath", out var element) ||
+                element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(element.GetString()))
+                throw new InvalidDataException($"Missing plan reference in '{jsonPath}'.");
+            planPaths.Add(Path.GetFullPath(element.GetString()!));
         }
-        catch
-        {
-            // Best effort reference discovery; unreadable claims are handled by submit recovery.
-        }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(jsonPath, ex); }
+        catch (JsonException ex) { throw new InvalidDataException($"Unreadable plan reference '{jsonPath}'.", ex); }
     }
 
     public static string ToProcessingPath(string submitFilePath)

@@ -202,6 +202,9 @@ public sealed class SubmitProtocolTests : IDisposable
         Assert.True(File.Exists(Path.Combine(failureDir, "failure.json")));
         Assert.False(File.Exists(submitPath));
         Assert.Empty(queue.ListOrphanedProcessingFiles());
+        Assert.Empty(queue.ListReferencedPlanPaths());
+        await File.WriteAllTextAsync(submitPath, """{"planPath":null}""");
+        Assert.Throws<InvalidDataException>(() => queue.ListReferencedPlanPaths());
     }
 
     [Fact]

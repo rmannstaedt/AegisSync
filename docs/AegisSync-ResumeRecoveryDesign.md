@@ -378,6 +378,24 @@ The task remains **Cancelling** until local work has stopped and every registere
 settled. Pending intent and acknowledgments survive Orchestrator restart and are retried when
 an endpoint reconnects.
 
+### Review ownership and cleanup
+
+Startup and competing starts inspect all task records and the endpoint cancellation ledger.
+A busy, damaged or missing snapshot cannot prove that the endpoints are idle. A registration
+without its task is cancelled and stays reserved until the endpoints acknowledge it.
+
+A Review belongs to one desktop instance, identified by its local process ID, start time and
+instance ID. Loss of a named-pipe request does not establish exit. If the desktop exits before
+Run, the Orchestrator records the reason in `Tasks/review-history.jsonl` before reclaiming
+the abandoned files. If ownership is unknown, the operator can explicitly discard old records
+with `DELETE /wizard/tasks` after active work has stopped. Opening another window never does so.
+Committed runs continue independently. The receipt remains authoritative after a restart.
+
+New scratch plans, imported manifests and Review inventories have adjacent `.aegis-review`
+ownership records. Reclamation checks the task, pending submissions and file identities.
+An unknown file, replacement or referenced revision stays in place. Setup cleanup rechecks
+the preview and refuses cleanup while an open Review still needs the workspace.
+
 ## 6. Failed submissions
 
 If a submit claim cannot safely become a job, the Orchestrator publishes

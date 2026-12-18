@@ -39,7 +39,9 @@ public static class WindowsLocalControlChannel
                     PipeOptions.Asynchronous, TokenImpersonationLevel.Identification, HandleInheritability.None);
                 try
                 {
-                    await pipe.ConnectAsync(ct);
+                    // Connecting to a stopped local service should fail promptly. File-lock waits
+                    // and admission processing retain their independent timeouts once connected.
+                    await pipe.ConnectAsync(5000, ct);
                     return pipe;
                 }
                 catch

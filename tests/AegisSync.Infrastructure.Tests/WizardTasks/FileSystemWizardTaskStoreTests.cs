@@ -48,29 +48,26 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
     }
 
     [Fact]
-    public void Read_WhenPersistedTaskIdDoesNotMatchDirectory_ReturnsNull()
+    public void Read_WhenPersistedTaskIdDoesNotMatchDirectory_RejectsInvalidRecord()
     {
         var safeDirectory = Path.Combine(TasksRoot, "safe-task");
         Directory.CreateDirectory(safeDirectory);
         File.WriteAllText(Path.Combine(safeDirectory, "task.json"), Serialize(Task(@"..\outside")));
         var store = Store();
 
-        var task = store.Read("safe-task");
-
-        Assert.Null(task);
+        Assert.Throws<InvalidDataException>(() => store.Read("safe-task"));
     }
 
     [Fact]
-    public void List_SkipsPersistedTaskIdThatDoesNotMatchDirectory()
+    public void Inspect_RefusesPersistedTaskIdThatDoesNotMatchDirectory()
     {
         var safeDirectory = Path.Combine(TasksRoot, "safe-task");
         Directory.CreateDirectory(safeDirectory);
         File.WriteAllText(Path.Combine(safeDirectory, "task.json"), Serialize(Task(@"..\outside")));
         var store = Store();
 
-        var tasks = store.List();
-
-        Assert.Empty(tasks);
+        Assert.Throws<InvalidDataException>(() => store.Inspect(default));
+        Assert.True(File.Exists(Path.Combine(safeDirectory, "task.json")));
     }
 
     [Fact]
@@ -81,7 +78,7 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
 
         store.Save(original);
         var read = store.Read(original.TaskId);
-        var listed = Assert.Single(store.List());
+        var listed = Assert.Single(store.Inspect(default));
         var deleted = store.Delete(original.TaskId);
 
         Assert.NotNull(read);
@@ -124,7 +121,11 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
         }
         controls.RequestCancellation(taskId);
         controls.Acknowledge(taskId, source);
-        Assert.Equal(1, store.DeleteAll());
+        Assert.Equal(0, store.DeleteAll());
+        Assert.Equal("Cancelling", store.Read(taskId)!.Status);
+        // Simulate external loss of the task. Operator cleanup must never cause it.
+        Directory.Move(Path.Combine(TasksRoot, taskId), Path.Combine(_dir.Root, "withheld"));
+        Assert.Null(store.Read(taskId));
 
         var restarted = new PreparationControlLedger(Store(), clock);
         var pending = Assert.Single(restarted.Pending());
@@ -139,6 +140,41 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
         Assert.True(new PreparationControlLedger(Store(), clock).IsSettled(taskId));
         restarted.Complete(taskId);
         Assert.Empty(new PreparationControlLedger(Store(), clock).Pending());
+    }
+
+    [Fact]
+    public void Inspection_StopsOnLockedMissingOrMalformedRecordsAndHonorsCancellation()
+    {
+        var store = Store();
+        store.Save(Task("visible"));
+        store.Save(Task("locked", "Running"));
+        var file = Path.Combine(TasksRoot, "locked", "task.json");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Throws<FileBusyException>(() => store.Inspect(default));
+            Assert.Throws<FileBusyException>(() => store.ListForMaintenance(default));
+            Assert.Throws<FileBusyException>(() => store.Read("locked"));
+            Assert.Throws<OperationCanceledException>(() => store.Inspect(new CancellationToken(true)));
+        }
+        Assert.Equal(2, store.Inspect(default).Count);
+        File.WriteAllText(file, "{}");
+        Assert.Throws<InvalidDataException>(() => store.Inspect(default));
+        File.Delete(file);
+        Assert.Throws<InvalidDataException>(() => store.Inspect(default));
+        Assert.Throws<InvalidDataException>(() => store.Read("locked"));
+        Assert.NotNull(store.Read("visible"));
+    }
+
+    [Fact]
+    public void DeleteAll_CannotReclaimADirectoryWithUnrecognizedContents()
+    {
+        var store = Store();
+        store.Save(Task("known"));
+        var file = Path.Combine(TasksRoot, "known", "operator.txt");
+        File.WriteAllText(file, "keep me");
+        Assert.Equal(0, store.DeleteAll());
+        Assert.Equal("keep me", File.ReadAllText(file));
+        Assert.NotNull(store.Read("known"));
     }
 
     private string TasksRoot => Path.Combine(_dir.Root, "Tasks");

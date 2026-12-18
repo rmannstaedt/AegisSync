@@ -21,6 +21,33 @@ public sealed class MainWindowViewModelTests
         Assert.Equal(AppPage.Jobs, vm.CurrentPage);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TitleBarClosePreservesReviewUntilDiscardIsAcknowledged(bool timeout)
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            DiscardFailure = timeout ? new TaskCanceledException("offline") : new HttpRequestException("offline")
+        };
+        var vm = CreateViewModel(client);
+        vm.CurrentPage = AppPage.NewJob;
+        vm.NewJob.CurrentStep = WizardStep.PlanReview;
+        vm.NewJob.PlanReviewStep.Load(new("draft", "L", "R", "OneWayLeftToRight", "Fast", 1, 1, 0, 0, 10,
+            [new("act", "file", "CopyNew", "MissingRight", 10)]));
+        Assert.True(await vm.TryNavigateToJobsForWindowCloseAsync());
+        Assert.Equal(1, client.DiscardReviewCalls);
+        Assert.Equal(AppPage.NewJob, vm.CurrentPage);
+        Assert.Single(vm.NewJob.PlanReviewStep.Actions);
+        Assert.Contains("offline", vm.NewJob.SubmitMessage);
+
+        client.DiscardFailure = null;
+        Assert.True(await vm.TryNavigateToJobsForWindowCloseAsync());
+        Assert.Equal(2, client.DiscardReviewCalls);
+        Assert.Equal(AppPage.Jobs, vm.CurrentPage);
+        Assert.Empty(vm.NewJob.PlanReviewStep.Actions);
+    }
+
     [Fact]
     public async Task TryNavigateToJobsForWindowClose_JobsPage_DoesNotInterceptClose()
     {
@@ -61,34 +88,34 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
-    public async Task InitializeStartup_LoadsJobsBeforeNewJobCleanupCompletes()
+    public async Task InitializeStartup_LoadsJobsBeforeNewJobDefaultsCompletes()
     {
         var client = new FakeOrchestratorControlClient
         {
-            ClearWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
-            ClearWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+            FirstProfileListDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ListProfilesRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         };
         SeedRunnableProfile(client);
         var vm = CreateViewModel(client);
 
         await vm.InitializeStartupAsync();
-        await client.ClearWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.ListProfilesRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         Assert.False(vm.JobsList.IsLoading);
         Assert.Single(vm.JobsList.JobDefinitions);
         Assert.Equal(0, client.ClearWizardTaskCalls);
 
-        client.ClearWizardTasksDelayGate.SetResult();
-        await WaitUntilAsync(() => client.ClearWizardTaskCalls == 1);
+        client.FirstProfileListDelayGate.SetResult();
+        Assert.Equal(0, client.ClearWizardTaskCalls);
     }
 
     [Fact]
-    public async Task StartRunFromProfileRequest_WaitsForStartupCleanupBeforeStartingPreparation()
+    public async Task StartRunFromProfileRequest_WaitsForStartupDefaultsBeforeStartingPreparation()
     {
         var client = new FakeOrchestratorControlClient
         {
-            ClearWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
-            ClearWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            FirstProfileListDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ListProfilesRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
             RunPreparationTaskStartedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         };
         var summary = SeedRunnableProfile(client);
@@ -97,27 +124,27 @@ public sealed class MainWindowViewModelTests
         var vm = CreateViewModel(client);
 
         await vm.InitializeStartupAsync();
-        await client.ClearWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.ListProfilesRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         var runTask = vm.StartRunFromProfileRequestAsync(summary);
-        var startedBeforeCleanupFinished = await Task.WhenAny(
+        var startedBeforeDefaultsFinished = await Task.WhenAny(
             client.RunPreparationTaskStartedSignal.Task,
             Task.Delay(100)) == client.RunPreparationTaskStartedSignal.Task;
 
-        Assert.False(startedBeforeCleanupFinished);
+        Assert.False(startedBeforeDefaultsFinished);
 
-        client.ClearWizardTasksDelayGate.SetResult();
+        client.FirstProfileListDelayGate.SetResult();
         await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
         await runTask;
     }
 
     [Fact]
-    public async Task StartRunFromProfileRequest_DuringStartupRefreshWaitsForNewJobCleanupBeforePreparation()
+    public async Task StartRunFromProfileRequest_DuringStartupRefreshWaitsForNewJobDefaultsBeforePreparation()
     {
         var client = new FakeOrchestratorControlClient
         {
-            ClearWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
-            ClearWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            FirstProfileListDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ListProfilesRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
             ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
             ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
             RunPreparationTaskStartedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -131,13 +158,13 @@ public sealed class MainWindowViewModelTests
         await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         var runTask = vm.StartRunFromProfileRequestAsync(summary);
-        var startedBeforeCleanupFinished = await Task.WhenAny(
+        var startedBeforeDefaultsFinished = await Task.WhenAny(
             client.RunPreparationTaskStartedSignal.Task,
             Task.Delay(100)) == client.RunPreparationTaskStartedSignal.Task;
 
-        Assert.False(startedBeforeCleanupFinished);
+        Assert.False(startedBeforeDefaultsFinished);
 
-        client.ClearWizardTasksDelayGate.SetResult();
+        client.FirstProfileListDelayGate.SetResult();
         await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         client.ListJobsDelayGate.SetResult();

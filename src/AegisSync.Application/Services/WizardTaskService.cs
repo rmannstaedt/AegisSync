@@ -7,44 +7,40 @@ public sealed class WizardTaskService : IWizardTaskActivity
     private readonly WizardEngineService _engine;
     private readonly IWizardTaskStore _store;
     private readonly WizardWorkspaceOptions _workspace;
-    private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
     private readonly EndpointDeepVerificationService _deepVerification;
     private readonly IDeepVerificationMarkdownReportWriter _deepMarkdownWriter;
     private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
     private readonly IDeepVerificationReportStore _deepReportStore;
-    private readonly ISubmitPlanReferenceReader _submitPlanReferences;
+    private readonly ReviewLifetime? _reviews;
     private readonly RunPreparationDirector? _runPreparationDirector;
     private readonly PreparationControlLedger? _preparationControl;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _serviceStopping = new();
     private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _cleared = new(StringComparer.OrdinalIgnoreCase);
 
     public WizardTaskService(
         WizardEngineService engine,
         IWizardTaskStore store,
         WizardWorkspaceOptions workspace,
-        IFileSystem fileSystem,
         IClock clock,
         EndpointDeepVerificationService deepVerification,
         IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
         IDeepVerificationJsonReportWriter deepJsonWriter,
         IDeepVerificationReportStore deepReportStore,
-        ISubmitPlanReferenceReader? submitPlanReferences = null,
+        ReviewLifetime? reviews = null,
         RunPreparationDirector? runPreparationDirector = null,
         PreparationControlLedger? preparationControl = null)
     {
         _engine = engine;
         _store = store;
         _workspace = workspace;
-        _fileSystem = fileSystem;
         _clock = clock;
         _deepVerification = deepVerification;
         _deepMarkdownWriter = deepMarkdownWriter;
         _deepJsonWriter = deepJsonWriter;
         _deepReportStore = deepReportStore;
-        _submitPlanReferences = submitPlanReferences ?? EmptySubmitPlanReferenceReader.Instance;
+        _reviews = reviews;
         _runPreparationDirector = runPreparationDirector;
         _preparationControl = preparationControl;
     }
@@ -56,12 +52,12 @@ public sealed class WizardTaskService : IWizardTaskActivity
         return task;
     }
 
-    public WizardTaskDto StartReviewDirectionChange(PlanApprovalRequestDto request)
+    public WizardTaskDto StartReviewDirectionChange(PlanApprovalRequestDto request, string? reviewTaskId = null, ReviewDesktop? desktop = null)
     {
-        var task = NewTask("ReviewDirectionChange", "Updating Review.");
+        var task = NewTask("ReviewDirectionChange", "Updating Review.", desktop: desktop, rootTaskId: reviewTaskId);
         StartBackgroundTask(task.TaskId, async ct =>
         {
-            var plan = await _engine.SaveDirectionChoicesAsync(request, _workspace, ct);
+            var plan = await _engine.SaveDirectionChoicesAsync(request, _workspace with { ReviewTaskId = reviewTaskId }, ct);
             return RequireTask(task.TaskId) with
             {
                 Progress = new WizardTaskProgressDto("Review updated.", 0, 0, plan.TotalCopyBytes, null),
@@ -78,33 +74,26 @@ public sealed class WizardTaskService : IWizardTaskActivity
         return task;
     }
 
-    public WizardTaskDto StartRunPreparation(RunPreparationRequestDto request)
+    public WizardTaskDto StartRunPreparation(RunPreparationRequestDto request, CancellationToken ct = default, ReviewDesktop? desktop = null)
     {
         lock (_gate)
         {
             var jobDefinitionName = NormalizeJobDefinitionName(request);
-            if (!string.IsNullOrWhiteSpace(jobDefinitionName) &&
-                FindActiveRunPreparationTask(jobDefinitionName, request.JobDefinitionId) is { } activeTask)
-            {
-                var status = ToJobPreparationStatus(activeTask);
-                throw new WizardTaskStartBlockedException(
-                    "job-not-ready",
-                    status,
-                    activeTask.TaskId,
-                    $"Job '{jobDefinitionName}' is {status.ToLowerInvariant()} and cannot start yet.");
-            }
-
-            var task = NewTask("RunPreparation", "Queued preparation.", jobDefinitionName, request.JobDefinitionId);
+            RequireAvailable(ct);
+            _reviews?.CheckStart(desktop, preparing: true, ct);
+            var task = NewTask("RunPreparation", "Queued preparation.", jobDefinitionName, request.JobDefinitionId, desktop);
             StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
             return task;
         }
     }
 
     // Capture the loaded definition at acceptance. The profile name can be reused before the task runs.
-    public WizardTaskDto StartDeepVerification(string jobDefinitionName, SyncProfile profile)
+    public WizardTaskDto StartDeepVerification(string jobDefinitionName, SyncProfile profile, CancellationToken ct = default)
     {
         lock (_gate)
         {
+            RequireAvailable(ct);
+            _reviews?.CheckStart(null, preparing: false, ct);
             var task = NewTask("DeepVerification", "Queued deep verification.", jobDefinitionName, profile.Id);
             StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, profile, ct));
             return task;
@@ -114,8 +103,22 @@ public sealed class WizardTaskService : IWizardTaskActivity
     public WizardTaskDto? Get(string taskId) =>
         _store.Read(taskId) is { } task ? WithPreparationControlStatus(task) : null;
 
-    public IReadOnlyList<WizardTaskDto> List() =>
-        _store.List().Select(WithPreparationControlStatus).ToArray();
+    private void RequireAvailable(CancellationToken ct)
+    {
+        var tasks = _store.Inspect(ct);
+        var active = tasks.FirstOrDefault(task => !IsTerminal(task.Status));
+        var owner = active?.TaskId ?? _running.Keys.FirstOrDefault() ??
+            _preparationControl?.RegisteredTaskIds().FirstOrDefault();
+        if (owner is null)
+            return;
+
+        var status = active is null ? "Shutting down" : ToJobPreparationStatus(WithPreparationControlStatus(active));
+        throw new WizardTaskStartBlockedException("job-not-ready", status, owner,
+            $"Preparation '{owner}' is {status.ToLowerInvariant()}. Wait for it to finish.");
+    }
+
+    public IReadOnlyList<WizardTaskDto> List(CancellationToken ct = default) =>
+        _store.Inspect(ct).Select(WithPreparationControlStatus).ToArray();
 
     public IReadOnlyList<string> ListActiveTaskIds(CancellationToken ct = default)
     {
@@ -123,11 +126,11 @@ public sealed class WizardTaskService : IWizardTaskActivity
         lock (_gate)
             running = _running.Keys.ToArray();
 
-        return _store.ListForMaintenance(ct)
-            .Where(task => !IsTerminal(task.Status))
+        return _store.Inspect(ct)
+            .Where(task => !IsTerminal(task.Status) || ReviewLifetime.Open(task))
             .Select(task => task.TaskId)
             .Union(running, StringComparer.OrdinalIgnoreCase)
-            .Union(_preparationControl?.Pending().Select(task => task.TaskId) ?? [], StringComparer.OrdinalIgnoreCase)
+            .Union(_preparationControl?.RegisteredTaskIds() ?? [], StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
 
@@ -141,74 +144,71 @@ public sealed class WizardTaskService : IWizardTaskActivity
             : null;
     }
 
-    public int ClearTerminal()
+    public int ClearTerminal(CancellationToken ct = default)
     {
-        var tasks = _store.List();
-        var deletedTasks = new List<WizardTaskDto>();
-        var deleted = 0;
-        foreach (var task in tasks)
-        {
-            if (!IsTerminal(task.Status))
-                continue;
-
-            lock (_gate)
-            {
-                if (_running.ContainsKey(task.TaskId) || _preparationControl?.HasPendingTargets(task.TaskId) == true)
-                    continue;
-                _cleared.Add(task.TaskId);
-            }
-
-            if (_store.Delete(task.TaskId))
-            {
-                deletedTasks.Add(task);
-                deleted++;
-            }
-        }
-
-        var remainingTasks = _store.List();
-        CleanupScratchArtifacts(
-            deletedTasks,
-            remainingTasks,
-            includeOrphans: CanCleanOrphanScratchArtifacts(remainingTasks));
-
-        return deleted;
-    }
-
-    public int ClearAll()
-    {
-        var tasks = _store.List();
-        var persistedTaskIds = tasks.Select(t => t.TaskId).ToArray();
-
-        List<RunningWizardTask> running;
         lock (_gate)
         {
-            foreach (var task in tasks.Where(task => !IsTerminal(task.Status) && TracksEndpointWork(task)))
-                _preparationControl!.RequestCancellation(task.TaskId);
-            running = _running.Values.ToList();
-            foreach (var taskId in _running.Keys)
-                _cleared.Add(taskId);
-            foreach (var taskId in persistedTaskIds)
-                _cleared.Add(taskId);
+            var tasks = _store.Inspect(ct);
+            var ids = tasks.Where(task => IsTerminal(task.Status) && !ReviewLifetime.Open(task) &&
+                    !_running.ContainsKey(task.TaskId) && _preparationControl?.HasPendingTargets(task.TaskId) != true)
+                .Select(task => task.TaskId).ToHashSet(StringComparer.Ordinal);
+            // Retain a parent as long as any revision survives, even across interrupted
+            // cleanup or a directory containing an unrelated file. Its closure is authoritative.
+            var count = 0;
+            foreach (var revision in tasks.Where(task => task.Review?.RootTaskId is not null))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ids.Remove(revision.TaskId) && _store.Delete(revision.TaskId))
+                    count++;
+                else
+                    ids.Remove(revision.Review!.RootTaskId!);
+            }
+            // A terminal record that could not be retired is still a live reference.
+            // If interrupted, leave any detached files for identity-checked maintenance.
+            var removed = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in ids)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_store.Delete(id)) removed.Add(id);
+            }
+            _reviews?.Reclaim(removed, ct);
+            return count + removed.Count;
         }
+    }
 
-        foreach (var task in running)
-            task.Cancel();
+    // Cancellation must finish before an operator can clear a task or any of its imports.
+    public async Task<int> ClearAllAsync(CancellationToken ct)
+    {
+        await ReconcileReviewsAsync(null, true, ct);
+        if (ListActiveTaskIds(ct).FirstOrDefault() is { } active)
+            throw ReviewLifetime.Blocked(active);
+        return ClearTerminal(ct);
+    }
 
-        var deleted = _store.DeleteAll();
-        var remainingTasks = _store.List();
-        var remainingTaskIds = remainingTasks
-            .Select(t => t.TaskId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var deletedTasks = tasks
-            .Where(t => !remainingTaskIds.Contains(t.TaskId))
-            .ToArray();
+    public bool NeedsReconciliation => _reviews?.NeedsInspection == true;
 
-        CleanupScratchArtifacts(
-            deletedTasks,
-            remainingTasks,
-            includeOrphans: running.Count == 0 && CanCleanOrphanScratchArtifacts(remainingTasks));
+    public async Task ReconcileReviewsAsync(ReviewDesktop? discard, bool clearLegacy, CancellationToken ct)
+    {
+        if (_reviews is null) return;
+        var states = _store.ListForMaintenance(ct);
+        foreach (var state in states.Where(t => !IsTerminal(t.Status) && _reviews.Exited(t.Review?.Desktop)))
+            Cancel(state.TaskId);
 
-        return deleted;
+        var active = states.FirstOrDefault(t => !IsTerminal(t.Status))?.TaskId ??
+            _preparationControl?.RegisteredTaskIds().FirstOrDefault();
+        if (active is not null)
+        {
+            if (discard is not null || clearLegacy) throw ReviewLifetime.Blocked(active);
+            return;
+        }
+        await _reviews.ReconcileAsync(discard, clearLegacy, ct);
+    }
+
+    public WizardTaskDto? CancelOwned(string taskId, ReviewDesktop? desktop)
+    {
+        if (_store.Read(taskId)?.Review is { } lease && desktop != lease.Desktop)
+            throw ReviewLifetime.Blocked(taskId);
+        return Cancel(taskId);
     }
 
     public WizardTaskDto? Cancel(string taskId)
@@ -271,7 +271,18 @@ public sealed class WizardTaskService : IWizardTaskActivity
     {
         lock (_gate)
         {
-            foreach (var task in _store.List())
+            var tasks = _store.Inspect(cancellationToken);
+            var known = tasks.Select(task => task.TaskId).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in _preparationControl?.RegisteredTaskIds() ?? [])
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (known.Contains(id) || _running.ContainsKey(id)) continue;
+
+                // Never forget published work just because its task directory disappeared.
+                _preparationControl!.RequestCancellation(id);
+                FinishPreparationCancellation(id);
+            }
+            foreach (var task in tasks)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_running.ContainsKey(task.TaskId))
@@ -317,7 +328,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
         await Task.WhenAll(running.Select(t => t.Completion)).WaitAsync(cancellationToken);
     }
 
-    private WizardTaskDto NewTask(string kind, string stage, string? jobDefinitionName = null, string? jobDefinitionId = null)
+    private WizardTaskDto NewTask(string kind, string stage, string? jobDefinitionName = null, string? jobDefinitionId = null, ReviewDesktop? desktop = null, string? rootTaskId = null)
     {
         var now = _clock.UtcNow;
         var task = new WizardTaskDto(
@@ -332,8 +343,10 @@ public sealed class WizardTaskService : IWizardTaskActivity
             PreflightResult: null,
             ErrorMessage: null,
             JobDefinitionName: jobDefinitionName,
-            JobDefinitionId: jobDefinitionId);
+            JobDefinitionId: jobDefinitionId,
+            Review: desktop is null ? null : new ReviewLease(desktop, RootTaskId: rootTaskId));
         Save(task);
+        if (kind == "RunPreparation") _reviews?.Changed();
         return task;
     }
 
@@ -374,7 +387,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
         lock (_gate)
         {
-            _cleared.Remove(taskId);
             _running[taskId] = running;
         }
 
@@ -479,7 +491,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             Save(current with { Progress = current.Progress with { Stage = stage } });
         });
 
-        var result = await _engine.PlanAsync(request, _workspace, cancellationToken, stageProgress);
+        var result = await _engine.PlanAsync(request, _workspace with { ReviewTaskId = taskId }, cancellationToken, stageProgress);
         return RequireTask(taskId) with
         {
             Progress = new WizardTaskProgressDto("Plan complete.", 0, 0, result.TotalCopyBytes, null),
@@ -537,7 +549,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
         var result = await _runPreparationDirector.PrepareAsync(
             request,
-            _workspace,
+            _workspace with { ReviewTaskId = taskId },
             cancellationToken,
             progress,
             wizardTaskId: taskId);
@@ -764,156 +776,9 @@ public sealed class WizardTaskService : IWizardTaskActivity
     {
         lock (_gate)
         {
-            if (_cleared.Contains(task.TaskId))
-                return;
-
             _store.Save(WithPreparationControlStatus(task));
         }
     }
-
-    private void CleanupScratchArtifacts(
-        IReadOnlyCollection<WizardTaskDto> deletedTasks,
-        IReadOnlyCollection<WizardTaskDto> remainingTasks,
-        bool includeOrphans)
-    {
-        var scratchRoot = Path.GetFullPath(_workspace.ResolveScratchFolder());
-        var protectedPaths = BuildProtectedScratchArtifactPaths(scratchRoot, remainingTasks);
-        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var task in deletedTasks)
-        {
-            foreach (var path in EnumerateTaskScratchArtifactPaths(task))
-            {
-                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
-                    candidates.Add(normalized);
-            }
-        }
-
-        if (includeOrphans)
-        {
-            AddRootScratchFiles(scratchRoot, "*.manifest.jsonl", candidates);
-            AddRootScratchFiles(scratchRoot, "*.plan.json", candidates);
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (protectedPaths.Contains(candidate))
-                continue;
-
-            TryDeleteScratchArtifact(candidate);
-        }
-    }
-
-    private HashSet<string> BuildProtectedScratchArtifactPaths(
-        string scratchRoot,
-        IEnumerable<WizardTaskDto> remainingTasks)
-    {
-        var protectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var task in remainingTasks)
-        {
-            foreach (var path in EnumerateTaskScratchArtifactPaths(task))
-            {
-                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
-                    protectedPaths.Add(normalized);
-            }
-        }
-
-        foreach (var planPath in _submitPlanReferences.ListReferencedPlanPaths())
-        {
-            if (TryNormalizeScratchArtifactPath(planPath, scratchRoot, out var normalized))
-                protectedPaths.Add(normalized);
-        }
-
-        return protectedPaths;
-    }
-
-    private void AddRootScratchFiles(string scratchRoot, string searchPattern, ISet<string> candidates)
-    {
-        try
-        {
-            foreach (var path in _fileSystem.EnumerateFiles(scratchRoot, searchPattern))
-            {
-                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
-                    candidates.Add(normalized);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup; setup reset remains the explicit full preview/clear path.
-        }
-    }
-
-    private void TryDeleteScratchArtifact(string path)
-    {
-        try
-        {
-            if (_fileSystem.FileExists(path))
-                _fileSystem.Delete(path);
-        }
-        catch
-        {
-            // Best effort cleanup; locked files can be retried on the next cleanup pass.
-        }
-    }
-
-    private bool CanCleanOrphanScratchArtifacts(IReadOnlyCollection<WizardTaskDto> remainingTasks)
-    {
-        lock (_gate)
-        {
-            if (_running.Count > 0 || _preparationControl?.Pending().Count > 0)
-                return false;
-        }
-
-        return remainingTasks.All(t => IsTerminal(t.Status));
-    }
-
-    private static IEnumerable<string> EnumerateTaskScratchArtifactPaths(WizardTaskDto task)
-    {
-        if (!string.IsNullOrWhiteSpace(task.PlanResult?.PlanPath))
-            yield return task.PlanResult.PlanPath;
-    }
-
-    private static bool TryNormalizeScratchArtifactPath(
-        string? path,
-        string scratchRoot,
-        out string normalized)
-    {
-        normalized = "";
-        if (string.IsNullOrWhiteSpace(path))
-            return false;
-
-        try
-        {
-            var fullPath = Path.GetFullPath(path);
-            if (!IsUnderRoot(fullPath, scratchRoot))
-                return false;
-
-            var fileName = Path.GetFileName(fullPath);
-            if (!fileName.EndsWith(".manifest.jsonl", StringComparison.OrdinalIgnoreCase) &&
-                !fileName.EndsWith(".plan.json", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            normalized = fullPath;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool IsUnderRoot(string fullPath, string root)
-    {
-        var rootWithSeparator = EnsureTrailingSeparator(root);
-        return fullPath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string EnsureTrailingSeparator(string path) =>
-        path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)
-            ? path
-            : path + Path.DirectorySeparatorChar;
 
     private static bool IsTerminal(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";

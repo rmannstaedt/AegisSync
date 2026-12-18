@@ -690,7 +690,8 @@ public sealed class TwoWayServiceTests
         var plans = new ObservedAdmissionPlans();
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
             usePerEndpointStagingRoots: true, profiles: profiles, admissionPlans: plans);
-        using var prepare = new HttpOrchestratorControlClient(host.BaseAddress);
+        var clock = new AdmissionClock();
+        using var prepare = new HttpOrchestratorControlClient(host.BaseAddress, timeProvider: clock);
         var children = new List<SubmitGroupPlanDto>();
         foreach (var name in new[] { "alpha", "beta" })
         {
@@ -703,8 +704,7 @@ public sealed class TwoWayServiceTests
         }
         var config = await prepare.GetConfigurationAsync(ct);
         await prepare.UpdateConfigurationAsync(config with { Waits = new(JobRecordMinutes: 3) }, ct);
-        var clock = new AdmissionClock();
-        using var submit = new HttpOrchestratorControlClient(host.BaseAddress, timeProvider: clock);
+        var submit = prepare;
         var group = new SubmitGroupDto(children, Guid.NewGuid());
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (source == "stalled")
@@ -1002,7 +1002,8 @@ public sealed class TwoWayServiceTests
         await using (await host.SetupGate.EnterAsync(ct))
         {
             profiles.MeasureCurrentFlow.Value = true;
-            submission = host.Admission.SubmitGroupAsync(request, ct);
+            var desktop = Assert.Single(host.WizardTaskStore.Inspect(ct)).Review!.Desktop;
+            submission = host.Admission.SubmitGroupAsync(request, ct, desktop);
             await profiles.FirstRoundRead.WaitAsync(ct);
             Assert.Equal(pairCount + 1, profiles.Paths.Count);
             Assert.False(submission.IsCompleted);
@@ -1675,6 +1676,11 @@ public sealed class TwoWayServiceTests
         await PutAsync(pair.LeftPath, "tracked.txt", "edit", ct);
         var plan = await PrepareAsync(client, pair, ct);
         fault!.StopPublication();
+        const string copiedJob = "overlapping-copy";
+        await SaveDefinitionAsync(host, copiedJob, [pair], ct);
+        var overlapping = await PrepareAsync(client, pair, ct, copiedJob);
+        overlapping = await client.ChangeReviewDirectionsAsync(new(overlapping.PlanPath, [], overlapping.PlanRevision,
+            [new("tracked.txt", false, nameof(TwoWayChoice.LeftToRight))]), ct);
         var submitted = await SubmitAsync(client, pair, plan, ct);
         await fault.PublicationAttempted.Task.WaitAsync(ct);
         var metadata = await host.JobStore.ReadMetadataAsync(submitted.RunId, ct);
@@ -1685,9 +1691,9 @@ public sealed class TwoWayServiceTests
         var pointer = Assert.Single(Directory.GetFiles(host.JobsRoot, "current.json", SearchOption.AllDirectories));
         Assert.Contains(earlier, await File.ReadAllTextAsync(pointer, ct));
 
-        const string copiedJob = "overlapping-copy";
-        await SaveDefinitionAsync(host, copiedJob, [pair], ct);
-        var overlapping = await PrepareAsync(client, pair, ct, copiedJob);
+        var prepareBlocked = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            PrepareAsync(client, pair, ct, copiedJob));
+        Assert.Contains("job-active", prepareBlocked.Message);
         var blocked = await Assert.ThrowsAsync<HttpRequestException>(() =>
             SubmitAsync(client, pair, overlapping, ct, copiedJob));
         Assert.Contains("job-active", blocked.Message);
