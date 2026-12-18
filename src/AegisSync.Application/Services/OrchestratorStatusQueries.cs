@@ -58,19 +58,46 @@ public sealed class OrchestratorStatusQueries(
                 SubmissionFailure: failure.Message);
         }
         var checkpoint = await jobs.ReadProgressAsync(runId, ct);
-        if (checkpoint is not null)
+        var progress = await ProjectProgressAsync(metadata, checkpoint, now, ct);
+        if (JobStatuses.IsTerminal(metadata.Status))
         {
-            return ProjectStatus(metadata, checkpoint.TotalActions, checkpoint.Count,
-                checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct)), checkpoint.DestinationRoots);
+            // Only the published decision owns terminal counts. A checkpoint may
+            // still describe an earlier phase of this run, even after restart.
+            var summary = metadata.CompletionSummary;
+            return ProjectStatus(metadata, summary?.Planned ?? metadata.PlannedActions, state => state switch
+            {
+                ActionState.Finalized => summary?.Finalized ?? checkpoint?.Count(state) ?? 0,
+                ActionState.Skipped => summary?.Skipped ?? checkpoint?.Count(state) ?? 0,
+                ActionState.Failed => summary?.Failed ?? metadata.FailedActions,
+                ActionState.DestinationVerificationFailed => summary?.VerificationFailed ?? metadata.VerificationFailedActions,
+                _ => 0
+            }, progress, checkpoint?.DestinationRoots);
         }
+        if (checkpoint is not null)
+            return ProjectStatus(metadata, checkpoint.TotalActions, checkpoint.Count, progress, checkpoint.DestinationRoots);
 
-        RequestProgressRepair(metadata);
         return ProjectStatus(metadata, metadata.PlannedActions, state => state switch
         {
             ActionState.Failed => metadata.FailedActions,
             ActionState.DestinationVerificationFailed => metadata.VerificationFailedActions,
             _ => 0
-        }, progress: null, destination: null);
+        }, progress, destination: null);
+    }
+
+    private async Task<JobExecutionProgressDto?> ProjectProgressAsync(JobMetadata metadata,
+        JobProgressCheckpoint? checkpoint, DateTimeOffset now, CancellationToken ct)
+    {
+        var wait = fileWaits?.For(metadata);
+        var writing = metadata.PendingCompletion is not null;
+        if (checkpoint?.Matches(metadata) != true)
+        {
+            RequestProgressRepair(metadata);
+            return JobExecutionProgressDto.Notice(wait, writing);
+        }
+        return checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct)) with
+        {
+            IsWritingFinalReports = writing, FileWait = wait
+        };
     }
 
     private JobStatusDto ProjectStatus(
@@ -80,7 +107,7 @@ public sealed class OrchestratorStatusQueries(
             count(ActionState.DestinationVerifying), count(ActionState.Finalized), count(ActionState.Skipped),
             count(ActionState.Failed), count(ActionState.DestinationVerificationFailed), control.IsPaused(metadata.RunId),
             control.IsCancelRequested(metadata.RunId), metadata.DisplayName, metadata.ProfileId,
-            progress is null ? null : progress with { IsWritingFinalReports = metadata.PendingCompletion is not null, FileWait = fileWaits?.For(metadata) },
+            progress,
             (destination ?? []).DistinctBy(path => Path.GetPathRoot(path), StringComparer.OrdinalIgnoreCase)
             .SelectMany(DestinationFreeSpace).ToArray(), count(ActionState.Finalizing), ControlPhase(metadata.RunId, metadata.Status),
             metadata.JobDefinitionId, FolderPairId: metadata.FolderPairId,
@@ -134,14 +161,10 @@ public sealed class OrchestratorStatusQueries(
                     jobDefinitionName ??= metadata.ProfileId;
                     if (includeProgress)
                     {
-                        if (checkpoint is not null)
-                            snapshots.Add(checkpoint.ToProgress(now, await LoadHistoryAsync(checkpoint.HistoryKey, ct))
-                                with { IsWritingFinalReports = metadata.PendingCompletion is not null, FileWait = fileWaits?.For(metadata) });
-                        else
-                        {
-                            RequestProgressRepair(metadata);
-                            progressUnavailable = true;
-                        }
+                        var progress = await ProjectProgressAsync(metadata, checkpoint, now, ct);
+                        if (progress is not null)
+                            snapshots.Add(progress);
+                        progressUnavailable |= progress is null || progress.IsTelemetryUnavailable;
                     }
                 }
             }
@@ -180,7 +203,10 @@ public sealed class OrchestratorStatusQueries(
             children.Where(child => child.LastUpdatedAt is not null).Select(child => child.LastUpdatedAt)
                 .DefaultIfEmpty(group.LastUpdatedAt).Max(),
             JobGroupStatus.Aggregate(children.Select(child => child.Status)), group.GroupFolder, children,
-            displayName, jobDefinitionName, includeProgress && !progressUnavailable ? Aggregate(group.GroupId, snapshots) : null,
+            displayName, jobDefinitionName, !includeProgress ? null : progressUnavailable
+                ? JobExecutionProgressDto.Notice(EndpointFileWaits.Combine(snapshots.Select(s => s.FileWait)),
+                    snapshots.Any(s => s.IsWritingFinalReports))
+                : Aggregate(group.GroupId, snapshots),
             allPaused, phase, definitionIds.Length == 1 ? definitionIds[0] : null,
             EndpointObservations.Combine(active.Select(c => c.EndpointObservation)));
     }

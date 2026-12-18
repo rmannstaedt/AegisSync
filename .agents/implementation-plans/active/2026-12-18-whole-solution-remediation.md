@@ -67,7 +67,7 @@ The stage ledger is the scope inventory. All entries start open. Record closure 
 | 1 | H1 closed | R2 closed | Active writers and failure disposition |
 | 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 closed | | Stable completion and replay |
-| 4 | H10 | | History safe for deletion decisions |
+| 4 | H10 closed | | History safe for deletion decisions |
 | 5 | M3, M4 | R1 | Waits and truthful status |
 | 6 | H4, M1, M2 | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 | | Parked scans and bounded retry work |
@@ -89,7 +89,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 3 accepted, Stage 4 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 4 accepted, Stage 5 in progress** as of 2026-12-18. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -125,15 +125,17 @@ Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry
 
 ### Stage 4 — Keep incomplete history from strengthening a deletion
 
-**In progress · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+**Accepted · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
 
-Service regressions: OrchestratorEngineHttpContractTests.IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile PreparationHistoryMeasurements TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart TwoWayServiceTests.ScanEfficiency_FastMirrorRefreshAndReversalReadNoContent TwoWayServiceTests.RootRemovalCanRestoreOneFileThenRemoveAndRecreateTheConfiguredRoot
+
 
 Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
 
 ### Stage 5 — Keep waits visible and terminal counts authoritative
 
-**Pending · Status and UI · M3, M4, R1.** Add a deterministic HTTP test that opens progress.json exclusively during a source lock and another that simulates a transient replacement gap. In `OrchestratorStatusQueries` and group projection, preserve live `EndpointFileWaits` independently of a missing checkpoint. Represent unavailable telemetry honestly. Queue bounded repair outside polling. Keep the two-minute record policy for authoritative records. A stale progress sample must not outvote a terminal summary.
+**In progress · Status and UI · M3, M4, R1.** Add a deterministic HTTP test that opens progress.json exclusively during a source lock and another that simulates a transient replacement gap. In `OrchestratorStatusQueries` and group projection, preserve live `EndpointFileWaits` independently of a missing checkpoint. Represent unavailable telemetry honestly. Queue bounded repair outside polling. Keep the two-minute record policy for authoritative records. A stale progress sample must not outvote a terminal summary.
+
+Service regressions: OrchestratorDeferredCompletionTests.ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus OrchestratorDeferredCompletionTests.DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling OrchestratorDeferredCompletionTests.SilentQueuedRequestShowsElapsedWaitEvenWithoutProgress OrchestratorHttpContractTests.GetJobGroup_KnownGroup_IncludesAggregateExecutionProgress OrchestratorHttpContractTests.GetJobGroup_QueuedChild_IncludesQueuedPlanBytesInExecutionProgress OrchestratorHttpContractTests.GetJob_KnownRunId_IncludesExecutionProgress OrchestratorHttpContractTests.GetJob_PendingJobWithHistory_UsesHistoricalEtaSeed OrchestratorEngineHttpContractTests.WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip OrchestratorEngineHttpContractTests.WizardTask_DeepVerification_WritesReportsAndResultPaths TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart OrchestratorDeferredCompletionTests.GroupKeepsLiveWaitWithoutCheckpoint OrchestratorEngineHttpContractTests.PreparationPublishesDeepWaitsUntilTheLastLockedCounterpartIsReleased LargePlanProgressProjectionTests
 
 * Trace `RunPreparationDirector` → `WizardTaskService` → `WizardStepViewModels`. Surface first-file and zero-byte Deep waits even without totals. Update and clear on message-only changes. Exercise two waits, release and expiry. Preserve the Deep activity stream.
 * Drop the final checkpoint write in `ProgressTrackingActionEventLog`. Compare list, single, group, retained Review and both reports before and after restart. Bind counts to the completion revision or journal position. Exercise R1 on both endpoints, with no arbitrary sleeps in assertions. Repeat the 28 × 200 poll workload and require zero lost active waits, zero invented failures and no stale notices after release. Update status contracts, UI behavior and recovery docs.
@@ -255,6 +257,38 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-18 · Stage 5 initial gate `d0f0345c8d5f47418e9e57aca532907a` passed 1,445 tests
+  with 15 opt-in skips. Independent review identified the Jobs progress bar and a group fallback
+  which could show a partial total. Five new Presentation cases failed, then all 332 passed.
+  Jobs binds indeterminate progress and shows a notice while totals are unavailable. Fallback
+  aggregation requires complete child measurements. Restored test cancellation propagation.
+  Added LargePlanProgressProjectionTests to the gate. All three passed alongside both restart cases.
+  With the plan and journal inaccessible, 20 HTTP polls of 500,000 rows took 36.1 ms with
+  adaptive ETA and 52.0 ms without it. The separate missing-checkpoint case recovered.
+
+* 2026-12-18 · Stage 5. The first Deep wait and wait-only changes failed 3/3 Presentation cases,
+  single and grouped HTTP lost live waits 4/4 times under an exclusive progress handle, and both
+  stale-checkpoint tests reported zero finalized instead of one. RunPreparationDirector and WizardTaskService
+  already transported the waits. CompareStepViewModel now displays and clears them separately from counters.
+  Jobs and retained Review show notices independently of measured totals. OrchestratorStatusQueries
+  projects terminal counts from published completion metadata. JobProgressRepairQueue rebuilds stale
+  samples under the run writer lease with bounded journal pages and records the completion revision.
+  An additional real lock denying progress replacement delayed completed reports beyond 45 seconds.
+  FileSystemJobStore now retries optional progress publication at the next flush or repair. The
+  authoritative record policy is unchanged.
+* Verification on Windows .NET 11. Build clean. Application 602/602, Presentation 327/327 and
+  desktop 42/42 passed. The focused service cases passed 8/8 including zero-byte and nonempty
+  Deep counterparts locked together then released separately, two endpoints reporting waits,
+  replacement gaps and final reports under a denied progress replacement followed by host restart.
+  The expiry, retention and injected dropped-write tests passed. Reproduce the stress workload
+  with `AEGISSYNC_WAIT_STRESS=1` and the ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus
+  filter in Service.Tests. Across 28 jobs with 200 polls each, observed 0/5,600 lost waits
+  (originally 4), no invented failures and no stale waits after release. Updated the status API,
+  UI and recovery guidance.
+
+* 2026-12-18 · Stage 4 accepted in local commit `73d1f900`, gate `93ffbb9f6103430b840f67d6a85edae0`. H10 closed. Release gate passed 1,434 tests with 15 opt-in skips. Accepted tree `10dd53255b9851cb7dbd1352e030eb716f9666ac`. If history measurements are extended to malformed records, delegate through IReviewHistoryStore as the HTTP tests do.
+* 2026-12-18 · Stage 5 preflight `6132a4db2e3849a6a60be8d4b81bf00b`. Application owns status projection and bounded repair. Endpoint observations own live lock messages and durable terminal metadata owns counts. Presentation displays wait changes independently of the progress denominator.
 
 * 2026-12-18 · Stage 4 re-review `52f1f25c7915467dba169299e5102b58` found a separate load path
   for intact summaries and malformed plans. Both HTTP cases reproduced the missing Review plan.

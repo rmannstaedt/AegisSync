@@ -326,6 +326,11 @@ The UI shows whether work is scanning, comparing, awaiting approval, copying, aw
 While a file is locked, show the waiting path alongside current preparation or execution
 progress. Include the observation time and possible local applications when known.
 Clear the wait when resolved. Only expired waits count as lock failures.
+Show changes to the waiting paths even if no bytes have been read, the file is empty,
+or the preparation totals have not changed. During an execution measurement gap,
+show any active lock and mark the progress display indeterminate. Retained Review
+may label an earlier measurement as last reported. Never retain an earlier lock message.
+Use published completion counts for a finished run even if a progress sample is older.
 
 ### UI-STATUS-002 — Per-action state is visible when useful
 

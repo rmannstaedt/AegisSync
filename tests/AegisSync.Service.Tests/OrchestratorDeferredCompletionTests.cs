@@ -1048,6 +1048,19 @@ public sealed class OrchestratorDeferredCompletionTests
     [InlineData(false)]
     public async Task ExclusiveFileLockAllowsTheNextFileAndAppearsInJobStatus(bool sourceLock)
     {
+        var repeat = Environment.GetEnvironmentVariable("AEGISSYNC_WAIT_STRESS") == "1";
+        for (var i = 0; i < (repeat ? 14 : 1); i++)
+            await CheckFileWaitAsync(sourceLock, grouped: i % 2 == 1, repeat ? 200 : 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task GroupKeepsLiveWaitWithoutCheckpoint(bool sourceLock) =>
+        CheckFileWaitAsync(sourceLock, grouped: true, 1);
+
+    private static async Task CheckFileWaitAsync(bool sourceLock, bool grouped, int polls)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(35));
         var ct = limit.Token;
@@ -1070,8 +1083,11 @@ public sealed class OrchestratorDeferredCompletionTests
         }
         var plan = initial with { Actions = [first, second] };
         await new JsonSyncPlanWriter().WriteAsync(plan, path, ct);
-        var receipt = await client.SubmitAsync(
-            new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct);
+        var group = grouped ? await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
+            [new SubmitGroupPlanDto(path, "sharing", "Sharing")], Guid.NewGuid()), ct) : null;
+        var runId = group is null
+            ? (await client.SubmitAsync(new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), ct)).RunId
+            : Assert.Single(group.Children).RunId;
         await WaitForAsync(() => Task.FromResult(host.EndpointJobRoots.Values.All(root =>
             Directory.Exists(EndpointJobLayout.Incoming(root)) &&
             Directory.EnumerateFiles(EndpointJobLayout.Incoming(root), "*.endpoint-work.json").Any())), ct);
@@ -1081,15 +1097,44 @@ public sealed class OrchestratorDeferredCompletionTests
         {
             gate.SetResult();
             await WaitForAsync(() => Task.FromResult(File.Exists(Path.Combine(initial.RightRoot, "next.bin"))), ct);
-            await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.ExecutionProgress?.FileWait
+            await WaitForAsync(async () => (await client.GetJobAsync(runId, ct))?.ExecutionProgress?.FileWait
                 ?.Contains("payload.bin", StringComparison.OrdinalIgnoreCase) == true, ct);
-            var active = await client.GetJobAsync(receipt.RunId, ct);
+            for (var poll = 0; poll < polls; poll++)
+                await AssertWaiting();
+            var active = await client.GetJobAsync(runId, ct);
             Assert.Equal(JobStatus.Running, active?.Status);
             Assert.Equal(0, active?.Failed);
             Assert.Contains("temporarily locked", active?.ExecutionProgress?.FileWait);
+            var job = await host.JobStore.LoadJobAsync(runId, ct);
+            var progress = Path.Combine(job.JobFolder, "progress.json");
+            using (File.Open(progress, FileMode.Open, FileAccess.Read, FileShare.None))
+                await AssertWaiting(unavailable: true);
+            var moved = Path.Combine(job.JobFolder, "previous-progress.json");
+            File.Move(progress, moved);
+            await AssertWaiting();
+
+            async Task AssertWaiting(bool unavailable = false)
+            {
+                var waiting = Assert.IsType<JobStatusDto>(await client.GetJobAsync(runId, ct));
+                Assert.Equal(JobStatus.Running, waiting.Status);
+                Assert.Equal(0, waiting.Failed);
+                Assert.Contains("payload.bin", waiting.ExecutionProgress?.FileWait);
+                if (unavailable)
+                    Assert.True(waiting.ExecutionProgress!.IsTelemetryUnavailable);
+                if (group is not null)
+                {
+                    var status = await client.GetJobGroupAsync(group.GroupId, ct, includeExecutionProgress: true);
+                    Assert.Contains("payload.bin", status?.ExecutionProgress?.FileWait);
+                    if (unavailable)
+                        Assert.True(status!.ExecutionProgress!.IsTelemetryUnavailable);
+                    Assert.Equal(0, Assert.Single(status!.Children).FailedActions);
+                }
+            }
         }
-        await WaitForAsync(async () => (await client.GetJobAsync(receipt.RunId, ct))?.Status == JobStatus.Completed, ct);
-        Assert.Null((await client.GetJobAsync(receipt.RunId, ct))?.ExecutionProgress?.FileWait);
+        await WaitForAsync(async () => (await client.GetJobAsync(runId, ct))?.Status == JobStatus.Completed, ct);
+        Assert.Null((await client.GetJobAsync(runId, ct))?.ExecutionProgress?.FileWait);
+        if (group is not null)
+            Assert.Null((await client.GetJobGroupAsync(group.GroupId, ct, includeExecutionProgress: true))?.ExecutionProgress?.FileWait);
         Assert.Equal("Payload for sharing", await File.ReadAllTextAsync(destination, ct));
         Assert.Equal("Payload for sharing", await File.ReadAllTextAsync(Path.Combine(initial.RightRoot, "next.bin"), ct));
     }
@@ -1492,13 +1537,36 @@ public sealed class OrchestratorDeferredCompletionTests
     [InlineData(true)]
     public async Task DeferredGroup_PublishesFinalReportsAndStatusWithoutProgressPolling(bool destinationChanged)
     {
+        using var retained = new TempDirectory();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
         var ct = timeout.Token;
+        var savedCheckpoints = new Dictionary<string, string>();
+        var groupId = await CompleteGroupAsync(destinationChanged, savedCheckpoints, retained, ct);
+        foreach (var (path, stale) in savedCheckpoints)
+            await File.WriteAllTextAsync(path, stale, ct);
+        await using var restarted = await OrchestratorHttpHostFixture.StartAsync(retainedState: retained);
+        using var client = new HttpOrchestratorControlClient(restarted.BaseAddress);
+        var group = Assert.IsType<JobGroupSummaryDto>(await client.GetJobGroupAsync(groupId, ct, includeExecutionProgress: true));
+        Assert.Equal(destinationChanged ? JobStatus.Failed : JobStatus.Completed, group.Status);
+        Assert.Equal(0L, group.ExecutionProgress?.RemainingCopyFiles ?? 0L);
+        foreach (var child in group.Children)
+        {
+            await CheckPublishedCountsAsync(client, child.RunId, ct);
+            var revision = (await restarted.JobStore.ReadMetadataAsync(child.RunId, ct)).CompletionRevision;
+            Assert.NotNull(revision);
+            await WaitForAsync(async () => (await restarted.JobStore.ReadProgressAsync(child.RunId, ct))?.CompletionRevision == revision, ct);
+            await CheckPublishedCountsAsync(client, child.RunId, ct);
+        }
+    }
+
+    private static async Task<string> CompleteGroupAsync(bool destinationChanged,
+        Dictionary<string, string> savedCheckpoints, TempDirectory retained, CancellationToken ct)
+    {
         var startEndpoints = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var clock = new AdvancingClock();
         await using var host = await OrchestratorHttpHostFixture.StartAsync(
-            startEndpointRunners: true, orchestrationClock: clock, endpointStartGate: startEndpoints.Task);
+            startEndpointRunners: true, orchestrationClock: clock, endpointStartGate: startEndpoints.Task, retainedState: retained);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
         var (firstPlan, firstDestination) = await WritePlanAsync(host.JobsRoot, "one", ct);
@@ -1517,10 +1585,16 @@ public sealed class OrchestratorDeferredCompletionTests
         foreach (var child in submitted.Children)
         {
             var pendingJob = await host.JobStore.LoadJobAsync(child.RunId, ct);
+            var path = Path.Combine(pendingJob.JobFolder, "progress.json");
+            savedCheckpoints[path] = await File.ReadAllTextAsync(path, ct);
             Assert.Equal(JobStatus.Running, pendingJob.Metadata.Status);
             await AssertReportAsync(host, child.RunId, finalized: 0, failed: 0, ct);
         }
 
+        // Deny replacement of the derived telemetry while allowing status reads.
+        // Neither the reports nor the durable terminal decision may depend on its publication.
+        using var firstCheckpoint = File.Open(savedCheckpoints.Keys.First(), FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var secondCheckpoint = File.Open(savedCheckpoints.Keys.Last(), FileMode.Open, FileAccess.Read, FileShare.Read);
         startEndpoints.SetResult();
 
         // Observe the job files directly. The Orchestrator must complete before the UI queries it.
@@ -1540,6 +1614,14 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Equal(destinationChanged ? "A file appeared after plan approval." : "Payload for two",
             await File.ReadAllTextAsync(secondDestination, ct));
 
+        foreach (var child in submitted.Children)
+        {
+            var job = await host.JobStore.LoadJobAsync(child.RunId, ct);
+            var path = Path.Combine(job.JobFolder, "progress.json");
+            Assert.Equal(savedCheckpoints[path], await File.ReadAllTextAsync(path, ct));
+            await CheckPublishedCountsAsync(client, child.RunId, ct);
+        }
+
         var group = Assert.IsType<JobGroupSummaryDto>(
             await client.GetJobGroupAsync(submitted.GroupId, ct, includeExecutionProgress: true));
         Assert.Equal(destinationChanged ? JobStatus.Failed : JobStatus.Completed, group.Status);
@@ -1548,6 +1630,9 @@ public sealed class OrchestratorDeferredCompletionTests
         Assert.Equal(submitted.GroupFolder, group.GroupFolder);
         Assert.Equal(Path.Combine(group.GroupFolder, "pair-001"), group.Children[0].JobFolder);
         Assert.Equal(Path.Combine(group.GroupFolder, "pair-002"), group.Children[1].JobFolder);
+        Assert.Equal(destinationChanged ? 1 : 0, group.Children[1].FailedActions);
+        Assert.Equal(0L, group.ExecutionProgress?.RemainingCopyFiles ?? 0L);
+        Assert.Equal(0L, group.ExecutionProgress?.RemainingVerifyFiles ?? 0L);
 
         foreach (var child in submitted.Children)
         {
@@ -1563,6 +1648,19 @@ public sealed class OrchestratorDeferredCompletionTests
             await client.DownloadRunMarkdownAsync(child.RunId, markdown, ct);
             Assert.Contains(revision.ToString(), System.Text.Encoding.UTF8.GetString(markdown.ToArray()));
         }
+        return group.GroupId;
+    }
+
+    private static async Task CheckPublishedCountsAsync(HttpOrchestratorControlClient client, string runId, CancellationToken ct)
+    {
+        var detail = Assert.IsType<JobStatusDto>(await client.GetJobAsync(runId, ct));
+        var summary = Assert.Single(await client.ListJobsAsync(ct), item => item.RunId == runId);
+        var report = Assert.IsType<RunReport>(await client.GetReportAsync(runId, ct));
+        Assert.Equal(report.Summary.Finalized, detail.Finalized);
+        Assert.Equal(report.Summary.Failed, detail.Failed);
+        Assert.Equal(summary.FailedActions, detail.Failed);
+        Assert.Equal(0, detail.CopyingToStaging + detail.Finalizing + detail.DestinationVerifying);
+        Assert.Null(detail.ExecutionProgress?.FileWait);
     }
 
     private static async Task<(string Plan, string Destination)> WritePlanAsync(

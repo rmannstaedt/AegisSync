@@ -283,9 +283,11 @@ Orchestrator polls coalesced worker timestamps and settled counts separately. Ag
 read those snapshots and the committed queued-child totals. Row inspection uses bounded pages
 with byte-position cursors. Deferred row reconciliation reads the recent journal tail after
 building the active run's lookup. Final reconciliation uses the full durable evidence.
-If the progress checkpoint is absent or unreadable, status still returns lifecycle metadata.
-It queues one coalesced rebuild under the run writer lease with bounded journal pages. Group
-progress is unavailable until every contributing child has a valid checkpoint.
+If a progress checkpoint is absent, unreadable or inconsistent with a terminal outcome,
+status still returns lifecycle metadata and live wait or report-writing notices. It queues
+one coalesced rebuild under the run writer lease with bounded journal pages. Group totals
+are unavailable until every contributing child has a usable checkpoint. The published
+completion summary owns terminal counts for list, detail, group and retained Review.
 
 Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
 observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.

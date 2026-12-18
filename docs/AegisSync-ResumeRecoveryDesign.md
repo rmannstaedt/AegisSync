@@ -278,8 +278,14 @@ The progress checkpoint is a read model. It records a journal byte position and 
 accepted worker timing generation and sequence. A replaced or truncated cursor starts a bounded
 replay from zero. The Orchestrator can rebuild progress from its journal and current worker
 snapshots. Final verification, outcomes, and report revisions use durable evidence.
-Status queries serve lifecycle metadata while the checkpoint is unavailable. A coalesced background
-rebuild under the run's writer lease replays the journal in bounded pages.
+Status queries serve lifecycle metadata and independent endpoint waits while the checkpoint
+is unavailable. A coalesced background rebuild under the run's writer lease replays the
+journal in bounded pages. It takes terminal counts from the published outcome, retires
+remaining work without crediting unsuccessful bytes and records the completion revision.
+A conflicting revision, active rows, outstanding work or counters inconsistent with a terminal
+summary invalidate a sample. Repair never rewrites reports, authorizes work or extends a lock.
+If replacement of the optional sample is blocked, the next flush or a background repair
+can publish it. Authoritative job records retain their two-minute contention budget.
 Review shows `Run succeeded.` when its next status refresh observes a successful terminal run.
 It reads the action journal after observing terminal status and keeps polling while another event
 page is available. The final row events remain available in the journal and the final reports.

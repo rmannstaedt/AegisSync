@@ -207,7 +207,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
         }
 
         public Task WriteAsync(JobProgressCheckpoint checkpoint, CancellationToken cancellationToken) =>
-            WriteJsonAtomicallyAsync(_path, checkpoint, cancellationToken);
+            WriteJsonAtomicallyAsync(_path, checkpoint, cancellationToken, telemetry: true);
     }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
@@ -739,7 +739,7 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
         await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
     }
 
-    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct) =>
+    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct, bool telemetry = false) =>
         WriteAtomicallyAsync(path, async tempPath =>
         {
             await using var stream = new FileStream(
@@ -747,12 +747,13 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
             await stream.FlushAsync(ct);
             stream.Flush(flushToDisk: true);
-        }, ct);
+        }, ct, telemetry);
 
     private static async Task WriteAtomicallyAsync(
         string path,
         Func<string, Task> writeTempFileAsync,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool telemetry = false)
     {
         var directory = Path.GetDirectoryName(path)
             ?? throw new InvalidOperationException($"Path has no directory: {path}");
@@ -763,7 +764,12 @@ public sealed class FileSystemJobStore : IJobStore, IRunActivityCheckpoint, IRev
             await writeTempFileAsync(tempPath);
             ct.ThrowIfCancellationRequested();
 
-            await FileContention.PublishAsync(tempPath, path, ct);
+            // Optional samples retry on the next flush or background repair. A locked
+            // display cache must not hold the run writer while reports are waiting.
+            if (telemetry)
+                FileContention.Publish(tempPath, path);
+            else
+                await FileContention.PublishAsync(tempPath, path, ct);
         }
         finally
         {

@@ -177,6 +177,51 @@ public sealed class WizardStepViewModelsTests
         Assert.False(vm.ShowPreparationWorkloadGrowthHint);
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 256)]
+    [InlineData(1, 256)]
+    public void PreparationWaitUpdatesIndependentlyOfCounters(int processed, long expectedBytes)
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        vm.BeginRunPreparationStartup("Scanning");
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = new RunPreparationSnapshotDto("first", "Running", 1, 0, processed, 0, []);
+        var task = new WizardTaskDto("hash", "RunPreparation", "Running", now, now, null,
+            new WizardTaskProgressDto("Hashing content...", processed, 0, 0, null,
+                TotalBytesExpected: expectedBytes, TotalFilesExpected: 2), null, null, null,
+            PreparationSnapshot: snapshot,
+            RunPreparationProgress: new RunPreparationProgressDto(2, expectedBytes, 2, expectedBytes, processed, 0, expectedBytes));
+        var changes = 0;
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.DisplayStatusText)) changes++; };
+        void Show(string? wait)
+        {
+            changes = 0;
+            InvokeUpdateFromTask(vm, task with { PreparationSnapshot = snapshot with { FileWait = wait } }, "Preparing run...");
+            Assert.True(changes > 0);
+        }
+
+        Show("Waiting for first.dat");
+        Assert.Contains("first.dat", vm.DisplayStatusText);
+        Assert.True(vm.ShowLiveProgressDetails);
+        Show("Waiting for first.dat and last.dat");
+        Assert.Contains("last.dat", vm.DisplayStatusText);
+        Show("Waiting for last.dat");
+        Assert.DoesNotContain("first.dat", vm.DisplayStatusText);
+        Show(null);
+        Assert.DoesNotContain("last.dat", vm.DisplayStatusText);
+        Show("Waiting for last.dat");
+        InvokeUpdateFromTask(vm, task with
+        {
+            Status = "Failed", ErrorMessage = "The file lock expired.",
+            PreparationSnapshot = snapshot with { FileWait = "Waiting for last.dat" }
+        }, "Preparation stopped.");
+        Assert.DoesNotContain("Waiting for last.dat", vm.DisplayStatusText);
+        Show("Waiting for last.dat");
+        vm.Reset();
+        Assert.DoesNotContain("last.dat", vm.DisplayStatusText);
+    }
+
     [Fact]
     public void CompareStep_LiveScanProgress_UsesMetadataAndHashLabelsInsteadOfRead()
     {

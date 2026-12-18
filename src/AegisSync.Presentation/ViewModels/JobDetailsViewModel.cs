@@ -340,10 +340,9 @@ public partial class JobDetailsViewModel : ObservableObject
           HasProgress &&
           ProgressPercent <= 0 &&
           DeepVerificationTask?.Progress.TotalBytesExpected is null or <= 0
-        : IsRunning &&
-          HasProgress &&
-          ProgressPercent <= 0 &&
-          ActiveActions > 0;
+        : IsRunning && HasProgress && (MissingLiveProgress || ProgressPercent <= 0 && ActiveActions > 0);
+    private bool MissingLiveProgress => Status is { ExecutionProgress.IsTelemetryUnavailable: true } status &&
+        !JobStatuses.IsTerminal(status.Status);
     public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
@@ -396,7 +395,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationLastUpdatedText()
         : "";
     public bool HasLastUpdatedText => !string.IsNullOrWhiteSpace(LastUpdatedText);
-    public string ProgressText => Status?.ExecutionProgress?.FileWait ?? ActionProgressText;
+    public string ProgressText => Status?.ExecutionProgress?.FileWait ??
+        (MissingLiveProgress && Status?.ExecutionProgress?.IsWritingFinalReports == true
+            ? "Writing final reports" : MissingLiveProgress ? "Progress temporarily unavailable" : ActionProgressText);
     private string ActionProgressText => IsDeepVerification
         ? DeepVerificationProgressText()
         : Status is null
@@ -408,6 +409,8 @@ public partial class JobDetailsViewModel : ObservableObject
             : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => IsDeepVerification
         ? DeepVerificationStageText()
+        : MissingLiveProgress
+        ? "Action progress temporarily unavailable"
         : Status is null
         ? ""
         : IsGroup && !_hasGroupActionProgress
@@ -991,7 +994,7 @@ public partial class JobDetailsViewModel : ObservableObject
             return ToStatus(group);
 
         var executionProgress = group.ExecutionProgress ?? JobExecutionProgressAggregator.Aggregate(
-            childStatuses.Select(s => s.ExecutionProgress)) ?? group.ExecutionProgress;
+            childStatuses.Select(s => s.ExecutionProgress), group.Children.Count);
 
         return new JobStatusDto(
             RunId: group.GroupId,

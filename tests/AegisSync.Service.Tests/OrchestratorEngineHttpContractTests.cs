@@ -639,6 +639,57 @@ public sealed class OrchestratorEngineHttpContractTests
         }
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("content")]
+    public async Task PreparationPublishesDeepWaitsUntilTheLastLockedCounterpartIsReleased(string contents)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock());
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "LockLeft")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(host.JobsRoot, "..", "LockRight")).FullName;
+        foreach (var root in new[] { left, right })
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "first.dat"), contents, ct);
+            await File.WriteAllTextAsync(Path.Combine(root, "second.dat"), contents, ct);
+        }
+        await SaveProfileAsync(client, "deep-wait", "Deep wait", left, right);
+        string id;
+        using (File.Open(Path.Combine(left, "second.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            using (File.Open(Path.Combine(left, "first.dat"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                id = (await client.StartRunPreparationTaskAsync(new RunPreparationRequestDto("Deep wait",
+                    [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")],
+                    JobDefinitionName: "deep-wait"), ct)).TaskId;
+                await ExpectWaitAsync(true);
+            }
+            await ExpectWaitAsync(false);
+        }
+        var finished = await WaitForWizardTaskAsync(client, id);
+        Assert.Equal("Succeeded", finished.Status);
+        Assert.Null(finished.PreparationSnapshot?.FileWait);
+        Assert.Empty(Assert.Single(finished.RunPreparationResult!.Plans).Actions);
+
+        async Task ExpectWaitAsync(bool firstLocked)
+        {
+            while (true)
+            {
+                var task = Assert.IsType<WizardTaskDto>(await client.GetWizardTaskAsync(id, ct));
+                Assert.True(task.Status is "Running" or "Queued", task.ErrorMessage ?? task.Status);
+                if (task.PreparationSnapshot?.FileWait is { } wait &&
+                    wait.Contains("second.dat", StringComparison.Ordinal) &&
+                    wait.Contains("first.dat", StringComparison.Ordinal) == firstLocked)
+                    return;
+                await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+            }
+        }
+    }
+
     [Fact]
     public async Task WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip()
     {

@@ -1276,6 +1276,7 @@
                                          Height="7"
                                          Minimum="0"
                                          Maximum="100"
+                                         IsIndeterminate="{Binding IsRunProgressIndeterminate}"
                                          Value="{Binding RunExecutionProgressPercent, Mode=OneWay}"
                                          behaviors:AnimatedProgressBar.TargetValue="{Binding RunExecutionProgressPercent, Mode=OneWay}"
                                          behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="900"

@@ -4,12 +4,13 @@
 
 ### 2026-12-18 · Whole-solution remediation
 
-Resume [Stage 4](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-4--keep-incomplete-history-from-strengthening-a-deletion)
+Resume [Stage 5](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#stage-5--keep-waits-visible-and-terminal-counts-authoritative)
 with plan-runner. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
-as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`. Inspect
-OneWayReviewHistory and the two-way Review consumers. Stage 3 closed H3 in `7762b67a`. Preserve the
+as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
+Stage 3 closed H3 in `7762b67a`. Stage 4 closed H10 in `73d1f900`. Inspect
+OrchestratorStatusQueries and the preparation and Review progress consumers. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
 The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)

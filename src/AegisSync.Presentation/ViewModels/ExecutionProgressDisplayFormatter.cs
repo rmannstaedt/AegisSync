@@ -46,6 +46,8 @@ internal static class ExecutionProgressDisplayFormatter
 
     public static string FormatCompactCopyProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
+        if (progress.IsTelemetryUnavailable)
+            return "Copy progress temporarily unavailable";
         var totals = progress.TotalCopyBytes == 0 && progress.RemainingCopyFiles > 0
             ? $"Copy {progress.RemainingCopyFiles:N0} files remaining"
             : $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}";
@@ -63,6 +65,8 @@ internal static class ExecutionProgressDisplayFormatter
 
     public static string FormatCompactVerifyProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
+        if (progress.IsTelemetryUnavailable)
+            return "Verification progress temporarily unavailable";
         if (progress.TotalVerifyBytes <= 0 && progress.RemainingVerifyFiles == 0)
             return "";
 

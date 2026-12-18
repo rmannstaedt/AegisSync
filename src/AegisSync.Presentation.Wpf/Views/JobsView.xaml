@@ -691,6 +691,7 @@
                                 </TextBlock>
                             </WrapPanel>
                             <ProgressBar AutomationProperties.AutomationId="JobDetails.ProgressBar"
+                                         IsIndeterminate="{Binding IsProgressIndeterminate}"
                                          Minimum="0"
                                          Maximum="100"
                                          Height="12"

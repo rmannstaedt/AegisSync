@@ -428,6 +428,11 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | GET | `/setup/data/preview` | Preview owned setup data, optionally filtered by repeated `target` parameters. |
 | DELETE | `/setup/data` | Confirm a current preview for the exact selection with `X-AegisSync-Clear-Revision`. |
 
+Job and group status can include `executionProgress.fileWait` or `isWritingFinalReports`
+while `executionProgress.isTelemetryUnavailable` is true. In that case the numeric transfer
+fields are placeholders. Ignore them and show the notice. With no notice or measurement,
+`executionProgress` can be null. Terminal action counts come from the published completion summary.
+
 Use the `revision` from `GET /profiles/{name}` as `expectedRevision` when saving an existing
 definition. An omitted `expectedRevision` creates a new definition when the name is available.
 The save response includes the resulting revision and definition ID. Recreating a named job gives

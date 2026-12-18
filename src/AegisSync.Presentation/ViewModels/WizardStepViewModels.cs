@@ -552,9 +552,17 @@ public partial class CompareStepViewModel : ObservableObject
     public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;
     public bool HasPlannedActions => PlanResult is not null && PlanResult.TotalActions > 0;
     public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
-    public string DisplayStatusText => HasErrorMessage
-        ? "Preparation stopped."
-        : StatusMessage ?? "Waiting for preflight to complete...";
+    public string DisplayStatusText
+    {
+        get
+        {
+            if (HasErrorMessage)
+                return "Preparation stopped.";
+            if (_preparationWait is { } wait)
+                return string.IsNullOrEmpty(StatusMessage) ? wait : wait + Environment.NewLine + StatusMessage;
+            return StatusMessage ?? "Waiting for preflight to complete...";
+        }
+    }
     public string ErrorSummaryText => BuildErrorSummary(ErrorMessage);
     public string PlanStatusText => PlanResult is null
         ? ""
@@ -572,7 +580,7 @@ public partial class CompareStepViewModel : ObservableObject
     public bool ShowLiveProgress => IsRunning && !HasErrorMessage;
     public bool ShowLiveProgressDetails =>
         ShowLiveProgress &&
-        (IsLiveReadStatus(StatusMessage) ||
+        (_preparationWait is not null || IsLiveReadStatus(StatusMessage) ||
          IsLiveProgressIndeterminate && IsLivePreparationStageStatus(StatusMessage));
     public bool HasShownLiveProgressDetails => _hasShownLiveProgressDetails;
 
@@ -581,6 +589,7 @@ public partial class CompareStepViewModel : ObservableObject
         (ActiveTaskCount > 0 || !string.IsNullOrWhiteSpace(_currentRunPreparationTaskId));
 
     private bool _hasShownLiveProgressDetails;
+    private string? _preparationWait;
     private string? _currentRunPreparationTaskId;
 
     public void BeginRunPreparationStartup(string activitySummaryText)
@@ -616,6 +625,8 @@ public partial class CompareStepViewModel : ObservableObject
 
     partial void OnIsRunningChanged(bool value)
     {
+        if (!value)
+            SetPreparationWait(null);
         OnPropertyChanged(nameof(CanCancel));
         OnPropertyChanged(nameof(ShowLiveProgress));
         OnPropertyChanged(nameof(ShowLiveProgressDetails));
@@ -867,6 +878,8 @@ public partial class CompareStepViewModel : ObservableObject
                 : progress.Stage;
         var startedAt = task.StartedAt ?? task.CreatedAt;
         var isActiveTask = task.Status is "Queued" or "Running" or "Cancelling";
+        // A first or zero-byte hash can wait without any counter changing.
+        SetPreparationWait(isActiveTask ? task.PreparationSnapshot?.FileWait : null);
         var forceRender = !isActiveTask;
         var hasVisibleProgress = progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0;
         var rollingBytesPerSecond = RecordProgressSample(progress, startedAt, now);
@@ -950,8 +963,6 @@ public partial class CompareStepViewModel : ObservableObject
                 statusLines.Add(discoveredTotalStatus);
             }
 
-            if (task.PreparationSnapshot?.FileWait is { Length: > 0 } wait)
-                statusLines.Insert(0, wait);
             statusLines.Add($"Errors: {progress.ErrorCount:N0}");
             if (endpointStatusText is not null)
             {
@@ -1796,6 +1807,12 @@ public partial class CompareStepViewModel : ObservableObject
             : $"{hours:N0} hr {minutes:N0} min";
     }
 
+    private void SetPreparationWait(string? wait)
+    {
+        if (SetProperty(ref _preparationWait, string.IsNullOrEmpty(wait) ? null : wait, nameof(DisplayStatusText)))
+            OnPropertyChanged(nameof(ShowLiveProgressDetails));
+    }
+
     partial void OnStatusMessageChanged(string? value) =>
         NotifyStatusMessageChanged();
 
@@ -1847,7 +1864,11 @@ public partial class CompareStepViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowLiveProgress));
     }
 
-    private long BeginRunPreparationSession() => ++_runPreparationSessionId;
+    private long BeginRunPreparationSession()
+    {
+        SetPreparationWait(null);
+        return ++_runPreparationSessionId;
+    }
 
     private bool IsCurrentRunPreparationSession(long sessionId) =>
         sessionId == _runPreparationSessionId;
@@ -1902,7 +1923,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private bool _isDetailsPaneDismissed;
 
     private JobExecutionProgressDto? _runExecutionProgress;
-    private JobExecutionProgressDto? _displayedRunExecutionProgress;
+    private JobExecutionProgressDto? _lastMeasuredProgress;
+    private JobExecutionProgressDto? DisplayedRunExecutionProgress => _runExecutionProgress ?? _lastMeasuredProgress;
 
     [ObservableProperty]
     private bool _isRunExecutionProgressDetailsExpanded = true;
@@ -1957,7 +1979,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        UpdateRunExecutionProgress(current: null, displayed: null);
+        UpdateRunExecutionProgress(null, reset: true);
         _approvalRevision = 0;
         ApplyFilters();
         if (retainView)
@@ -1990,7 +2012,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        UpdateRunExecutionProgress(current: null, displayed: null);
+        UpdateRunExecutionProgress(null, reset: true);
         _approvalRevision = 0;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -2054,15 +2076,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasPreparationWarning => !string.IsNullOrWhiteSpace(PreparationWarningText);
     public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
     public JobExecutionProgressDto? RunExecutionProgress => _runExecutionProgress;
-    public bool HasRunExecutionProgress => _displayedRunExecutionProgress is not null;
-    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(_displayedRunExecutionProgress) ?? 0;
-    public string RunExecutionProgressText => _displayedRunExecutionProgress is { } progress
+    public bool HasRunExecutionProgress => DisplayedRunExecutionProgress is not null;
+    public bool IsRunProgressIndeterminate => RunExecutionProgress?.IsTelemetryUnavailable == true;
+    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(DisplayedRunExecutionProgress) ?? 0;
+    public string RunExecutionProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
-    public string RunExecutionCopyProgressText => _displayedRunExecutionProgress is { } progress
+    public string RunExecutionCopyProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactCopyProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
-    public string RunExecutionVerifyProgressText => _displayedRunExecutionProgress is { } progress
+    public string RunExecutionVerifyProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
     public string RunExecutionProgressDetailsGlyph => IsRunExecutionProgressDetailsExpanded ? "v" : ">";
@@ -2219,7 +2242,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     {
         // A refresh can report the run's status while a child progress checkpoint is unavailable.
         var current = ExecutionProgressDisplayFormatter.HasMeaningfulProgress(progress) ? progress : null;
-        UpdateRunExecutionProgress(current, current ?? _displayedRunExecutionProgress);
+        UpdateRunExecutionProgress(current);
     }
 
     internal IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
@@ -2261,15 +2284,17 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     partial void OnIsCheckingExecutionSafetyChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
 
-    private void UpdateRunExecutionProgress(JobExecutionProgressDto? current, JobExecutionProgressDto? displayed)
+    private void UpdateRunExecutionProgress(JobExecutionProgressDto? current, bool reset = false)
     {
-        if (_runExecutionProgress == current && _displayedRunExecutionProgress == displayed)
+        if (_runExecutionProgress == current && (!reset || _lastMeasuredProgress is null))
             return;
 
         _runExecutionProgress = current;
-        _displayedRunExecutionProgress = displayed;
+        if (reset || current is { IsTelemetryUnavailable: false })
+            _lastMeasuredProgress = current;
         OnPropertyChanged(nameof(RunExecutionProgress));
         OnPropertyChanged(nameof(HasRunExecutionProgress));
+        OnPropertyChanged(nameof(IsRunProgressIndeterminate));
         OnPropertyChanged(nameof(RunExecutionProgressPercent));
         OnPropertyChanged(nameof(RunExecutionProgressText));
         OnPropertyChanged(nameof(RunExecutionCopyProgressText));

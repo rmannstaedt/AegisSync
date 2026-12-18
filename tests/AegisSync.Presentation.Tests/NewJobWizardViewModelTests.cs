@@ -2266,6 +2266,15 @@ public sealed class NewJobWizardViewModelTests
         vm.PlanReviewStep.SetRunExecutionProgress(sample with { FileWait = waiting });
         Assert.Equal(waiting, vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        vm.PlanReviewStep.SetRunExecutionProgress(new(0, 0, 0, null, null, null, null,
+            FileWait: waiting, IsTelemetryUnavailable: true));
+        Assert.Equal(waiting, vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.True(vm.PlanReviewStep.IsRunProgressIndeterminate);
+        Assert.Contains("unavailable", vm.PlanReviewStep.RunExecutionCopyProgressText);
+        Assert.Contains("unavailable", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        vm.PlanReviewStep.SetRunExecutionProgress(null);
+        Assert.False(vm.PlanReviewStep.IsRunProgressIndeterminate);
+        Assert.Equal("Overall 25% · Last reported", vm.PlanReviewStep.RunExecutionProgressText);
         vm.PlanReviewStep.SetRunExecutionProgress(sample);
         Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionCopyProgressText);
