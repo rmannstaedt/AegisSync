@@ -93,7 +93,11 @@ public sealed class ScanService
             ? null
             : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
         var isHashScan = request.ComputeHash || hashRelativePaths is { Count: > 0 };
-        if (estimateHashWork && isHashScan && progress is not null)
+        // A second traversal could visit an expired path before journal replay, or
+        // outlive a failed scan. Journalled scans count selected metadata in the same pass.
+        var selectedFiles = 0;
+        var selectedBytes = 0L;
+        if (request.LockJournal is null && estimateHashWork && isHashScan && progress is not null)
         {
             estimateTask = EstimateWorkAsync(request.RootPath, request.ComputeHash ? null : hashRelativePaths, cancellationToken);
             _ = estimateTask.ContinueWith(
@@ -141,6 +145,8 @@ public sealed class ScanService
 
             if (request.ComputeHash || hashRelativePaths?.Contains(entry.RelativePath.Value) == true)
             {
+                selectedFiles++;
+                selectedBytes += entry.SizeBytes;
                 var currentBytes = 0L;
                 try
                 {
@@ -182,6 +188,8 @@ public sealed class ScanService
                 }
                 catch (Exception ex) when (waits.IsLocked(ex))
                 {
+                    selectedFiles--;
+                    selectedBytes -= entry.SizeBytes;
                     await waits.ParkAsync(entry, ex, cancellationToken);
                     continue;
                 }
@@ -230,6 +238,8 @@ public sealed class ScanService
 
         if (!isHashScan)
             progressState.ReportEstimate(fileCount, totalBytes);
+        else if (estimateHashWork && request.LockJournal is not null)
+            progressState.ReportEstimate(selectedFiles, selectedBytes);
 
         return new ScanSummary(fileCount, errorCount, totalBytes);
 

@@ -9,10 +9,13 @@ public sealed class FakeFileSystemReader : IFileSystemReader
 
     public FakeFileSystemReader(IReadOnlyList<FileSystemEntry> entries) => _entries = entries;
 
+    public int Traversals { get; private set; }
+
     public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
         string rootPath,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        Traversals++;
         foreach (var entry in _entries)
         {
             cancellationToken.ThrowIfCancellationRequested();

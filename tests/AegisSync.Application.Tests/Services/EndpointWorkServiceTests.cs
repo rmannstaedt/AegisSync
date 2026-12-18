@@ -2870,14 +2870,20 @@ public sealed class EndpointWorkServiceTests
         var journal = Path.Combine(EndpointJobLayout.Working(JobsRoot), "op-expired-scan.scan-locks.json");
         await artifacts.SaveLocksAsync(journal, [new("locked.bin", Now.AddMinutes(-11), "locked.bin")], CancellationToken.None);
         Queue(artifacts, fs, request);
-        var runner = BuildService(fs, artifacts);
+        var reader = new FakeFileSystemReader([
+            new FileSystemEntry(RelativeFilePath.Parse("locked.bin"), @"H:\Right\locked.bin", 5, Now)
+        ]);
+        var scan = new ScanService(reader, new FakeHashCalculator(DigestA), new FakeManifestWriter(), new FakeClock(Now));
+        var runner = BuildService(fs, artifacts, scanService: scan);
         Task<ProcessOutcome?> Run() => runner.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
         Assert.Equal(EndpointOperationStatus.Failed, (await Run())?.Status);
         var failure = Assert.Single(artifacts.Results).Value;
         Assert.Equal(EndpointOperationStatus.Failed, failure.Status);
         Assert.Contains("locked.bin", failure.Message);
+        Assert.Equal(0, reader.Traversals);
         Queue(artifacts, fs, Sign(PreparationRequest("op-next-scan")));
         Assert.Equal(EndpointOperationStatus.Succeeded, (await Run())?.Status);
+        Assert.Equal(1, reader.Traversals);
         Assert.Null(await Run());
         Assert.Single(artifacts.Results.Values, result => result.Status == EndpointOperationStatus.Failed);
     }

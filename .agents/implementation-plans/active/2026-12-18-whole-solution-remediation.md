@@ -270,6 +270,14 @@ Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
 
+* 2026-12-18 · Stage 7 follow-up after `143ca684` (1,492 passed and 15 opt-in skips,
+  gate `839deee8877a47c3aba967eb46e4c9d3`, tree `d500cebbc969d5e12a2db5e94907e08fc4990b71`).
+  Preflight `f48021141d534e7280bb73d68ada7b75`. The isolated expired-scan test found one
+  progress traversal before a recovered deadline. Endpoint scans now count selected work
+  during the journal-protected pass. Zero traversals after expiry and one on a fresh
+  operation. The independent CLI estimate and mandatory drift check remain. Build and
+  all 24 focused scan and progress tests passed.
+
 * 2026-12-18 · Stage 7 gate `ac2165e250bd46188aa4f00171608589` caught a role mismatch.
   Reproduced an AEGIS observation rejected by the Orchestrator configured with FIREBIRD
   as its local identity. Compare the signed request using the dispatch reader's pattern.

@@ -85,7 +85,9 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
 The Orchestrator derives preparation hash estimates from the metadata manifests it already
 imported. Endpoints enumerate again on ordinary hash passes to produce complete inventories
 and preserve drift checks. The existing preparation operation family skips the separate
-estimate walk. Metadata and content progress use distinct measures. A terminal result's
+estimate walk. Other endpoint scans with lock journals count selected metadata during
+the protected traversal. No progress estimate can inspect a file before replaying its
+deadline or continue after expiry. Metadata and content progress use distinct measures. A terminal result's
 inventory totals corroborate its manifest, and successful SHA-256 entries in that validated
 manifest supply the final content count and bytes. Progress files can provide live observations
 while import is pending.
