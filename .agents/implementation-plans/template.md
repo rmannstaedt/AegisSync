@@ -143,6 +143,12 @@ or open question.
 
 ## Review Stop Points
 
+For each implementation stage record ownership before and after, authoritative state, affected consumers,
+the SOLID and safety risks, regression tests and unchanged behavior. Run the
+[automated gate](../standards/automated-review.md) before closing the stage. Record its proposal ID,
+verification and independent disposition. The implementing agent resolves review findings and rechecks
+the proposal without requesting owner code review. A blocked gate keeps dependent stages pending.
+
 List review checkpoints for changes to public behavior, durable formats, safety guarantees,
 dependency direction, runtime topology, or major workflow ownership. State the checks and expected
 evidence. If a separate user action is required, specify the action and why the dependent stage
@@ -205,6 +211,7 @@ Runner completion/update:
 - Tests added or updated:
 - Verification run:
 - Verification result:
+- Architecture acceptance evidence and outstanding limitations:
 - Final user test instructions updated:
 - Deviations from plan:
 - New risks or assumptions:

@@ -423,3 +423,16 @@ An expired scan blocks the affected comparison. Transfer checksums, signed reque
 reviewed preconditions, restricted paths and durable commit evidence remain mandatory.
 Internal job records have a separate two-minute contention budget with about 50 ms
 between attempts. Always protect reservations when a journal cannot be read.
+
+## ADR-029 - Automate engineering acceptance
+
+The owner chose automatic compiler checks, an independent read-only Codex review and
+a local pre-commit hook for the proposed index. Missing or incomplete review blocks
+acceptance. The implementing agent resolves findings and repeats the checks. The
+owner decides material design changes and has no routine reviewer role.
+Windows CI repeats build and test checks without a reviewer credential.
+See [automated review](../standards/automated-review.md). Metrics prompt inspection.
+They do not authorize a boundary violation or justify automatic decomposition.
+
+Ruben selected a full first review followed by independent re-review of fixes and affected
+behavior, still blocking newly discovered serious regressions. Every pass needs fresh evidence.

@@ -2,6 +2,13 @@
 
 ## Current Objective
 
+### 2026-12-18 · Engineering acceptance
+
+Follow [ADR-029](decisions.md#adr-029---automate-engineering-acceptance) and
+[the automated gate](../standards/automated-review.md) before closing code work.
+The local hook is configured per checkout. A fresh clone needs setup.
+The solution review's 26 findings remain open. No remediation or installer work is included here.
+
 ### 2026-12-18 · File access resilience
 
 [ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry) records Ruben's

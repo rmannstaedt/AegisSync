@@ -1,0 +1,275 @@
+# Exercise the fail-closed reviewer contract offline, without an account or a second model call.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Snapshot.ps1"
+. "$PSScriptRoot/Review.ps1"
+. "$PSScriptRoot/Verification.ps1"
+
+function Assert-Blocked {
+    param([scriptblock] $Action)
+    try { & $Action } catch { return }
+    throw 'The gate accepted invalid review evidence.'
+}
+
+function Test-ExclusiveReview {
+    param([string] $Root, [string] $Schema, [hashtable] $Passed)
+    $first = (New-Item -ItemType Directory -Path "$Root/first").FullName
+    $second = (New-Item -ItemType Directory -Path "$Root/second").FullName
+    $stale = (New-Item -ItemType Directory -Path "$Root/stale").FullName
+    $session = (New-Item -ItemType Directory -Path "$Root/invalid").FullName
+    $paths = @('src/File.cs')
+    $proposal = @{ Parent='parent'; Tree='first'; Scope='parent-first'; Files=$paths }
+    $proposal | ConvertTo-Json | Set-Content -LiteralPath "$first/proposal.json","$second/proposal.json"
+    $denied = $Passed.Clone()
+    $denied.scope = $proposal.Scope
+    $denied.verdict = 'block'
+    $denied.blockers = @('Unresolved responsibility')
+    Assert-Blocked {
+        Invoke-CheckedVerdict $session 'parent-stale' $Schema $stale {
+            param($destination)
+            $denied | ConvertTo-Json | Set-Content -LiteralPath $destination
+        }
+    }
+    if (!(Test-Path "$stale/invalid-review.json") -or (Test-Path "$stale/rejected-review.json")) {
+        throw 'A verdict for another scope must remain diagnostic only.'
+    }
+    # Older runs may have retained invalid responses as rejections.
+    Copy-Item -LiteralPath "$stale/invalid-review.json" -Destination "$stale/rejected-review.json"
+    foreach ($key in 'Scope','Parent','Tree') {
+        $wrong = $proposal.Clone()
+        $wrong[$key] = 'unrelated'
+        $wrong | ConvertTo-Json | Set-Content -LiteralPath "$stale/proposal.json"
+        if (Get-ReviewFocus $second $proposal.Scope $paths $Schema) { throw 'Misattributed decision.' }
+    }
+    $private = (New-Item -ItemType Directory -Path "$Root/reviewer").FullName
+    try {
+        Invoke-ExclusiveReview $first $proposal.Scope $paths $Schema {
+            # Start the second process only once the first owns the decision and before it records rejection.
+            $other = Start-Job -ArgumentList "$PSScriptRoot/Review.ps1",$second,$Schema,$Passed -ScriptBlock {
+                param($helper,$folder,$schemaPath,$pass)
+                $ErrorActionPreference = 'Stop'
+                . $helper
+                try {
+                    Invoke-ExclusiveReview $folder 'parent-first' @('src/File.cs') $schemaPath {
+                        $pass.scope = 'parent-first'
+                        $pass | ConvertTo-Json | Set-Content -LiteralPath "$folder/review.json"
+                    }
+                    'unexpected approval'
+                } catch {
+                    if ($_.Exception.Message -notlike 'Cannot acquire exclusive review*') { throw }
+                    'busy'
+                }
+            }
+            try {
+                if (!(Wait-Job -Job $other -Timeout 45) -or (Receive-Job -Job $other -ErrorAction Stop) -ne 'busy') {
+                    throw 'A competing process entered the review.'
+                }
+            } finally { Remove-Job -Job $other -Force }
+            Invoke-CheckedVerdict $private $proposal.Scope $Schema $first {
+                param($destination)
+                $denied | ConvertTo-Json | Set-Content -LiteralPath $destination
+            }
+        }
+        throw 'The first review must fail.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Independent review blocked acceptance.*') { throw }
+    }
+    try {
+        Invoke-ExclusiveReview $second $proposal.Scope $paths $Schema { throw 'Unexpected repeat review.' }
+        throw 'The second review did not see the recorded rejection.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Unchanged rejected proposal.*') { throw }
+    }
+    if ((Test-Path "$first/accepted.txt") -or (Test-Path "$second/accepted.txt")) { throw 'Unexpected receipt.' }
+
+    # Verify a successful receipt, release after success, and no receipt if the final export fails.
+    $valid = $Passed.Clone()
+    $valid.scope = 'parent-fixed'
+    foreach ($attempt in 'success','changed','after-change') {
+        $folder = (New-Item -ItemType Directory -Path "$Root/$attempt").FullName
+        $result = "$folder/accepted.txt"
+        try {
+            Invoke-ExclusiveReview $folder $valid.scope $paths $Schema {
+                $valid | ConvertTo-Json | Set-Content -LiteralPath "$folder/review.json"
+                if (Test-Path $result) { throw 'Premature acceptance.' }
+                if ($attempt -eq 'changed') { throw 'Final export differs.' }
+            }
+            if ($attempt -eq 'changed' -or [IO.File]::ReadAllText($result) -cne $valid.scope) {
+                throw 'Expected a receipt only after final verification.'
+            }
+        } catch {
+            if ($attempt -ne 'changed' -or $_.Exception.Message -ne 'Final export differs.' -or
+                (Test-Path $result)) { throw }
+        }
+    }
+}
+
+function Test-ReviewerProcess {
+    param([string] $Root)
+    $exe = (Get-Process -Id $PID).Path
+    $read = '[Console]::Error.Write([Console]::In.ReadToEnd())'
+    Invoke-ReviewerProcess $exe @('-NoProfile','-Command',$read) 'Ændring' "$Root/success.log"
+    if ([IO.File]::ReadAllText("$Root/success.log") -cne 'Ændring') { throw 'Prompt or log was corrupted.' }
+    Assert-Blocked { Invoke-ReviewerProcess $exe @('-NoProfile','-Command',"$read; exit 1") 'failure' "$Root/failure.log" }
+    if ([IO.File]::ReadAllText("$Root/failure.log") -cne 'failure') { throw 'Missing failure diagnostics.' }
+    # Leave the prompt unread so a synchronous pipe write would hang the test.
+    $stall = '[Console]::Error.WriteLine($PID); Start-Sleep -Seconds 60'
+    try {
+        Invoke-ReviewerProcess $exe @('-NoProfile','-Command',$stall) ('x' * 1048576) "$Root/stall.log" ([TimeSpan]::FromSeconds(3))
+        throw 'A stalled reviewer was accepted.'
+    } catch {
+        if ($_.Exception.Message -notlike 'Reviewer timed out*') { throw }
+    }
+    $childId = [int][IO.File]::ReadAllText("$Root/stall.log").Trim()
+    if (!$childId -or !(Test-Path "$Root/stall.log.timeout.txt") -or
+        (Get-Process -Id $childId -ErrorAction SilentlyContinue)) { throw 'Reviewer timeout did not stop the child and retain diagnostics.' }
+}
+
+$suites = @{}
+foreach ($suite in 'Application','Architecture','Cli','Domain','Infrastructure','Presentation','Presentation.Wpf','Service') {
+    $suites["AegisSync.$suite.Tests"] = 1
+}
+Assert-RequiredSuites $suites @($suites.Keys)
+$passing = @($suites.Keys | ForEach-Object { "$_.Passing" })
+$allCases = $passing + 'AegisSync.Service.Tests.RequiredRegression'
+Assert-Discovery $allCases $allCases
+Assert-Blocked { Assert-Discovery $allCases $passing }
+Assert-Blocked { Assert-Discovery $allCases ($passing + $passing[0]) }
+$assemblyCases = @((Get-CaseIdentity 'First' 'Shared'), (Get-CaseIdentity 'Second' 'Shared'))
+[xml] $sample = '<TestRun><TestDefinitions><UnitTest id="a" storage="first.dll"/></TestDefinitions><Results><UnitTestResult testId="a" testName="Shared"/></Results></TestRun>'
+$firstCase = Get-ReportedCases 'First' $sample
+Assert-Discovery $assemblyCases @($firstCase, (Get-CaseIdentity 'SECOND' 'Shared'))
+Assert-Blocked { Assert-Discovery $assemblyCases @($firstCase, $firstCase) }
+Assert-Blocked { Get-ReportedCases 'Second' $sample }
+$sample.TestRun.Results.UnitTestResult.testId = 'unknown'
+Assert-Blocked { Get-ReportedCases 'First' $sample }
+foreach ($name in $suites.Keys) {
+    $missing = $suites.Clone()
+    $missing.Remove($name)
+    Assert-Blocked { Assert-RequiredSuites $missing @($missing.Keys) }
+}
+Assert-Blocked { Assert-RequiredSuites $suites @('AegisSync.Future.Tests') }
+
+$fixture = @'
+<TestRun>
+  <ResultSummary><Counters total="2" passed="1" failed="0" /></ResultSummary>
+  <Results>
+    <UnitTestResult testName="good" outcome="Passed" />
+    <UnitTestResult testName="other" outcome="NotExecuted"><Output><ErrorInfo>
+      <Message>Set AEGISSYNC_RUN_UI_TESTS=1 to run WPF UI automation tests.</Message>
+    </ErrorInfo></Output></UnitTestResult>
+  </Results>
+</TestRun>
+'@
+Assert-TestOutcomes 'AegisSync.Presentation.Wpf.Tests' $fixture
+Assert-Blocked { Assert-TestOutcomes 'AegisSync.Service.Tests' $fixture }
+Assert-Blocked { Assert-TestOutcomes 'AegisSync.Presentation.Wpf.Tests' ($fixture.Replace('Set AEGISSYNC','Other')) }
+
+$schema = Join-Path $PSScriptRoot 'review.schema.json'
+$path = [IO.Path]::GetTempFileName()
+try {
+    $ok = @{ scope='expected'; verdict='pass'; ownership='evidence'; singleResponsibility='evidence'
+        openClosed='evidence'; substitution='evidence'; segregation='evidence'; dependencyDirection='evidence'
+        safetyAndTests='evidence'; signals='evidence'; blockers=@(); advice=@() }
+    $ok | ConvertTo-Json | Set-Content -LiteralPath $path
+    Assert-ReviewResult $path 'expected' $schema
+    $output = [IO.Directory]::CreateTempSubdirectory('AegisOutput-')
+    try {
+        Test-ReviewerProcess $output.FullName
+        Test-ExclusiveReview "$($output.FullName)/parallel" $schema $ok
+        $session = New-Item -ItemType Directory -Path "$($output.FullName)/private"
+        $publicResult = Join-Path $output.FullName 'review.json'
+        Copy-Item -LiteralPath $path -Destination $publicResult
+        Assert-Blocked { Invoke-CheckedVerdict $session.FullName 'expected' $schema $output.FullName { } }
+        Remove-Item -LiteralPath $publicResult
+        Invoke-CheckedVerdict $session.FullName 'expected' $schema $output.FullName {
+            param($destination)
+            Copy-Item -LiteralPath $path -Destination $destination
+        }
+        Assert-ReviewResult $publicResult 'expected' $schema
+        Assert-Blocked { Invoke-CheckedVerdict $session.FullName 'expected' $schema $output.FullName { } }
+        $prior = New-Item -ItemType Directory -Path "$($output.FullName)/first"
+        $current = New-Item -ItemType Directory -Path "$($output.FullName)/next"
+        $paths = @('src/File.cs')
+        if (Get-ReviewFocus $current.FullName 'parent-new' $paths $schema) { throw 'First review must be full.' }
+        @{ Parent='parent'; Tree='old'; Scope='parent-old'; Files=$paths } |
+            ConvertTo-Json | Set-Content -LiteralPath "$($prior.FullName)/proposal.json"
+        $previous = $ok.Clone()
+        $previous.scope = 'parent-old'
+        $previous.verdict = 'block'
+        $previous.blockers = @('Missing contract')
+        $previous | ConvertTo-Json | Set-Content -LiteralPath "$($prior.FullName)/rejected-review.json"
+        Set-Content -LiteralPath "$($prior.FullName)/proposal.diff" -Value 'Old behavior'
+        Set-Content -LiteralPath "$($current.FullName)/proposal.diff" -Value 'Corrected behavior'
+        $focus = Get-ReviewFocus $current.FullName 'parent-new' $paths $schema
+        if (!$focus.Contains('Missing contract') -or !$focus.Contains('Corrected behavior')) {
+            throw 'Re-review must include the prior blockers and actual corrections.'
+        }
+        Assert-Blocked { Get-ReviewFocus $current.FullName 'parent-old' $paths $schema }
+        if ((Get-ReviewFocus $current.FullName 'different-new' $paths $schema) -or
+            (Get-ReviewFocus $current.FullName 'parent-new' @('other.cs') $schema)) {
+            throw 'A different proposal must start a full review.'
+        }
+        # A later review of B must never allow unchanged A to be resubmitted.
+        $between = New-Item -ItemType Directory -Path "$($output.FullName)/between"
+        $prior.CreationTimeUtc = $between.CreationTimeUtc.AddMinutes(-1)
+        $previous.scope = 'parent-between'
+        $previous | ConvertTo-Json | Set-Content -LiteralPath "$($between.FullName)/rejected-review.json"
+        Set-Content -LiteralPath "$($between.FullName)/proposal.diff" -Value 'Intervening change'
+        foreach ($file in 'src/File.cs','other.cs') {
+            @{ Parent='parent'; Tree='between'; Scope='parent-between'; Files=@($file) } |
+                ConvertTo-Json | Set-Content -LiteralPath "$($between.FullName)/proposal.json"
+            try {
+                $null = Get-ReviewFocus $current.FullName 'parent-old' $paths $schema
+                throw 'An intervening review cleared an earlier rejection.'
+            } catch {
+                if ($_.Exception.Message -notlike 'Unchanged rejected proposal.*') { throw }
+            }
+        }
+        $accepted = New-Item -ItemType Directory -Path "$($output.FullName)/accepted"
+        $accepted.CreationTimeUtc = $between.CreationTimeUtc.AddMinutes(1)
+        $approved = $ok.Clone()
+        $approved.scope = 'parent-new'
+        @{ Parent='parent'; Tree='new'; Scope='parent-new'; Files=$paths } |
+            ConvertTo-Json | Set-Content -LiteralPath "$($accepted.FullName)/proposal.json"
+        $approved | ConvertTo-Json | Set-Content -LiteralPath "$($accepted.FullName)/review.json"
+        Set-Content -LiteralPath "$($accepted.FullName)/accepted.txt" -Value 'parent-new'
+        Set-Content -LiteralPath "$($accepted.FullName)/inputs.sha256","$($current.FullName)/inputs.sha256" -Value 'same'
+        if ((Get-ReviewFocus $current.FullName 'parent-new' $paths $schema) -notlike 'Independent confirmation*') {
+            throw 'The same accepted export should receive fresh independent confirmation.'
+        }
+        Assert-Blocked { Get-ReviewFocus $current.FullName 'parent-old' $paths $schema }
+        Set-Content -LiteralPath "$($current.FullName)/inputs.sha256" -Value 'different'
+        if (Get-ReviewFocus $current.FullName 'parent-new' $paths $schema) { throw 'Changed bytes require full review.' }
+        Set-Content -LiteralPath "$($current.FullName)/inputs.sha256" -Value 'same'
+        Set-Content -LiteralPath "$($accepted.FullName)/review.json" -Value '{}'
+        if (Get-ReviewFocus $current.FullName 'parent-new' $paths $schema) { throw 'Invalid evidence requires full review.' }
+    } finally {
+        $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
+        if ($output.Parent.FullName.TrimEnd('\','/') -eq $tempRoot -and $output.Name.StartsWith('AegisOutput-')) {
+            [IO.Directory]::Delete($output.FullName, $true)
+        }
+    }
+    Assert-Blocked { Assert-ReviewResult $path 'different' $schema }
+    foreach ($invalid in @(@{verdict='block'}, @{blockers=@('broken')}, @{signals=' '}, @{scope=$null})) {
+        $copy = $ok.Clone()
+        foreach ($key in $invalid.Keys) { $copy[$key] = $invalid[$key] }
+        $copy | ConvertTo-Json | Set-Content -LiteralPath $path
+        Assert-Blocked { Assert-ReviewResult $path 'expected' $schema }
+    }
+    foreach ($text in '{}', 'broken') {
+        $text | Set-Content -LiteralPath $path
+        Assert-Blocked { Assert-ReviewResult $path 'expected' $schema }
+    }
+    Assert-Blocked { Assert-ReviewResult "$path.missing" 'expected' $schema }
+    foreach ($file in 'src/A.cs','src/A.xaml','tools/test.ps1','AGENTS.md','.agents/skills/code-review/SKILL.md',
+        '.github/workflows/architecture.yml','tests/sample.cs','.githooks/pre-commit','Directory.Build.props',
+        '.agents/implementation-plans/template.md','.agents/context/decisions.md','.agents/context/architecture.md',
+        'docs/AGENTS.md','.agents/implementation-plans/completed/AGENTS.md') {
+        if (!(Test-ReviewRequired @('docs/note.md',$file))) { throw "Missing gate for $file" }
+        if (!(Test-ReviewRequired @($file))) { throw "Missing standalone gate for $file" }
+    }
+    if (Test-ReviewRequired @('docs/note.md')) { throw 'Ordinary narrative document incorrectly classified.' }
+    & "$PSScriptRoot/Test-Hook.ps1"
+    Write-Host 'Review failure, scope, suite inventory and hook checks passed.'
+} finally { Remove-Item -LiteralPath $path }

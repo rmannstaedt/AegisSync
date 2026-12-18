@@ -7,6 +7,12 @@ Apply this companion when the repository being reviewed has `AegisSync.slnx` at 
 
 If the repository is not AegisSync, ignore this file and use the generic architecture-review workflow.
 
+## Automated engineering acceptance
+
+For the independent gate review, trace the changed ownership and adjacent consumers, including the next authoritative reader. Report new drift against the baseline. Do not start a recursive review.
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). The implementing agent owns
+corrections and re-verification. Only unresolved material design decisions go to the owner.
+
 ## Read Routing
 
 For broad architecture work, consider:

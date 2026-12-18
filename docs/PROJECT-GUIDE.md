@@ -206,6 +206,7 @@ src/
   AegisSync.Presentation.Wpf/
 
 tests/
+  AegisSync.Architecture.Tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
@@ -226,6 +227,55 @@ tests/
 Domain contains the model. Application owns workflow and policy. Infrastructure implements concrete
 filesystem, hashing, JSON, endpoint-work, report, and HTTP-client details. Presentation owns
 ViewModels and UI state. Service/CLI/WPF hosts wire the system.
+
+## Automated engineering checks
+
+The build-only analyzer in `tools/AegisSync.Architecture` checks production references and selected
+responsibility boundaries. The [acceptance rules](../.agents/standards/automated-review.md) cover
+the SOLID review, baseline and failure policy. Production binaries do not require the analyzer.
+
+Use the .NET 11 SDK, PowerShell 7.4 or newer, Git and an authenticated Codex CLI supporting
+read-only sandboxing, ephemeral sessions, `--ignore-user-config` and structured output. The reviewer
+prefers `codex.exe` and uses account authentication with the CLI defaults to isolate personal
+model and tool settings. For a trusted fresh checkout, inspect
+the existing hook configuration and the active hooks directory before enabling the versioned hook.
+Use the second command only if the checkout has no existing hooks to preserve. Otherwise retain
+the current configuration and have the existing pre-commit dispatcher run
+`pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Commit` as its final check.
+Propagate every nonzero exit code.
+
+```powershell
+git config --get core.hooksPath
+git config --local core.hooksPath .githooks
+```
+
+The implementing agent runs these commands before editing and after each meaningful code change.
+
+```powershell
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
+```
+
+The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes
+partially staged application changes. The hook checks its executable bit and compares the bootstrap
+scripts to the staged blobs before loading helpers. It checks those same entries and the exported
+script text again in the private snapshot. Working-tree acceptance also matches the loaded script text
+against its private snapshot, without requiring staging. Working-tree checks reject hidden tracked paths
+marked skip-worktree or assume-unchanged. They leave the Git flags intact. The staged gate exports the
+complete proposed index, including those paths. The eight required suites still apply if a project disappears.
+Each invocation gets its own evidence folder under
+`artifacts/architecture/runs`. Inspect the proposal, test results, signals, review and acceptance
+record there. The first review covers the full proposal. Follow-up reviews check prior blockers,
+corrections and affected behavior using the full current evidence for context. New serious
+regressions still block acceptance. These files include diffs, source and local paths. Keep them private.
+The independent reviewer consumes Codex allowance and receives proposed source. Its ten-minute limit
+includes prompt delivery and output. A timeout blocks acceptance and leaves `review.log.timeout.txt`
+beside `review.log`. A failed gate returns a nonzero exit code. The author handles corrections without
+an owner review step.
+
+The Windows [workflow](../.github/workflows/architecture.yml) runs `-Mode CI` on pushes and pull requests.
+It uses no Codex account. It cannot certify a local independent review. Local hooks can be bypassed.
+No remote branch protection or service configuration is implied.
 
 ## Build and tests
 

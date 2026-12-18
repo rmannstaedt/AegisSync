@@ -319,6 +319,10 @@ A large constructor is suspicious when:
 
 ## Design Drift Checks
 
+Apply the [automated acceptance rules](automated-review.md) at each implementation boundary.
+One decision has one authority across normal execution, retry and recovery. Trace direct dependencies
+and the meaning of the evidence each consumer accepts. A layer check alone cannot establish this.
+
 Before accepting a structural change, check:
 
 * Did Domain gain infrastructure, OS, WPF, transport, JSON, logging, dependency-injection, or filesystem concerns?

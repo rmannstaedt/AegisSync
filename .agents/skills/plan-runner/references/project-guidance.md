@@ -4,6 +4,12 @@
 
 Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
+## Automated engineering acceptance
+
+Preflight every implementation stage. Run the acceptance command after the stage, resolve blockers and repeat after fixes. Record the current scope and disposition before advancing.
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). The implementing agent owns
+corrections and re-verification. Only unresolved material design decisions go to the owner.
+
 ## Read Routing
 
 When running AegisSync plans, consider:

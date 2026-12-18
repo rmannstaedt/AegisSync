@@ -1,10 +1,23 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />
+    <File Path="src/Directory.Build.targets" />
+    <File Path=".githooks/pre-commit" />
+    <File Path=".github/workflows/architecture.yml" />
     <File Path="AegisSync.slnLaunch" />
   </Folder>
 
   <Folder Name="/Project Guidance/" />
+
+  <Folder Name="/Project Guidance/Engineering checks/">
+    <File Path="tools/architecture/Invoke-Gate.ps1" />
+    <File Path="tools/architecture/Review.ps1" />
+    <File Path="tools/architecture/Snapshot.ps1" />
+    <File Path="tools/architecture/Test-Gate.ps1" />
+    <File Path="tools/architecture/Test-Hook.ps1" />
+    <File Path="tools/architecture/Verification.ps1" />
+    <File Path="tools/architecture/review.schema.json" />
+  </Folder>
 
   <Folder Name="/Project Guidance/Root Docs/">
     <File Path="AGENTS.md" />
@@ -172,6 +185,7 @@
 
   <Folder Name="/Project Guidance/.agents/standards/">
     <File Path=".agents/standards/architecture-principles.md" />
+    <File Path=".agents/standards/automated-review.md" />
     <File Path=".agents/standards/coding-standards.md" />
     <File Path=".agents/standards/persistence-and-artifacts.md" />
     <File Path=".agents/standards/service-and-job-design.md" />
@@ -188,10 +202,12 @@
   <Project Path="src/AegisSync.Service.Endpoint/AegisSync.Service.Endpoint.csproj" />
   <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
+  <Project Path="tests/AegisSync.Architecture.Tests/AegisSync.Architecture.Tests.csproj" />
   <Project Path="tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj" />
   <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
   <Project Path="tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj" />
   <Project Path="tests/AegisSync.Presentation.Wpf.Tests/AegisSync.Presentation.Wpf.Tests.csproj" />
   <Project Path="tests/AegisSync.Service.Tests/AegisSync.Service.Tests.csproj" />
+  <Project Path="tools/AegisSync.Architecture/AegisSync.Architecture.csproj" />
 </Solution>

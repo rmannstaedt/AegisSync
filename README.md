@@ -138,6 +138,7 @@ src/
   AegisSync.Presentation.Wpf/    (WPF executable and composition root)
 
 tests/
+  AegisSync.Architecture.Tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
@@ -244,6 +245,8 @@ dotnet build AegisSync.slnx -nodeReuse:false
 ```
 
 The solution's tests use xUnit v3 with the Visual Studio test adapter.
+Production builds run architectural checks. See [automated engineering checks](docs/PROJECT-GUIDE.md#automated-engineering-checks)
+for local hook setup, independent review and CI.
 
 ```powershell
 dotnet test AegisSync.slnx -nodeReuse:false

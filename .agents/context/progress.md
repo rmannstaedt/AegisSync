@@ -4,6 +4,9 @@ Updated: 2026-12-18
 
 ## Current state
 
+Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
+The architectural starting measurements are separate from the open whole-solution review findings.
+
 Endpoints own lock waits for preparation, transfers and Mirror. Waits are scoped to one
 action in one batch. Never access a file for an expired action. A known job journal with
 temporarily unavailable metadata continues to protect reservations. See
