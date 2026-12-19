@@ -32,6 +32,8 @@ internal static class CompletionEvidence
             foreach (var row in report.Actions)
             {
                 ct.ThrowIfCancellationRequested();
+                if (row is null)
+                    throw new InvalidDataException("A terminal report row is missing.");
                 writer.Write(row.ActionId);
                 writer.Write((int)row.FinalState);
                 writer.Write(row.Timestamp?.UtcTicks ?? -1);
@@ -58,6 +60,34 @@ internal static class CompletionEvidence
                 }
             }
         });
+
+    // The publication time is part of the original decision, independently
+    // of the mutable job interval. Rebuild that decision from the published report.
+    internal static bool MatchesSettlement(TwoWaySnapshotMetadata head, JobHandle job, RunReport report, CancellationToken ct)
+    {
+        if (head.SettlementEvidence is null || head.SnapshotRevision is null ||
+            head.CompletionRevision is not { } revision || report.CompletionRevision != revision ||
+            report.TerminalStatus != JobStatus.Completed || report.Summary != head.CompletionSummary ||
+            job.Metadata.CompletionRevision != revision || job.Metadata.CompletionSummary != head.CompletionSummary)
+            return false;
+        var intent = SettlementDecision(job, report, ct);
+        return intent.SnapshotRevision == head.SnapshotRevision && intent.EvidenceRevision == head.SettlementEvidence;
+    }
+
+    // Reconstruct the expected decision for comparison with independent stored
+    // evidence. This projection alone cannot establish successful completion.
+    internal static JobCompletion SettlementDecision(JobHandle job, RunReport report, CancellationToken ct)
+    {
+        if (report.CompletionRevision is not { } revision || report.TerminalStatus != JobStatus.Completed ||
+            report.BaselineGeneration is null || report.RunId != job.RunId || report.SyncMode != SyncMode.TwoWay ||
+            report.Actions is null || report.Summary is null)
+            throw new InvalidDataException("A settled two-way report is required.");
+        var snapshot = Snapshot(job, report, ct);
+        var intent = new JobCompletion(revision, JobStatus.Completed, report.GeneratedAt,
+            report.BaselineGeneration, report.BaselineFailure, report.UnverifiedReason,
+            SnapshotRevision: snapshot, Summary: report.Summary);
+        return intent with { EvidenceRevision = Bind(intent, snapshot) };
+    }
 
     internal static string Bind(JobCompletion intent, string snapshot) =>
         ArtifactRevision.Compute("aegissync/completion/intent/1", writer =>
@@ -86,8 +116,12 @@ internal static class CompletionEvidence
             writer.Write(id);
     }
 
-    private static void WriteRoot(BinaryWriter writer, ObservedSyncRoot root)
+    private static void WriteRoot(BinaryWriter writer, ObservedSyncRoot? root)
     {
+        // A report may omit both observations. Once a pair is present,
+        // neither endpoint's identity may be missing from the projection.
+        if (root is null || string.IsNullOrWhiteSpace(root.PhysicalPath) || string.IsNullOrWhiteSpace(root.VolumeIdentity))
+            throw new InvalidDataException("The terminal copy evidence has an incomplete root observation.");
         writer.Write(root.PhysicalPath);
         writer.Write(root.VolumeIdentity);
         writer.Write(root.Present);

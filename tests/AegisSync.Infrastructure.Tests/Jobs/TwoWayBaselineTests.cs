@@ -469,16 +469,40 @@ public sealed class TwoWayBaselineTests : IDisposable
         var clock = new SystemClock();
         var jobs = new FileSystemJobStore(_dir.Root, clock);
         var binding = snapshot.Metadata.Binding;
-        var job = await jobs.CreateJobAsync(new SyncPlan
+        var plan = new SyncPlan
         {
+            SchemaVersion = SyncPlan.TwoWaySchemaVersion,
+            TwoWayReview = new(Guid.NewGuid().ToString("N"), snapshot.Metadata.PreviousGeneration,
+                snapshot.Metadata.PreviousGeneration is null, "fixture", []),
             RunIdCandidate = snapshot.Metadata.SettlementRunId!, JobDefinitionId = binding.JobDefinitionId,
             ReviewedFolderPairId = binding.FolderPairId, SyncMode = SyncMode.TwoWay,
             CompareMode = snapshot.Metadata.CompareMode, LeftRoot = binding.LeftPath, RightRoot = binding.RightPath,
-            GeneratedAt = Stamp, Actions = []
-        }, cancellationToken: ct, folderPairId: binding.FolderPairId);
-        var intent = new JobCompletion(Guid.NewGuid(), JobStatus.Completed, clock.UtcNow, snapshot.Metadata.Id);
+            GeneratedAt = clock.UtcNow, Actions = []
+        };
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = Guid.NewGuid().ToString("N"), CreatedAt = clock.UtcNow, PlanRevision = PlanRevision.Compute(plan),
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            PlanSafetyProofSatisfied = true, DestinationSpaceProofSatisfied = true
+        };
+        var job = await jobs.CreateJobAsync(plan, cancellationToken: ct, folderPairId: binding.FolderPairId,
+            dispatchProof: proof);
+        var report = (await new ReportBuilder(clock).BuildAsync(job, ct)) with
+        {
+            CompletionRevision = Guid.NewGuid(), TerminalStatus = JobStatus.Completed,
+            BaselineGeneration = snapshot.Metadata.Id
+        };
+        var intent = CompletionEvidence.SettlementDecision(job, report, ct);
         await jobs.WriteCompletionAsync(job, intent, null, ct);
-        await store.PublishAsync(snapshot, ct);
+        await store.PublishAsync(snapshot with
+        {
+            Metadata = snapshot.Metadata with
+            {
+                SnapshotRevision = intent.SnapshotRevision, SettlementEvidence = intent.EvidenceRevision,
+                CompletionRevision = intent.Revision, CompletionSummary = intent.Summary
+            }
+        }, ct);
+        await jobs.WriteReportAsync(job, "report.json", report, new JsonReportWriter(), ct);
         await jobs.WriteCompletionAsync(job, intent, JobActionFailureSummary.None, ct);
     }
 

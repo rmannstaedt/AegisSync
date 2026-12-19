@@ -182,6 +182,11 @@ The plan and dispatch must predate or coincide with job creation. A positive cop
 requires finalization and publication within the recorded job interval. Compare
 overlapping runs that may affect the same paths together before attributing a file to its latest
 writer. If several could have written a file, Review requires an explicit choice.
+A two-way settlement can exclude earlier writes only after the Orchestrator confirms
+the generation, approved plan and published report. The completion evidence binds
+the publication time and terminal rows independently of the dates in `job.json`.
+Fresh Review, Refresh and approval use the same check. If the settlement cannot be
+verified, preserve it for diagnosis and require new choices for differences.
 A confirmed rejection before dispatch, corroborated by the failed report and no
 dispatch evidence, cannot supersede a copy. For a standalone plan or a different
 set of roots, resolve each approved receiver in the endpoint namespace. In two-way

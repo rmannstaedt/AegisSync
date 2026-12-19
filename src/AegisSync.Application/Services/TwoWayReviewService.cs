@@ -32,14 +32,15 @@ public sealed class TwoWayReviewService(
                 { SelectiveComparison = true, ComparisonRules = ReviewComparisonRules.ModeSpecific },
             left, right);
         var usable = UsableBaseline(snapshot, head);
-        if (usable is not null && (history is null || !await history.IsVerifiedAsync(usable, ct)))
+        var settlement = head is not null && history is not null ? await history.ReadVerifiedSettlementAsync(head, ct) : null;
+        if (head is not null && settlement is null)
         {
             usable = null;
             snapshot = snapshot with { Metadata = snapshot.Metadata with { RequiresFreshChoices = true } };
         }
         else if (history is not null)
         {
-            snapshot = await history.WithEvidenceAsync(snapshot, head, endpointPaths, ct);
+            snapshot = await history.WithEvidenceAsync(snapshot, settlement, endpointPaths, ct);
         }
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
@@ -166,7 +167,7 @@ public sealed class TwoWayReviewService(
         var usable = UsableBaseline(snapshot, head);
         if (snapshot.Metadata.RequiresFreshChoices)
             usable = null;
-        else if (usable is not null && (history is null || !await history.IsVerifiedAsync(usable, ct)))
+        else if (usable is not null && (history is null || await history.ReadVerifiedSettlementAsync(usable, ct) is null))
             throw new WizardEngineValidationException("two-way-review-stale",
                 "The prior run cannot be verified. Select Refresh and review the affected files again.");
         var planner = new TwoWayPlanner(snapshot, usable);

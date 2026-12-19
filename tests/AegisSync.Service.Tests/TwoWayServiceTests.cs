@@ -1403,6 +1403,111 @@ public sealed class TwoWayServiceTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettlementIntervalCannotHideALaterWriter(bool copied)
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        await using var host = await StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var pair = NewPair(roots.Root, "settled", CompareMode.Fast, DeletePolicy.Delete);
+        await SaveDefinitionAsync(host, DefinitionName, [pair], ct);
+        await PutBothAsync(pair, "unaffected", "same", ct);
+        await PutAsync(pair.LeftPath, "tracked", "old", ct);
+        if (!copied) await PutAsync(pair.RightPath, "tracked", "old", ct);
+        var initial = await PrepareAsync(client, pair, ct);
+        if (copied)
+            initial = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+                [new("tracked", false, nameof(TwoWayChoice.LeftToRight))]), ct);
+        var settled = await RunAsync(host, client, pair, initial, ct);
+        AssertCompleted(settled);
+        Assert.Equal(copied ? 1 : 0, settled.GetProperty("summary").GetProperty("finalized").GetInt32());
+        var job = await host.JobStore.LoadJobAsync(settled.GetProperty("runId").GetString()!, ct);
+
+        var writer = NewPair(roots.Root, pair.Id, CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        await SaveDefinitionAsync(host, "intervening", [writer], ct);
+        await PutAsync(pair.LeftPath, "tracked", "later write", ct);
+        var write = await PrepareAsync(client, writer, ct, "intervening");
+        AssertCompleted(await RunAsync(host, client, writer, write, ct, "intervening"));
+        Assert.Equal("later write", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "tracked"), ct));
+        File.Delete(Path.Combine(pair.LeftPath, "tracked"));
+        File.Delete(Path.Combine(pair.LeftPath, "unaffected"));
+        await PutAsync(pair.RightPath, "tracked", "old", ct);
+        var intact = await PrepareAsync(client, pair, ct);
+        Assert.True(intact.Actions.Single(row => row.RelativePath == "tracked").NeedsResolution);
+        Assert.Equal("Delete", intact.Actions.Single(row => row.RelativePath == "unaffected").Type);
+
+        var status = Path.Combine(job.JobFolder, "job.json");
+        var saved = await File.ReadAllTextAsync(status, ct);
+        var shifted = System.Text.Json.Nodes.JsonNode.Parse(saved)!;
+        shifted["createdAt"] = DateTimeOffset.UtcNow.AddHours(1);
+        shifted["lastUpdatedAt"] = DateTimeOffset.UtcNow.AddHours(2);
+        await File.WriteAllTextAsync(status, shifted.ToJsonString(), ct);
+        await CheckReviewAndRefreshAsync();
+        var report = Path.Combine(job.JobFolder, "reports", "report.json");
+        var original = await File.ReadAllTextAsync(report, ct);
+
+        // A no-op settlement has no finalized row timestamps. Moving the report
+        // inside the shifted interval must still disagree with the durable intent.
+        var movedReport = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+        movedReport["generatedAt"] = DateTimeOffset.UtcNow.AddMinutes(90);
+        await File.WriteAllTextAsync(report, movedReport.ToJsonString(), ct);
+        AssertUnverified(await PrepareAsync(client, pair, ct));
+        await File.WriteAllTextAsync(status, saved, ct);
+
+        foreach (var field in new[] { "baselineGeneration", "generatedAt", "completionRevision", "actions" })
+        {
+            if (field == "actions" && !copied) continue;
+            var damaged = System.Text.Json.Nodes.JsonNode.Parse(original)!.AsObject();
+            if (field == "actions" && copied)
+                damaged[field]![0]!["timestamp"] = job.Metadata.CreatedAt.AddMinutes(-2);
+            else
+                Assert.True(damaged.Remove(field));
+            await File.WriteAllTextAsync(report, damaged.ToJsonString(), ct);
+            AssertUnverified(await PrepareAsync(client, pair, ct));
+        }
+        if (copied)
+        {
+            foreach (var side in new[] { "left", "right" })
+            {
+                var damaged = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+                var row = damaged["actions"]![0]!;
+                var observations = row["verifiedCopyRoots"] ??= System.Text.Json.JsonSerializer.SerializeToNode(
+                    new VerifiedCopyRoots(new SystemFileSystem().ObserveSyncRoot(pair.LeftPath),
+                        new SystemFileSystem().ObserveSyncRoot(pair.RightPath)), JsonSerializerOptions.Web);
+                if (side == "left") Assert.True(observations!.AsObject().Remove(side));
+                else observations![side] = null;
+                await File.WriteAllTextAsync(report, damaged.ToJsonString(), ct);
+                await CheckReviewAndRefreshAsync();
+            }
+        }
+        await File.WriteAllTextAsync(report, original, ct);
+        var repaired = await PrepareAsync(client, pair, ct);
+        Assert.True(repaired.Actions.Single(row => row.RelativePath == "tracked").NeedsResolution);
+        Assert.Equal("Delete", repaired.Actions.Single(row => row.RelativePath == "unaffected").Type);
+
+        async Task CheckReviewAndRefreshAsync()
+        {
+            var fresh = await PrepareAsync(client, pair, ct);
+            AssertUnverified(fresh);
+            var refresh = await client.PrepareRunAsync(new("Two-way integration", [ToRequest(pair)], DefinitionName,
+                DefinitionName, new Dictionary<string, PlanApprovalRequestDto>
+                {
+                    [pair.Id] = new(fresh.PlanPath, [], fresh.PlanRevision)
+                }), ct);
+            AssertUnverified(Assert.Single(refresh.Plans));
+        }
+
+        static void AssertUnverified(PlanResultDto review)
+        {
+            Assert.Equal(2, review.Actions.Count);
+            Assert.All(review.Actions, row => Assert.True(row.NeedsResolution, row.RelativePath));
+        }
+    }
+
+    [Theory]
     [InlineData("intact")]
     [InlineData("truncated")]
     [InlineData("missing-root")]

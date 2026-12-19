@@ -9,7 +9,7 @@ has reopened Stage 4 for H10. Stage 14 and live acceptance are pending. Read [AD
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
 as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
-Stage 3 closed H3 in `7762b67a`. Stage 4 initially closed H10 in `73d1f900`.
+Stage 3 closed H3 in `7762b67a`. Stage 4 initially addressed H10 in `73d1f900`. The follow-up in `9eb3f3b0` covers shared receivers and gaps in job history.
 Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
 Stage 7 closed H6, M8 in `cbb6846b`.
 Stage 8 closed M9, M14 in `4c95753f`.

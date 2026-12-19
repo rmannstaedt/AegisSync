@@ -5,24 +5,43 @@ public sealed class OneWayReviewHistory(IReviewHistoryStore jobs, IFileSystem fi
 {
     // A generation can become visible just before the run publishes its reports.
     // A later discrepancy revokes its use as deletion evidence without rolling it back.
-    internal async Task<bool> IsVerifiedAsync(TwoWaySnapshot head, CancellationToken ct)
+    internal async Task<JobMetadata?> ReadVerifiedSettlementAsync(TwoWaySnapshot head, CancellationToken ct)
     {
         if (head.Metadata.SettlementRunId is not { } run)
-            return false;
+            return null;
         try
         {
-            var job = await jobs.ReadMetadataAsync(run, ct);
-            return job.Status == JobStatus.Completed && job.RunId == run &&
-                job.Owner == JobOwner.Orchestrator && job.PendingCompletion is null &&
-                job.SettlementEvidence == head.Metadata.SettlementEvidence &&
-                (job.SettlementEvidence is null || job.CompletionRevision == head.Metadata.CompletionRevision &&
-                    job.CompletionSummary == head.Metadata.CompletionSummary);
+            var job = await jobs.LoadJobAsync(run, ct);
+            var metadata = job.Metadata;
+            if (metadata.Status != JobStatus.Completed || metadata.RunId != run ||
+                metadata.Owner != JobOwner.Orchestrator || metadata.PendingCompletion is not null ||
+                metadata.SettlementEvidence != head.Metadata.SettlementEvidence ||
+                job.Plan.SyncMode != SyncMode.TwoWay || job.Plan.TwoWayReview is null ||
+                job.Plan.RunIdCandidate != run || !MatchesPair(job, head.Metadata.Binding) ||
+                job.Plan.GeneratedAt > metadata.CreatedAt || metadata.ExecutionDispatchProof is not { } dispatch ||
+                dispatch.CreatedAt > metadata.CreatedAt || PlanExecutionAdmission.CheckRevision(job.Plan, dispatch.PlanRevision) is not null)
+                return null;
+
+            // Both bounds in job.json can shift together. Trust the interval only
+            // when the publication and the actual finalizations place it in time.
+            var report = await jobs.ReadPublishedReportAsync(job, ct);
+            if (report is not { Actions: not null, Summary: not null, CompletionRevision: not null } ||
+                report.BaselineGeneration != head.Metadata.Id || report.SyncMode != SyncMode.TwoWay ||
+                report.CompareMode != job.Plan.CompareMode || report.LeftRoot != job.Plan.LeftRoot ||
+                report.RightRoot != job.Plan.RightRoot || !HistoricalWriteOrder.Corroborates(metadata, report, ct))
+                return null;
+
+            TwoWayBaselineBuilder.RequireVerifiedResults(job, report, ct);
+            return CompletionEvidence.MatchesSettlement(head.Metadata, job, report, ct) ? metadata : null;
         }
-        catch (Exception ex) when (IsUnavailable(ex)) { return false; }
+        catch (Exception ex) when (IsUnavailable(ex) || ex is ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     internal async Task<TwoWaySnapshot> WithEvidenceAsync(
-        TwoWaySnapshot snapshot, TwoWaySnapshot? head, EndpointPathNamespaces endpointPaths, CancellationToken ct)
+        TwoWaySnapshot snapshot, JobMetadata? settlement, EndpointPathNamespaces endpointPaths, CancellationToken ct)
     {
         var binding = snapshot.Metadata.Binding;
         var comparison = new TwoWayComparison(snapshot.Metadata);
@@ -49,7 +68,6 @@ public sealed class OneWayReviewHistory(IReviewHistoryStore jobs, IFileSystem fi
         var proofs = new List<OneWayCopyProof>();
         try
         {
-            var settlement = await LastSettlementAsync(head, ct);
             var history = await jobs.ReadReviewHistoryAsync(new(binding, endpointPaths, remaining), ct);
             gaps.UnionWith(history.Gaps);
             remaining.ExceptWith(gaps);
@@ -129,16 +147,6 @@ public sealed class OneWayReviewHistory(IReviewHistoryStore jobs, IFileSystem fi
         if (PlanExecutionAdmission.CheckRevision(job.Plan, job.Metadata.ExecutionDispatchProof?.PlanRevision) is not null)
             throw new InvalidDataException("A historical plan no longer matches its dispatch revision.");
         return job;
-    }
-
-    private async Task<JobMetadata?> LastSettlementAsync(TwoWaySnapshot? head, CancellationToken ct)
-    {
-        if (head?.Metadata.SettlementRunId is not { } settlementRun)
-            return null;
-        var settled = await jobs.ReadMetadataAsync(settlementRun, ct);
-        if (settled.Status != JobStatus.Completed || settled.LastUpdatedAt is not { } completedAt || completedAt < settled.CreatedAt)
-            throw new InvalidDataException("The last two-way settlement cannot be dated.");
-        return settled;
     }
 
     private static bool MatchesPair(JobHandle job, TwoWayPairBinding binding) =>
