@@ -233,7 +233,7 @@ Work:
   artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;
 - add acceptance tests for command parsing, output shape, and non-destructive benchmark behavior.
 
-## Job scheduling decision · pending implementation
+## Job scheduling decision · implemented locally
 
 The current release target allows only one active job per Orchestrator and one active job
 per endpoint. Separate endpoints do not allow a second job on the same Orchestrator.
@@ -241,7 +241,7 @@ An active preparation or Review session also blocks a competing start until it f
 or the Orchestrator establishes abandonment. Log confirmed abandonment and clean up only
 the session's unreferenced temporary files. Protect outstanding endpoint work separately.
 Independent files within the same job may continue while a file is locked.
-See the [whole-solution remediation plan](../.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md).
+See the [whole-solution remediation plan](../.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation.md).
 
 ## Backlog
 

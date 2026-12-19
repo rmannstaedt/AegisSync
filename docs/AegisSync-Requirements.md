@@ -122,8 +122,8 @@ against recorded history. Neither preparation nor execution shall hash a file so
 ### FR-011 - Verification modes
 
 The receiving endpoint shall verify every transferred file by checksum before finalization.
-In Jobs, `Run` shall prepare every enabled pair using Fast comparison. `Run with deep verify`
-shall prepare every enabled pair using Checksum comparison.
+In Jobs, `Run` shall prepare every listed pair using Fast comparison. `Run with deep verify`
+shall prepare every listed pair using Checksum comparison.
 
 ### FR-012 - Preflight stage
 

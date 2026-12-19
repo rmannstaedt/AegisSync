@@ -354,6 +354,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
     public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
+    public List<PlanApprovalRequestDto> DirectionChangeCalls { get; } = [];
     public Func<PlanResultDto, PlanResultDto>? SavePlanApprovalRevision { get; set; }
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
@@ -501,13 +502,18 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
 
     public Task<PlanResultDto> ChangeReviewDirectionsAsync(
         PlanApprovalRequestDto request, CancellationToken cancellationToken = default) =>
-        SavePlanApprovalsAsync(request, cancellationToken);
+        ApplyReviewUpdate(request, DirectionChangeCalls, cancellationToken);
 
     public Task<PlanResultDto> SavePlanApprovalsAsync(
         PlanApprovalRequestDto request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ApplyReviewUpdate(request, PlanApprovalCalls, cancellationToken);
+
+    private Task<PlanResultDto> ApplyReviewUpdate(
+        PlanApprovalRequestDto request, List<PlanApprovalRequestDto> calls, CancellationToken cancellationToken)
     {
-        PlanApprovalCalls.Add(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        calls.Add(request);
         if (PlansByPath.TryGetValue(request.PlanPath, out var original))
         {
             var approvals = request.Actions.ToDictionary(a => a.ActionId, a => a.Approval, StringComparer.Ordinal);

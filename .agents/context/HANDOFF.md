@@ -2,26 +2,29 @@
 
 ## Current Objective
 
-### 2026-12-18 · Whole-solution remediation
+### 2026-12-19 · Whole-solution remediation
 
-The [14-stage remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-has reopened Stage 4 for H10. Stage 14 and live acceptance are pending. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
+The [14-stage remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
+is complete on the accepted local revision. The installer remains on hold.
+The next release checks require matched test machines and disposable roots. Live acceptance is pending. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
 as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
 Stage 3 closed H3 in `7762b67a`. Stage 4 initially addressed H10 in `73d1f900`. The follow-up in `9eb3f3b0` covers shared receivers and gaps in job history. Settlement timing and publication checks passed in `1ba0f9b4`.
+`7aec1200` closed the remaining Stage 1 and 4 cases. Endpoint retries and cancellation observe the recovery deadline. Review verifies the published copy against the original completion evidence or a strict legacy journal replay.
 Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
 Stage 7 closed H6, M8 in `cbb6846b`.
 Stage 8 closed M9, M14 in `4c95753f`.
 Stage 9 closed H5, M13 in `0dd6d29b`.
 Stage 10 closed H7, H8, M6 in `0686c603`.
 Stage 11 closed H9, M10, L1 in `460e40f5`.
+`ed613c93` confirms a rejected single or grouped submission when a different desktop owns the Review. A committed receipt still takes precedence.
 Stage 12 closed M5, M7 in `f14942c0`.
 Stage 13 closed M11, M12, L2 in `574f9872`.
-Use the [final operator checks](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#final-user-test-instructions) for matched two-machine acceptance. Preserve the
+Use the [final operator checks](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#final-user-test-instructions) for matched two-machine acceptance. Preserve the
 endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
 
-The solution build and local tests ran. See the [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
+All eight suites, the whole-solution review and the 43 desktop checks are covered by the closing evidence. See the [completion log](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#completion-log)
 for exact evidence. Ruben chose direct inspection of the entire proposed codebase and Git diff.
 The read-only Windows MXC probe succeeded with the installed desktop CLI. Snapshot.ps1 supplies
 private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. The Stage 1

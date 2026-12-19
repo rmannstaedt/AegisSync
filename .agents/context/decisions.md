@@ -472,5 +472,5 @@ to resolve that outcome.
 An unsubmitted Review belongs to its desktop session. If the owner exits or crashes,
 discard that Review and require fresh preparation. Confirm abandonment and cessation
 before cleanup. Preserve a committed submission across desktop loss.
-See the [remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#recorded-decisions)
+See the [remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#recorded-decisions)
 for implementation status and the distinction between unverified and successful work.

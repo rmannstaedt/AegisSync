@@ -264,7 +264,7 @@ The approved plan determines which destination-only items the receiving endpoint
 
 ### BR-DELETE-002 - Deletion requires explicit action or configuration
 
-At first submission the saved job and enabled pair must still match the reviewed direction,
+At first submission the saved job and listed pair must still match the reviewed direction,
 endpoint roles and roots. A changed definition requires fresh Review. Retrying a
 committed receipt retains its original authority.
 

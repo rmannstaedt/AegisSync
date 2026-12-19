@@ -146,7 +146,7 @@ $out = Join-Path $env:LOCALAPPDATA ("SyncAudit-" + [guid]::NewGuid())
 $LASTEXITCODE
 ```
 
-This command reads the enabled pairs and writes `deep-verification.md` and `deep-verification.json`. Equal-size counterparts are hashed. Missing files and different sizes are reported directly. Exit 0 means no reported problems, 2 means differences or problems, and 1 can indicate invalid input. Check errors and confirm the reports were created.
+This command reads every listed pair and writes `deep-verification.md` and `deep-verification.json`. Equal-size counterparts are hashed. Missing files and different sizes are reported directly. Exit 0 means no reported problems, 2 means differences or problems, and 1 can indicate invalid input. Check errors and confirm the reports were created.
 
 The audit does not repair files or advance a managed baseline. The desktop's **Run with deep verify** prepares a normal job that can change files after approval. Use desktop Review for managed removals and two-way changes.
 

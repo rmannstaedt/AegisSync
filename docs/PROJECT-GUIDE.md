@@ -73,8 +73,8 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 
 The saved job defines which folder pairs are scanned and compared. In Plan review, use the
 action controls to choose which file and folder actions are included in the run.
-Some legacy definitions can still omit disabled pairs until they are edited and saved.
-Check every listed pair before saving an older job.
+Every listed pair participates in fresh preparation, even when an older definition
+marked a pair as disabled. Choose **Skip** in Review to exclude a pair for this run.
 
 The order of folder pairs in a named job and rows in Plan review is for display. AegisSync
 determines the processing order and can run independent work concurrently within storage
@@ -267,9 +267,8 @@ pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
 ```
 
 When committing an authorized stage, use the pre-commit gate as its acceptance check.
-Skip the duplicate `-Mode Accept` invocation. The active whole-solution remediation plan can
-[select Service regressions](../.agents/standards/automated-review.md#whole-solution-remediation)
-for intermediate local stages. Check `selection.json` for the actual test scope. Full coverage
+Skip the duplicate `-Mode Accept` invocation. The [Service regression selection rules](../.agents/standards/automated-review.md#whole-solution-remediation)
+were limited to intermediate local stages of the whole-solution remediation plan. Check `selection.json` for the actual test scope. Full coverage
 remains mandatory for gate changes, final integration and CI.
 
 The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes

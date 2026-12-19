@@ -47,7 +47,8 @@ public sealed class NewJobWizardViewModelTests
         var target = Assert.IsType<FileSyncRowViewModel>(vm.PlanReviewStep.SelectedReviewRow);
         Assert.Contains(vm.GetReviewActionOptions([target]), option => option.Choice == ReviewActionChoice.RightToLeft);
         await vm.ApplyReviewActionAsync([target], ReviewActionChoice.RightToLeft);
-        var approval = Assert.Single(client.PlanApprovalCalls);
+        Assert.Empty(client.PlanApprovalCalls);
+        var approval = Assert.Single(client.DirectionChangeCalls);
         Assert.Equal("initial", approval.PlanRevision);
         Assert.Equal("song.flac", Assert.Single(approval.TwoWayChoices!).Path);
         Assert.True(Assert.Single(vm.PlanReviewStep.Actions).IsRightToLeft);
@@ -90,7 +91,7 @@ public sealed class NewJobWizardViewModelTests
         {
             PlanPath = plan.PlanPath + ".revised",
             PlanRevision = "new-revision",
-            Actions = plan.Actions.Select(action => client.PlanApprovalCalls.Last().TwoWayChoices!.Any(choice =>
+            Actions = plan.Actions.Select(action => client.DirectionChangeCalls.Last().TwoWayChoices!.Any(choice =>
                     choice.IsFolder ? action.RelativePath.StartsWith(choice.Path + "/", StringComparison.Ordinal) :
                     action.RelativePath == choice.Path)
                 ? action with { Type = "CopyOverwrite", NeedsResolution = false, ReviewedSourceSide = "Right" }
@@ -103,12 +104,13 @@ public sealed class NewJobWizardViewModelTests
 
         await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.RightToLeft);
 
-        Assert.Equal(2, client.PlanApprovalCalls.Count);
-        Assert.Equal(new TwoWayChoiceDto("album", true, "RightToLeft"), Assert.Single(client.PlanApprovalCalls[0].TwoWayChoices!));
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(2, client.DirectionChangeCalls.Count);
+        Assert.Equal(new TwoWayChoiceDto("album", true, "RightToLeft"), Assert.Single(client.DirectionChangeCalls[0].TwoWayChoices!));
         Assert.Equal(new TwoWayChoiceDto("album/first.flac", false, "RightToLeft"),
-            Assert.Single(client.PlanApprovalCalls[1].TwoWayChoices!));
-        Assert.Equal(first.PlanPath, client.PlanApprovalCalls[0].PlanPath);
-        Assert.Equal(second.PlanPath, client.PlanApprovalCalls[1].PlanPath);
+            Assert.Single(client.DirectionChangeCalls[1].TwoWayChoices!));
+        Assert.Equal(first.PlanPath, client.DirectionChangeCalls[0].PlanPath);
+        Assert.Equal(second.PlanPath, client.DirectionChangeCalls[1].PlanPath);
         Assert.Equal(3, wizard.PlanReviewStep.Actions.Count(row => row.IsRightToLeft));
         Assert.True(Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
             row => row.PlanIndex == 0 && row.RelativeFolderPath == "album").IsRightToLeft);
@@ -117,7 +119,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.Submissions);
 
         await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.LeftToRight);
-        Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(2, client.DirectionChangeCalls.Count);
 
         static PlanActionDto Conflict(string id, string path) => new(id, path, "Conflict", "SyncConflict", 10,
             NeedsResolution: true);
@@ -319,7 +322,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.IsPreparingPlanReview);
         Assert.True(vm.ShowPreparationReviewSurface);
         Assert.Single(client.RunPreparationCalls);
-        Assert.Contains(Assert.Single(client.PlanApprovalCalls).TwoWayChoices!,
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Contains(Assert.Single(client.DirectionChangeCalls).TwoWayChoices!,
             choice => choice.Path == "album" && choice.IsFolder && choice.Choice == "RightToLeft");
 
         await vm.RefreshReviewCommand.ExecuteAsync(null);
@@ -356,6 +360,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("song", wizard.PlanReviewStep.FilterText);
         Assert.Single(client.RunPreparationCalls);
         Assert.Empty(client.PlanApprovalCalls);
+        Assert.Empty(client.DirectionChangeCalls);
     }
 
     [Fact]
@@ -1219,6 +1224,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(assessment, sent.SafetyAssessmentRevision);
         Assert.Equal("reviewed-revision", sent.PlanRevision);
         Assert.Equal("reviewed-revision", Assert.Single(client.PlanApprovalCalls).PlanRevision);
+        Assert.Empty(client.DirectionChangeCalls);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
@@ -2060,6 +2066,7 @@ public sealed class NewJobWizardViewModelTests
             Assert.Same(originalRequest, client.GroupSubmissions[1]);
         }
 
+        Assert.Empty(client.DirectionChangeCalls);
         Assert.Equal(2, client.PlanApprovalCalls.Count);
         Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
         Assert.Empty(client.Submissions);

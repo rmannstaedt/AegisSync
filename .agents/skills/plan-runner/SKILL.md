@@ -59,8 +59,8 @@ Ask during execution only if an unforeseen finding or change in circumstances ex
 
 1. Confirm the stage goal, completion criteria, affected files, and applicable decisions. Check whether a prerequisite from an earlier stage is still unresolved.
 2. Implement the authorized stage within the plan's scope. Preserve the plan's behavior-preserving boundary and protect unrelated user changes. Compare the result against the approved scope to catch accidental changes to public behavior, durable data, safety invariants, or ownership.
-3. Run the planned verification commands and reviews. Prefer the narrowest checks that cover the affected behavior, including the integrated verification the plan requires at closure.
-4. Address findings, then verify the affected paths again. Record the evidence and update the plan before moving on.
+3. For a defect, reproduce the failure with the smallest meaningful check. Run the planned verification, including affected downstream scenarios and any required independent stage review. Use the repository's full fallback when coverage is uncertain or the change requires it.
+4. Address findings in the stage that owns the behavior. Recheck the fix and its effects. Record the evidence and update the plan before moving on.
 5. Give a brief update that identifies the stage, result, and next stage or concrete blocker. Continue automatically whenever the next stage is ready.
 
 Run the follow-on skills the plan calls for. Route other substantial changes to the relevant skill when warranted.
@@ -73,6 +73,18 @@ Run the follow-on skills the plan calls for. Route other substantial changes to 
 If a required review cannot run as planned, record why and check whether an authorized equivalent covers the requirement. Apply the unexpected-decision rule only if a finding genuinely requires an unresolved material choice.
 
 For behavior involving safety, persistence, migrations, services, endpoints, external processes, or UI state, exercise the affected behavior in addition to compiling the code. Create the relevant state, cross the real transition, and observe the outcome, including persisted state when applicable. For a state-leakage regression, edit and save one record, open another, check its untouched fields, and reopen it to check visible and persisted state. Repeat through another transition if the bug depends on reuse. Use source assertions as supplementary evidence.
+
+## Keep corrections separate from closure
+
+Before a costly run, identify what changed since the last check, which decision this run can make and what scope the actual proposal will trigger. Check the [project companion](references/project-guidance.md) for automatic triggers. Combine checks that exercise the same proposal. Avoid repeating a build or independent review that the mandatory gate already performs. Run parallel builds only with isolated outputs.
+
+Measure elapsed time as well as case counts. If one scenario dominates, inspect the test report for repeated setup, service launches, polling and transfers. When tightening a contract, check how shared fixtures, fakes and older records supply the required evidence. Run their affected tests early. For new regression coverage, exercise variations at the smallest boundary that reproduces the failure. Keep end-to-end cases for real transitions, contract differences and downstream effects. Preserve existing assertions and isolation.
+
+When a fix changes the order of checks, search the tests for every affected error code and outcome. Include cases where more than one condition holds. Exercise each mode that shares the code, including retries, and confirm which result must take priority. Test names alone can hide a relevant assertion.
+
+Use the integrated suite and whole-solution review for final acceptance once all implementation stages have passed. If closure finds a blocker, reopen its owning stage immediately. Keep the plan active and remove the pending closure move and completion claims from the correction proposal. Preserve the rejected evidence and unrelated work. Obtain focused verification and independent acceptance of the correction before attempting closure again.
+
+If successive reviews expose variants of one failure, identify the invariant that all readers must enforce. Test combinations of causes, normal controls and unaffected cases together. Correct the shared decision once. Track the revision, checks, elapsed time, fallback reason and missing evidence. If a retry would repeat the same expensive work, identify the changed input or unmet requirement first. Diagnose a scope mismatch before another attempt. A focused pass cannot replace required final verification of the finished revision.
 
 ## Handle blockers and record progress
 
@@ -114,3 +126,4 @@ check that is pending. When automated checks cover acceptance, identify what the
 - A plan leaves a migration policy open, and the user has since confirmed there is no historical data to migrate. Record that answer during preflight and proceed.
 - An unexpected recovery bug exposes two fixes with materially different user-visible outcomes. If prior decisions and the new evidence leave the desired outcome open, ask which outcome the user wants while completing independent checks.
 - A required test initially fails. Diagnose and fix the issue within scope, rerun the test, and continue once it passes.
+- A closing review finds a service defect. Restore the active plan, reopen the service stage and test the failing case plus unaffected controls. Obtain independent acceptance of that correction, then submit the finished revision for integrated verification.

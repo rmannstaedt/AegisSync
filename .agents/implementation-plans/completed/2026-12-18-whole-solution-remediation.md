@@ -1,10 +1,10 @@
 # Implementation Plan · Whole-solution remediation
 
-- **Status** Active · Stage 11 reopened for H7 and H9
+- **Status** Completed for local engineering acceptance · live acceptance pending
 - **Created** 2026-12-18
 - **Last updated** 2026-12-19
 - **Owner and context** AegisSync engineering · Ruben sets product and safety policy · Codex implements and verifies
-- **Plan file** `.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md`
+- **Plan file** `.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation.md`
 
 ## Goal
 
@@ -78,11 +78,11 @@ The ledger covers all 26 review findings and both additional service regressions
 | 7 | H6, M8 closed | | Parked scans and bounded retry work |
 | 8 | M9, M14 closed | | Profile contention and schema validation |
 | 9 | H5, M13 closed | | Independent editors and lossless saves |
-| 10 | H7 reopened, H8 and M6 closed | | Preparation ownership, recovery and inventory lifetime |
-| 11 | H9 reopened, M10 and L1 closed | | Submission identity, rejection and claim handling |
+| 10 | H7, H8, M6 closed | | Preparation ownership, recovery and inventory lifetime |
+| 11 | H9, M10, L1 closed | | Submission identity, rejection and claim handling |
 | 12 | M5, M7 closed | | Restart settings and diagnostic scan outcomes |
 | 13 | M11, M12, L2 closed | | Required capabilities, trust and contract documentation |
-| 14 | Final verification pending | Both closed | Integrated proof, documentation and closeout |
+| 14 | Verified in the closing gate | Both closed | Integrated proof, documentation and closeout |
 
 ## Risks
 
@@ -94,7 +94,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 11 reopened for H7 and H9. Stage 14 pending.** See the [completion log](#completion-log).
+**All 14 stages complete on the accepted closing revision.** See the [completion log](#completion-log) for evidence. The [operator checks](#final-user-test-instructions) on matched machines remain pending. Keep the installer on hold.
 
 ## Review Stop Points
 
@@ -181,7 +181,7 @@ Correction to M13. `JsonProfileRepository` already derives the removal policy fr
 
 ### Stage 10 — Give preparation records an explicit lifetime
 
-**Ownership verified, admission pending · Lifecycle and cleanup · H7, H8, M6 · Decision D2.** Separate startup UI reset in `MainWindowViewModel` and `NewJobWizardViewModel` from global operator cleanup. Use a complete cancellable inventory for `WizardTaskService`, `FileSystemWizardTaskStore`, startup recovery and competing-work checks. Reconcile IDs against `PreparationControlLedger`. Distinguish busy, malformed, missing and incomplete display lists. Prevent duplicate ownership without holding a global lock through waits.
+**Accepted · Lifecycle and cleanup · H7, H8, M6 · Decision D2.** Separate startup UI reset in `MainWindowViewModel` and `NewJobWizardViewModel` from global operator cleanup. Use a complete cancellable inventory for `WizardTaskService`, `FileSystemWizardTaskStore`, startup recovery and competing-work checks. Reconcile IDs against `PreparationControlLedger`. Distinguish busy, malformed, missing and incomplete display lists. Prevent duplicate ownership without holding a global lock through waits.
 
 
 
@@ -189,9 +189,8 @@ Track `RunPreparationDirector` and `FileReviewInventoryStore` references through
 
 ### Stage 11 — Preserve submission identity and separate claim outcomes
 
-**In progress · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
+**Accepted · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
 
-Service regressions: OrchestratorHttpContractTests OrchestratorEngineHttpContractTests.WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart OrchestratorEngineHttpContractTests.SingleReviewRefusalIdentifiesTheRequestAndLeavesItAvailableToTheOwner OrchestratorEngineHttpContractTests.WizardTask_CommittedReviewCannotBeReusedBeforeReconciliation OrchestratorEngineHttpContractTests.WizardTask_BusyAtRestartCannotBeOmittedOrSuperseded OrchestratorEngineHttpContractTests.ReplacedRootCannotAcquireCopyProofFromAnEditedReport OrchestratorEngineHttpContractTests.QueuedMirrorPreservesReceiptAndDistinguishesBusyFromChangedDefinition OrchestratorDeferredCompletionTests.CompetingLaunchesCannotBothCommitEvenForDisjointPaths TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest
 
 
 
@@ -215,7 +214,7 @@ Eliminate the permissive unpaired runtime substitute from `EndpointWorkTrust`. V
 
 ### Stage 14 — Verify every finding and close the plan
 
-**Pending · Integrated verification, review and documentation.** Revisit the original ledger by ID against actual code and regression evidence. Require ten high, fourteen medium and two low closures plus R1 and R2. A missing case, unverified workaround, stale receipt or unresolved serious finding keeps its stage open. Run final architecture-review, code-review, ui-review, documentation-refresh and the full gate. Reconcile the walkthrough and pending release tests. Archive only under the repository's plan rules and update the solution entry.
+**Accepted · Integrated verification, review and documentation.** Revisit the original ledger by ID against actual code and regression evidence. Require ten high, fourteen medium and two low closures plus R1 and R2. A missing case, unverified workaround, stale receipt or unresolved serious finding keeps its stage open. Run final architecture-review, code-review, ui-review, documentation-refresh and the full gate. Reconcile the walkthrough and pending release tests. Archive only under the repository's plan rules and update the solution entry.
 
 ## Overall Verification Strategy
 
@@ -289,6 +288,9 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-19 · H7 and H9 closed in `ed613c93` after focused gate `ddc06f090351413a8d4531b41e279bba` matched parent `7aec1200` and tree `aa461ebd4f375531203c971cfefed3d8e8e3247c`. Selected 1,638 of 1,936 discovered cases, without reusing host coverage. All 79 selected Service cases passed in 14 seconds. The other seven suites ran in full. Total 1,622 passed and 16 desktop-only cases skipped. Independent review confirmed receipt precedence and the single and group refusal contracts.
+* 2026-12-19 · Stage 14 preflight `cd3d968a36e94b028af7e7d308af889c`. The updated service passed all 43 desktop cases in 63 seconds, including the end-to-end wizard submission. See `artifacts/architecture/desktop/24661cb5cbd34f1aaade31bf12e1a202/desktop.trx`. The closing gate covers all eight Release suites and whole-solution review of the 28 issues. Use the receipt lookup below to verify the exact closing revision. This covers local engineering acceptance only. Live two-machine and installed-service tests remain pending.
 
 * 2026-12-19 · H7 and H9 correction. Both single and group tests reproduced HTTP 409 without a confirmed refusal. JobAdmissionService now translates only a blocked ownership check before staging. Admission still reconciles committed receipts first. The HTTP handler keeps the task, status and detail, adding the matching admission identity. No desktop, CLI, queue, retry or storage policy changed. Build clean in 6.46 seconds. Both HTTP cases passed in six seconds. They assert the route-specific refusal, no staged receipt, successful owner submission with the original ID and exact retry. The group case spans a restart. Keep the two additional report-only admission assertions from the closing proposal in the same fixture. Verify both Review routes, record locks, busy or stale plans and lost responses with the Stage 11 selection. Stage 14 requires another integrated pass.
 

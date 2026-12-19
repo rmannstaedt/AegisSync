@@ -4,22 +4,22 @@ Updated: 2026-12-19
 
 ## Current state
 
-The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-whole-solution-remediation.md)
-has reopened Stage 4 for H10. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
+The [whole-solution remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
+is complete for local engineering acceptance. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
 Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
-Stage 4 addressed overlapping writers in `9eb3f3b0`. Verified settlement chronology in `1ba0f9b4`.
+Stage 4 addressed overlapping writers in `9eb3f3b0`. Verified settlement chronology in `1ba0f9b4`. Commit `7aec1200` closed the remaining H1 and H10 cases for expired recovery and historical copy evidence.
 Stage 5 closed M3, M4 and R1. Live waits and published terminal counts survive checkpoint loss.
 Stage 6 closed H4, M1 and M2. Endpoints distinguish file locks and blocked transfer records.
 Stage 7 closed H6, M8. Parked scans release capacity and transfer retries revisit pending rows.
 Stage 8 closed M9, M14. Admission rechecks busy definitions and writes reject unsupported schemas.
 Stage 9 closed H5, M13. Editor windows own independent revisions. Every listed pair participates in fresh preparation and Skip applies to the current Review.
 Stage 10 closed H7, H8, M6. Desktop ownership, conservative recovery and identity-checked cleanup now protect preparation and Review. A rejected Refresh preserves the visible draft.
-Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain reply retains the same request and a published report records the actual job outcome.
+Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain reply retains the same request and a published report records the actual job outcome. The ownership refusal fix in `ed613c93` applies to single and grouped Review submissions.
 Stage 12 closed M5, M7. Sound settings are restored for both observers and incomplete scans return exit code 2.
 Stage 13 closed M11, M12, L2. Recovery and dispatch require evidence. Desktop components use narrower control contracts. The unpaired authorization substitute has been removed.
-The [completion log](../implementation-plans/active/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. H10 needs renewed acceptance. Closing verification and two-machine acceptance are pending. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
+The [completion log](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#completion-log)
+records direct read-only reviews and the per-interruption recovery setting. All 14 stages passed the local checks. Matched two-machine and installed-service acceptance remain pending. The installer remains on hold. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
 The architectural starting measurements are separate from the remediation evidence.
