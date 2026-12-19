@@ -118,7 +118,7 @@ public sealed class JobAdmissionService(
                 plan.JobDefinitionId));
         }
         CheckStorage(plans);
-        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
+        await RequireCompleteTwoWayReviewAsync(plans, items, preflight: true, ct);
 
         await using var lease = await gate.EnterAsync(ct);
         await RequireSetupRevisionAsync(setupRevision, ct);
@@ -127,14 +127,14 @@ public sealed class JobAdmissionService(
             return Receipt(previous.Group);
         // Claim the retry slot before any protected profile read can release this lease.
         reserve();
-        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
-        // Under the profile writer's gate and after checking any committed receipt.
-        for (var index = 0; index < plans.Count; index++)
-            await RequireCurrentMirrorAsync(plans[index], items[index], ct);
+        // An active writer's incomplete results cannot establish that the Review is stale.
         var incumbent = await FindIncumbentAsync(ct);
         if (incumbent is not null)
             throw new JobAdmissionException("job-active",
                 $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
+        await RequireCompleteTwoWayReviewAsync(plans, items, preflight: false, ct);
+        for (var index = 0; index < plans.Count; index++)
+            await RequireCurrentMirrorAsync(plans[index], items[index], ct);
         IReadOnlyList<WizardTaskDto> reviewed = reviews is null ? [] :
             await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct, includeEarlierRevisions: true);
         // All pairs share the setting captured at approval. Retrying an existing receipt
@@ -286,7 +286,7 @@ public sealed class JobAdmissionService(
     }
 
     private async Task RequireCompleteTwoWayReviewAsync(
-        IReadOnlyList<SyncPlan> plans, IReadOnlyList<SubmitGroupPlanDto> items, CancellationToken ct)
+        IReadOnlyList<SyncPlan> plans, IReadOnlyList<SubmitGroupPlanDto> items, bool preflight, CancellationToken ct)
     {
         var reviews = plans.Select((plan, index) => (plan, item: items[index]))
             .Where(item => item.plan.SyncMode == SyncMode.TwoWay).ToArray();
@@ -296,7 +296,12 @@ public sealed class JobAdmissionService(
         try
         {
             foreach (var (plan, item) in reviews)
-                await service.ValidateForAdmissionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+            {
+                if (preflight)
+                    await service.CheckReviewDefinitionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+                else
+                    await service.ValidateForAdmissionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+            }
             foreach (var definition in reviews.GroupBy(entry => entry.item.JobDefinitionName, StringComparer.OrdinalIgnoreCase))
             {
                 var profile = await service.ReadDefinitionAsync(definition.Key, ct);

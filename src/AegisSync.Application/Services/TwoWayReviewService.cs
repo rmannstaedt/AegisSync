@@ -122,11 +122,26 @@ public sealed class TwoWayReviewService(
         return snapshot;
     }
 
+    // Outside the admission gate, check the saved definition without consulting a live writer's history.
+    internal async Task CheckReviewDefinitionAsync(
+        SyncPlan plan, string? definitionName, string? folderPairId, CancellationToken ct)
+    {
+        var snapshot = await store.ReadReviewAsync(RequireReview(plan).SnapshotId, ct);
+        await CheckDefinitionAsync(snapshot, definitionName, folderPairId, ct);
+    }
+
     // Checks saved configuration again at submission and under the dispatch gate before any work is signed.
     public async Task<TwoWaySnapshot> ValidateForAdmissionAsync(
         SyncPlan plan, string? definitionName, string? folderPairId, CancellationToken ct)
     {
         var snapshot = await ValidateAsync(plan, ct);
+        await CheckDefinitionAsync(snapshot, definitionName, folderPairId, ct);
+        return snapshot;
+    }
+
+    private async Task CheckDefinitionAsync(
+        TwoWaySnapshot snapshot, string? definitionName, string? folderPairId, CancellationToken ct)
+    {
         var binding = snapshot.Metadata.Binding;
         var profile = await ReadDefinitionAsync(definitionName, ct);
         var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId);
@@ -137,7 +152,6 @@ public sealed class TwoWayReviewService(
             !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
             !PathEquals(pair.LeftPath, binding.LeftPath) || !PathEquals(pair.RightPath, binding.RightPath))
             throw new WizardEngineValidationException("two-way-definition-changed", "The saved job or folder pair changed. Select Refresh in Review.");
-        return snapshot;
     }
 
     public async Task<SyncProfile> ReadDefinitionAsync(string? definitionName, CancellationToken ct)
@@ -162,10 +176,13 @@ public sealed class TwoWayReviewService(
         return history is null ? inventories : await history.WithEvidenceAsync(inventories, settlement, endpointPaths, ct);
     }
 
+    private static TwoWayReview RequireReview(SyncPlan plan) => plan.TwoWayReview ??
+        throw new WizardEngineValidationException("two-way-review-required", "Prepare the two-way pair for Review again.");
+
     private async Task<(TwoWaySnapshot Snapshot, TwoWayPlanner Planner)> OpenAsync(
         SyncPlan plan, bool validateHistory, CancellationToken ct)
     {
-        var review = plan.TwoWayReview ?? throw new WizardEngineValidationException("two-way-review-required", "Prepare the two-way pair for Review again.");
+        var review = RequireReview(plan);
         var snapshot = await store.ReadReviewAsync(review.SnapshotId, ct);
         var head = await store.ReadCurrentAsync(snapshot.Metadata.Binding, ct);
         if (review.ExpectedGeneration != head?.Metadata.Id || review.ExpectedGeneration != snapshot.Metadata.PreviousGeneration ||

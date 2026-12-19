@@ -1402,6 +1402,64 @@ public sealed class TwoWayServiceTests
         Assert.Equal(rootReappears ? "old!" : "late", await File.ReadAllTextAsync(Path.Combine(pair.RightPath, "tracked.txt"), ct));
     }
 
+    [Fact]
+    public async Task DispatchRechecksOneWayProofAfterQueueAdmission()
+    {
+        using var limit = Deadline();
+        var ct = limit.Token;
+        using var roots = new TempDirectory();
+        using var retained = new TempDirectory();
+        var pair = NewPair(roots.Root, "queued", CompareMode.Fast, DeletePolicy.Delete, SyncMode.OneWayLeftToRight);
+        var survivor = Path.Combine(pair.RightPath, "tracked");
+        string first;
+        await using (var worker = await OpenAsync(true))
+        {
+            using var client = new HttpOrchestratorControlClient(worker.BaseAddress);
+            await SaveDefinitionAsync(worker, DefinitionName, [pair], ct);
+            await PutAsync(pair.LeftPath, "tracked", "shared", ct);
+            var report = await RunAsync(worker, client, pair, await PrepareAsync(client, pair, ct), ct);
+            AssertCompleted(report);
+            first = report.GetProperty("runId").GetString()!;
+        }
+
+        // Accept the request without running the queue worker. This puts the
+        // change to its evidence strictly between admission and dispatch.
+        File.Delete(Path.Combine(pair.LeftPath, "tracked"));
+        string queued;
+        await using (var control = await OpenAsync(false))
+        {
+            using var client = new HttpOrchestratorControlClient(control.BaseAddress);
+            var plan = await PrepareAsync(client, pair, ct);
+            var review = await client.ChangeReviewDirectionsAsync(new(plan.PlanPath, [], plan.PlanRevision,
+                [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+            Assert.Equal("Delete", Assert.Single(review.Actions).Type);
+            queued = (await SubmitAsync(client, pair, review, ct)).RunId;
+            var prior = await control.JobStore.LoadJobAsync(first, ct);
+            var report = Assert.IsType<RunReport>(await control.JobStore.ReadPublishedReportAsync(prior, ct));
+            var copy = Assert.Single(report.Actions);
+            Assert.NotNull(copy.TransferProof);
+            await control.JobStore.WriteReportAsync(prior, "report.json", report with
+            {
+                Actions = [copy with { TransferProof = null }]
+            }, new JsonReportWriter(), ct);
+        }
+
+        await using var resumed = await OpenAsync(true);
+        var groups = new FileSystemJobGroupStore(resumed.JobsRoot, new SystemClock());
+        SubmissionFailure? failure;
+        while ((failure = await groups.ReadFailureAsync(queued, ct)) is null)
+        {
+            Assert.DoesNotContain(await resumed.JobStore.ListJobsAsync(ct), job => job.RunId == queued);
+            await Task.Delay(25, ct);
+        }
+        Assert.Contains("copy history changed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("shared", await File.ReadAllTextAsync(survivor, ct));
+
+        Task<OrchestratorHttpHostFixture> OpenAsync(bool runQueue) =>
+            OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+                orchestrationClock: runQueue ? new SystemClock() : null, usePerEndpointStagingRoots: true, retainedState: retained);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1487,6 +1545,15 @@ public sealed class TwoWayServiceTests
         var repaired = await PrepareAsync(client, pair, ct);
         Assert.True(repaired.Actions.Single(row => row.RelativePath == "tracked").NeedsResolution);
         Assert.Equal("Delete", repaired.Actions.Single(row => row.RelativePath == "unaffected").Type);
+
+        // A valid Review cannot outlive the evidence behind its proposed deletion.
+        var approved = await client.ChangeReviewDirectionsAsync(new(repaired.PlanPath, [], repaired.PlanRevision,
+            [new("tracked", false, nameof(TwoWayChoice.RightToLeft))]), ct);
+        Assert.DoesNotContain(approved.Actions, row => row.NeedsResolution);
+        await File.WriteAllTextAsync(report, movedReport.ToJsonString(), ct);
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() => SubmitAsync(client, pair, approved, ct));
+        Assert.Contains("two-way-review-stale", rejected.Message);
+        Assert.True(File.Exists(Path.Combine(pair.RightPath, "unaffected")));
 
         async Task CheckReviewAndRefreshAsync()
         {
