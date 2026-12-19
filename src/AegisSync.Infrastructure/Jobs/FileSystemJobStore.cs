@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace AegisSync.Infrastructure;
 
 // Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
-public sealed class FileSystemJobStore : IJobStore
+public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IReviewHistoryStore
 {
     internal const string UnpublishedJobsDirectory = ".aegissync-unpublished-jobs";
     private const string SupportedJobSchemaVersion = "2";
@@ -23,6 +23,12 @@ public sealed class FileSystemJobStore : IJobStore
     private readonly string _root;
     private readonly IClock _clock;
     private readonly JobOwner _owner;
+    private readonly bool _underAdmissionGate;
+    public IReservationInventory ReservationProbe => new FileSystemJobStore(_root, _clock, _owner, true);
+
+    private FileSystemJobStore(string root, IClock clock, JobOwner owner, bool underAdmissionGate)
+        : this(root, clock, owner) => _underAdmissionGate = underAdmissionGate;
+
     private readonly JsonSyncPlanWriter _planWriter = new();
     private readonly JsonSyncPlanReader _planReader = new();
 
@@ -49,7 +55,8 @@ public sealed class FileSystemJobStore : IJobStore
         string? displayName = null,
         CancellationToken cancellationToken = default,
         string? folderPairId = null,
-        JobExecutionDispatchProof? dispatchProof = null)
+        JobExecutionDispatchProof? dispatchProof = null,
+        JobRecoveryContext? recovery = null)
     {
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
             ? Guid.NewGuid().ToString("N")
@@ -81,6 +88,11 @@ public sealed class FileSystemJobStore : IJobStore
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
             FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
+            RecoveryHours = AutomaticRecovery.ValidateHours(recovery?.Hours ?? AutomaticRecovery.DefaultHours),
+            Waits = (recovery?.Waits ?? WaitLimits.Defaults).Validate(),
+            RejectedBeforeDispatch = recovery?.RejectedBeforeDispatch == true,
+            InterruptedAt = recovery?.InterruptedAt,
+            OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
             Owner = _owner,
             PlannedActions = plan.Actions.Count,
             LastUpdatedAt = _clock.UtcNow,
@@ -96,6 +108,11 @@ public sealed class FileSystemJobStore : IJobStore
                 HistoryKey = PerformanceHistoryKeyBuilder.TryBuild(plan, profileId, folderPairId, dispatchProof?.ExecutorKind),
                 UseAdaptiveEta = dispatchProof?.ExecutorKind == JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
             }, cancellationToken);
+        // Publish the immutable read budget together with the job. A locked job.json
+        // cannot itself tell the reader how long to retry, particularly after restart.
+        if (metadata.Waits.JobRecordMinutes != WaitLimits.Defaults.JobRecordMinutes)
+            await WriteJsonAtomicallyAsync(Path.Combine(stagingFolder, "record-wait.json"),
+                new RecordWait(runId, metadata.Waits.JobRecordMinutes), cancellationToken);
         await WriteJobJsonAsync(stagingFolder, metadata, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         Directory.Move(stagingFolder, jobFolder);
@@ -110,21 +127,28 @@ public sealed class FileSystemJobStore : IJobStore
         };
     }
 
-    public async Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default)
+    public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+        LoadJobAsync(runId, forHistory: false, cancellationToken);
+
+    private async Task<JobHandle> LoadJobAsync(string runId, bool forHistory, CancellationToken cancellationToken)
     {
         var jobFolder = JobFolder(runId);
         if (!MaintenanceRecords.Exists(jobFolder, directory: true))
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
 
         var metadata = await ReadJobJsonAsync(jobFolder, cancellationToken);
-        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken);
+        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken, _underAdmissionGate,
+            TimeSpan.FromMinutes(metadata.Waits.JobRecordMinutes));
         return new JobHandle
         {
             RunId = runId,
             JobFolder = jobFolder,
             Metadata = metadata,
             Plan = plan,
-            EventLog = CreateJournal(jobFolder, plan, metadata)
+            // A historical journal used as proof cannot omit a damaged final line.
+            EventLog = forHistory
+                ? new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"), requireExisting: true)
+                : CreateJournal(jobFolder, plan, metadata)
         };
     }
 
@@ -161,7 +185,8 @@ public sealed class FileSystemJobStore : IJobStore
 
     private static IActionEventLog CreateJournal(string jobFolder, SyncPlan plan, JobMetadata metadata)
     {
-        var journal = new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"));
+        var journal = new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"),
+            requireExisting: metadata.PendingCompletion is not null);
         var executor = metadata.ExecutionDispatchProof?.ExecutorKind;
         return metadata.Owner == JobOwner.Orchestrator
             ? new ProgressTrackingActionEventLog(journal, plan, new ProgressStorage(jobFolder),
@@ -195,34 +220,161 @@ public sealed class FileSystemJobStore : IJobStore
         }
 
         public Task WriteAsync(JobProgressCheckpoint checkpoint, CancellationToken cancellationToken) =>
-            WriteJsonAtomicallyAsync(_path, checkpoint, cancellationToken);
+            WriteJsonAtomicallyAsync(_path, checkpoint, cancellationToken, telemetry: true);
     }
 
     public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(EnumerateSummaries(filter: null, ct: cancellationToken));
+        EnumerateSummariesAsync(filter: null, ct: cancellationToken);
+
+    public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(ReviewHistoryQuery query, CancellationToken cancellationToken)
+    {
+        var claims = new Dictionary<string, ReviewHistoryClaim?>();
+        var jobs = await EnumerateSummariesAsync(null, ct: cancellationToken, claims: claims);
+        var binding = query.Binding;
+        var index = new ReviewHistoryIndex(query);
+        foreach (var job in jobs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var claim = claims[job.JobFolder];
+            if (claim?.RequiresCorroboration(binding) == true)
+            {
+                var evidence = await ReadHistoryGapAsync(job.JobFolder, claim, binding, cancellationToken);
+                index.AddEvidence(evidence, job, cancellationToken);
+                claims.Remove(job.JobFolder);
+                continue;
+            }
+
+            try
+            {
+                // Leave all uncorroborated claims in the dictionary, including those
+                // for which no complete summary could be read.
+                if (job.LastUpdatedAt >= job.CreatedAt &&
+                    await _planReader.MatchesHistoryAsync(Path.Combine(job.JobFolder, "plan.json"), job,
+                        cancellationToken, _underAdmissionGate, () => ReadLimit(job.JobFolder)))
+                {
+                    index.AddSummary(job);
+                    claims.Remove(job.JobFolder);
+                }
+            }
+            catch (Exception ex) when (IsUnreadable(ex))
+            {
+                // A failed identity projection can never authorize use of this summary.
+            }
+        }
+        foreach (var (directory, claim) in claims)
+            index.AddEvidence(await ReadHistoryGapAsync(directory, claim, binding, cancellationToken), null, cancellationToken);
+        return index;
+    }
+
+    private async Task<ReviewHistoryGap> ReadHistoryGapAsync(string directory, ReviewHistoryClaim? claim,
+        TwoWayPairBinding binding, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            var plan = await _planReader.ReadAsync(Path.Combine(directory, "plan.json"), ct, _underAdmissionGate,
+                readLimit: () => ReadLimit(directory));
+            if (!string.Equals(JobFolder(plan.RunIdCandidate), directory, StringComparison.OrdinalIgnoreCase))
+                return new(null);
+            var report = claim?.DispatchRevision is null ? await ReadScopeReportAsync(directory, ct) : null;
+            if (claim is null && report is null && HasRecordedActivity(directory))
+                return new(null);
+            var needsMetadata = claim is { RejectedBeforeDispatch: true, HasDispatch: false } ||
+                claim is { HasDispatch: true } && (plan.JobDefinitionId is null || plan.ReviewedFolderPairId is null ||
+                    plan.LeftRoot != binding.LeftPath || plan.RightRoot != binding.RightPath);
+            var metadata = needsMetadata ? await ReadJobJsonAsync(directory, ct) : null;
+            return new(plan, claim, report, metadata,
+                WindowsVolumeIdentityResolver.ComparableVolumePaths(metadata?.ExecutionDispatchProof, binding, EndpointSide.Left),
+                WindowsVolumeIdentityResolver.ComparableVolumePaths(metadata?.ExecutionDispatchProof, binding, EndpointSide.Right));
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return new(null); }
+    }
+
+    // An orphaned report is never exposed as a published outcome. The history
+    // consumer may compare its rows with the plan solely to limit the scope of a gap.
+    private static async Task<RunReport?> ReadScopeReportAsync(string directory, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = File.OpenRead(Path.Combine(directory, "reports", "report.json"));
+            return await JsonSerializer.DeserializeAsync<RunReport>(stream, ReportOptions, ct);
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return null; }
+    }
+
+    // A readable index entry does not guarantee that the full record or plan can be
+    // decoded. Only the history port translates those failures into missing evidence.
+    Task<JobMetadata> IReviewHistoryStore.ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
+        ReadHistoryRecordAsync(() => ReadMetadataAsync(runId, cancellationToken));
+
+    Task<JobHandle> IReviewHistoryStore.LoadJobAsync(string runId, CancellationToken cancellationToken) =>
+        ReadHistoryRecordAsync(() => LoadJobAsync(runId, forHistory: true, cancellationToken));
+
+    private static async Task<T> ReadHistoryRecordAsync<T>(Func<Task<T>> read)
+    {
+        try { return await read(); }
+        catch (Exception ex) when (IsMalformed(ex))
+        {
+            throw new InvalidDataException("Review could not decode a historical record.", ex);
+        }
+    }
+
+    private static bool IsUnreadable(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidDataException || IsMalformed(ex);
+
+    private static bool IsMalformed(Exception ex) =>
+        ex is NotSupportedException or JsonException or
+            FormatException or InvalidOperationException or KeyNotFoundException or ArgumentException;
 
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(JobFolder(runId), cancellationToken);
+
+    public async Task CheckpointAsync(string runId, CancellationToken ct)
+    {
+        var folder = JobFolder(runId);
+        var metadata = await ReadJobJsonAsync(folder, ct);
+        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running,
+            PendingCompletion: null, OrchestratorExecutionInterrupted: false, InterruptedAt: null })
+            await WriteJobJsonAsync(folder, metadata with { LastUpdatedAt = _clock.UtcNow }, ct);
+    }
+
+    public async Task RecordResumptionAsync(string runId, DateTimeOffset interruption, CancellationToken ct)
+    {
+        var folder = JobFolder(runId);
+        var metadata = await ReadJobJsonAsync(folder, ct);
+        if (metadata is not { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, PendingCompletion: null } ||
+            metadata.InterruptedAt != interruption)
+            throw new InvalidDataException("A recovery checkpoint changed while resuming the job.");
+        await WriteJobJsonAsync(folder, metadata with
+        {
+            OrchestratorExecutionInterrupted = false, InterruptedAt = null, LastUpdatedAt = _clock.UtcNow
+        }, ct);
+    }
 
     public async Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken)
     {
         var folder = JobFolder(runId);
         var metadata = await ReadJobJsonAsync(folder, cancellationToken);
-        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, OrchestratorExecutionInterrupted: false })
-            await WriteJobJsonAsync(folder, metadata with { OrchestratorExecutionInterrupted = true }, cancellationToken);
+        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Created or JobStatus.Running, InterruptedAt: null })
+            await WriteJobJsonAsync(folder, metadata with
+            {
+                OrchestratorExecutionInterrupted = true,
+                InterruptedAt = metadata.Status == JobStatus.Created || metadata.OrchestratorExecutionInterrupted
+                    ? metadata.CreatedAt : metadata.LastUpdatedAt ?? metadata.CreatedAt
+            }, cancellationToken);
     }
 
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(EnumerateSummaries(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status)));
+        EnumerateSummariesAsync(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status), ct: cancellationToken);
 
     public Task<IReadOnlyList<JobSummary>> InspectReservationsAsync(DateTimeOffset observedAt, CancellationToken ct) =>
-        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status) ||
-            s.LastUpdatedAt is null || s.LastUpdatedAt >= observedAt, maintenance: true, ct));
+        EnumerateSummariesAsync(s => !JobStatuses.IsTerminal(s.Status) ||
+            s.LastUpdatedAt is null || s.LastUpdatedAt >= observedAt, maintenance: true, ct);
 
     public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult(EnumerateSummaries(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken));
+        EnumerateSummariesAsync(s => !JobStatuses.IsTerminal(s.Status), maintenance: true, cancellationToken);
 
-    public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
+    public async Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var jobFolder = JobFolder(runId);
@@ -242,13 +394,20 @@ public sealed class FileSystemJobStore : IJobStore
         }
         catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
         {
-            return Task.FromResult<IAsyncDisposable?>(null);
+            return null;
         }
 
         try
         {
-            JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(jobFolder, "action-events.jsonl"));
-            return Task.FromResult<IAsyncDisposable?>(lease);
+            // A new diagnostic acquires its lease before the job exists. Both owners
+            // must preserve an existing journal once publication has started.
+            if (MaintenanceRecords.Exists(jobFolder, directory: true))
+            {
+                var existing = await ReadJobJsonAsync(jobFolder, cancellationToken);
+                if (existing.PendingCompletion is null && !JobStatuses.IsTerminal(existing.Status))
+                    JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(jobFolder, "action-events.jsonl"));
+            }
+            return lease;
         }
         catch
         {
@@ -270,19 +429,35 @@ public sealed class FileSystemJobStore : IJobStore
         var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
         if (current.CompletionRevision == completion.Revision)
             return;
+        // Compare against the exact current intent even on repeated retries. The
+        // diagnostic points back to the first disputed decision throughout.
+        var superseding = publishedOutcome is null && current.PendingCompletion is { } latest &&
+            job.Metadata.PendingCompletion == latest && job.Metadata.DisputedCompletion == current.DisputedCompletion &&
+            completion.SupersedesRevision == (current.DisputedCompletion ?? latest).Revision &&
+            completion.Revision != latest.Revision && completion.Revision != completion.SupersedesRevision &&
+            completion.Status == JobStatus.Unverified &&
+            completion.BaselineGeneration is null && !string.IsNullOrWhiteSpace(completion.UnverifiedReason);
         if (JobStatuses.IsTerminal(current.Status) ||
-            (current.PendingCompletion is { } pending && pending != completion) ||
+            (current.PendingCompletion is { } pending && pending != completion && !superseding) ||
+            (current.PendingCompletion is null && completion.SupersedesRevision is not null) ||
             (publishedOutcome is not null && current.PendingCompletion is null))
             throw new InvalidDataException($"Run '{job.RunId}' has a different completion revision.");
 
         var updated = publishedOutcome is null
-            ? current with { PendingCompletion = completion }
+            ? current with
+            {
+                PendingCompletion = completion,
+                DisputedCompletion = current.DisputedCompletion ?? (superseding ? current.PendingCompletion : null)
+            }
             : current with
             {
                 Status = completion.Status,
                 LastUpdatedAt = _clock.UtcNow,
                 PendingCompletion = null,
                 CompletionRevision = completion.Revision,
+                SettlementEvidence = job.Plan.SyncMode.IsOneWay() || completion.BaselineGeneration is not null
+                    ? completion.EvidenceRevision : null,
+                CompletionSummary = completion.Summary,
                 FailedActions = publishedOutcome.FailedActions,
                 VerificationFailedActions = publishedOutcome.VerificationFailedActions
             };
@@ -444,7 +619,8 @@ public sealed class FileSystemJobStore : IJobStore
         try
         {
             var report = await JsonSerializer.DeserializeAsync<RunReport>(stream, ReportOptions, cancellationToken);
-            return report is not null && report.RunId == job.RunId && report.CompletionRevision == revision &&
+            return report is not null && (job.Metadata.CompletionSummary is null || job.Metadata.CompletionSummary == report.Summary) &&
+                report.RunId == job.RunId && report.CompletionRevision == revision &&
                 report.TerminalStatus == job.Metadata.Status ? report : null;
         }
         catch (JsonException ex)
@@ -489,79 +665,140 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
-    private IReadOnlyList<JobSummary> EnumerateSummaries(
-        Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default)
+    private async Task<IReadOnlyList<JobSummary>> EnumerateSummariesAsync(
+        Func<JobSummary, bool>? filter, bool maintenance = false, CancellationToken ct = default,
+        Dictionary<string, ReviewHistoryClaim?>? claims = null)
     {
         var summaries = new List<JobSummary>();
-        if (!(maintenance ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
+        var strict = maintenance || claims is not null;
+        if (!(strict ? MaintenanceRecords.Exists(_root, directory: true) : Directory.Exists(_root)))
             return summaries;
 
         foreach (var jobFolder in EnumerateJobFolders(ct))
         {
             var jobJsonPath = Path.Combine(jobFolder, "job.json");
             ct.ThrowIfCancellationRequested();
-            if (maintenance)
-            {
-                if (!MaintenanceRecords.Exists(jobFolder, directory: true))
-                    throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
-                if (!MaintenanceRecords.Exists(jobJsonPath))
-                {
-                    if (MaintenanceRecords.Exists(Path.Combine(jobFolder, "action-events.jsonl")) ||
-                        MaintenanceRecords.Exists(Path.Combine(jobFolder, "plan.json")))
-                        throw new InvalidDataException("Job journal has no metadata.");
-                    continue;
-                }
-            }
-            else if (!File.Exists(jobJsonPath)) continue;
+            if (strict && !MaintenanceRecords.Exists(jobFolder, directory: true))
+                throw new InvalidDataException("Job directory disappeared during maintenance inspection.");
             try
             {
-                using var doc = ReadJobJsonDocument(jobJsonPath, maintenance);
+                if (!File.Exists(jobJsonPath) && !(strict && MaintenanceRecords.Exists(jobJsonPath)) &&
+                    !HasJournal(jobFolder))
+                    continue;
+
+                using var doc = await FileContention.RetryAsync(jobJsonPath, () =>
+                {
+                    if (strict && !MaintenanceRecords.Exists(jobJsonPath))
+                        throw new FileNotFoundException("Missing job metadata.", jobJsonPath);
+                    return Task.FromResult(ReadJobJsonDocument(jobJsonPath, strict));
+                }, ct, () => HasJournal(jobFolder), _underAdmissionGate, readLimit: () => ReadLimit(jobFolder));
                 var root = doc.RootElement;
+                if (claims is not null)
+                    claims[jobFolder] = ReadHistoryClaim(root, jobFolder);
                 ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
-                if ((maintenance && ReadOwner(root) != _owner) ||
+                if ((strict && ReadOwner(root) != _owner) ||
                     !string.Equals(JobFolder(runId), jobFolder, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Job identity or owner does not match the maintenance root.");
-                var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
-                var status = ReadRequiredJobStatus(root);
-                var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
-                    ? lu.GetDateTimeOffset()
-                    : (DateTimeOffset?)null;
-                var displayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
-                    ? dn.GetString()
-                    : null;
-                var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
-                    ? pid.GetString()
-                    : null;
-                var failedActions = ReadOptionalNonNegativeInt(root, "failedActions");
-                var verificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions");
-                var summary = new JobSummary(
-                    runId,
-                    createdAt,
-                    jobFolder,
-                    status,
-                    lastUpdatedAt,
-                    displayName,
-                    profileId,
-                    failedActions,
-                    verificationFailedActions,
-                    ReadOwner(root),
-                    root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null);
+                var summary = ReadSummary(root, runId, jobFolder);
+                if (claims is not null && (claims[jobFolder] is not { JobDefinitionId: not null, FolderPairId: not null } ||
+                    !HasConsistentDispatchTime(root, summary.CreatedAt)))
+                    continue;
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
+            }
+            catch (Exception ex) when (claims is not null && IsUnreadable(ex))
+            {
+                claims.TryAdd(jobFolder, null);
             }
             catch (Exception ex) when (maintenance && ex is JsonException or FormatException or InvalidOperationException
                 or KeyNotFoundException or ArgumentException)
             {
                 throw new InvalidDataException("Unreadable job metadata during maintenance inspection.", ex);
             }
-            catch when (!maintenance)
+            catch (FileNotFoundException ex) when (maintenance || HasJournal(jobFolder))
+            {
+                throw new InvalidDataException("Job journal has no metadata.", ex);
+            }
+            catch (FileBusyException) { throw; }
+            catch when (!strict && !ct.IsCancellationRequested)
             {
                 // Skip unreadable job folders.
             }
         }
         return summaries;
     }
+
+    private static JobSummary ReadSummary(JsonElement root, string runId, string jobFolder)
+    {
+        var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
+        var status = ReadRequiredJobStatus(root);
+        var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
+            ? lu.GetDateTimeOffset()
+            : (DateTimeOffset?)null;
+        var displayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
+            ? dn.GetString()
+            : null;
+        var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
+            ? pid.GetString()
+            : null;
+        var failedActions = ReadOptionalNonNegativeInt(root, "failedActions");
+        var verificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions");
+        return new JobSummary(
+            runId,
+            createdAt,
+            jobFolder,
+            status,
+            lastUpdatedAt,
+            displayName,
+            profileId,
+            failedActions,
+            verificationFailedActions,
+            ReadOwner(root),
+            root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null,
+            root.TryGetProperty("folderPairId", out var pairId) && pairId.ValueKind == JsonValueKind.String
+                ? pairId.GetString() : null);
+    }
+
+    private static ReviewHistoryClaim ReadHistoryClaim(JsonElement root, string folder)
+    {
+        static string? Field(JsonElement record, string name) =>
+            record.ValueKind == JsonValueKind.Object && record.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+                ? value.GetString() : null;
+
+        bool Present(string name) => root.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+        root.TryGetProperty("executionDispatchProof", out var proof);
+        var dispatched = Present("executionDispatchProof");
+        var published = Present("completionRevision") || Present("completionSummary") || Present("pendingCompletion") ||
+            Present("disputedCompletion") || Present("settlementEvidence") || !dispatched && HasRecordedActivity(folder);
+        return new(Field(root, "jobDefinitionId"), Field(root, "folderPairId"), Field(proof, "planRevision"),
+            dispatched, published,
+            root.TryGetProperty("rejectedBeforeDispatch", out var rejected) && rejected.ValueKind == JsonValueKind.True);
+    }
+
+    // A damaged index can lose every reference to an actual publication. Only
+    // an empty journal with no output artifacts permits the unpublished shortcut.
+    private static bool HasRecordedActivity(string folder)
+    {
+        try
+        {
+            var journal = Path.Combine(folder, "action-events.jsonl");
+            return HasOutputArtifacts(folder) || !MaintenanceRecords.Exists(journal) || new FileInfo(journal).Length != 0;
+        }
+        catch (Exception ex) when (IsUnreadable(ex)) { return true; }
+    }
+
+    private static bool HasOutputArtifacts(string folder) =>
+        MaintenanceRecords.Exists(Path.Combine(folder, "current-state.json")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "reports", "report.json")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "reports", "report.md"));
+
+    // Admission prepares the dispatch proof before creating the durable job.
+    private static bool HasConsistentDispatchTime(JsonElement root, DateTimeOffset creation) =>
+        !root.TryGetProperty("executionDispatchProof", out var proof) || proof.ValueKind == JsonValueKind.Null ||
+        proof.GetProperty("createdAt").GetDateTimeOffset() <= creation;
 
     private static async Task WriteJobJsonAsync(string jobFolder, JobMetadata metadata, CancellationToken ct)
     {
@@ -581,8 +818,15 @@ public sealed class FileSystemJobStore : IJobStore
             verificationFailedActions = metadata.VerificationFailedActions,
             plannedActions = metadata.PlannedActions,
             orchestratorExecutionInterrupted = metadata.OrchestratorExecutionInterrupted,
+            interruptedAt = metadata.InterruptedAt,
+            recoveryHours = metadata.RecoveryHours,
+            waits = metadata.Waits,
+            rejectedBeforeDispatch = metadata.RejectedBeforeDispatch,
             pendingCompletion = metadata.PendingCompletion,
+            disputedCompletion = metadata.DisputedCompletion,
             completionRevision = metadata.CompletionRevision,
+            settlementEvidence = metadata.SettlementEvidence,
+            completionSummary = metadata.CompletionSummary,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
                 ? null
                 : new
@@ -601,10 +845,11 @@ public sealed class FileSystemJobStore : IJobStore
                     volumeReservations = metadata.ExecutionDispatchProof.VolumeReservations
                 }
         };
-        await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
+        await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct,
+            recordLimit: TimeSpan.FromMinutes(metadata.Waits.JobRecordMinutes));
     }
 
-    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct) =>
+    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct, bool telemetry = false, TimeSpan? recordLimit = null) =>
         WriteAtomicallyAsync(path, async tempPath =>
         {
             await using var stream = new FileStream(
@@ -612,12 +857,13 @@ public sealed class FileSystemJobStore : IJobStore
             await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
             await stream.FlushAsync(ct);
             stream.Flush(flushToDisk: true);
-        }, ct);
+        }, ct, telemetry, recordLimit);
 
     private static async Task WriteAtomicallyAsync(
         string path,
         Func<string, Task> writeTempFileAsync,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool telemetry = false, TimeSpan? recordLimit = null)
     {
         var directory = Path.GetDirectoryName(path)
             ?? throw new InvalidOperationException($"Path has no directory: {path}");
@@ -628,10 +874,12 @@ public sealed class FileSystemJobStore : IJobStore
             await writeTempFileAsync(tempPath);
             ct.ThrowIfCancellationRequested();
 
-            if (File.Exists(path))
-                File.Replace(tempPath, path, destinationBackupFileName: null);
+            // Optional samples retry on the next flush or background repair. A locked
+            // display cache must not hold the run writer while reports are waiting.
+            if (telemetry)
+                FileContention.Publish(tempPath, path);
             else
-                File.Move(tempPath, path);
+                await FileContention.PublishAsync(tempPath, path, ct, recordLimit);
         }
         finally
         {
@@ -639,6 +887,10 @@ public sealed class FileSystemJobStore : IJobStore
                 File.Delete(tempPath);
         }
     }
+
+    private static bool HasJournal(string folder) =>
+        MaintenanceRecords.Exists(Path.Combine(folder, "action-events.jsonl")) ||
+        MaintenanceRecords.Exists(Path.Combine(folder, "plan.json")) || HasOutputArtifacts(folder);
 
     private static JsonDocument ReadJobJsonDocument(string path, bool maintenance)
     {
@@ -662,10 +914,45 @@ public sealed class FileSystemJobStore : IJobStore
         return await JsonDocument.ParseAsync(stream, new JsonDocumentOptions { AllowDuplicateProperties = false }, ct);
     }
 
+    private sealed record RecordWait(string RunId, int Minutes);
+
+    private TimeSpan ReadLimit(string folder)
+    {
+        var path = Path.Combine(folder, "record-wait.json");
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var saved = JsonSerializer.Deserialize<RecordWait>(stream, Options);
+            if (saved is null || saved.Minutes < 0 ||
+                !string.Equals(JobFolder(saved.RunId), folder, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Invalid job record wait policy.");
+            return TimeSpan.FromMinutes(saved.Minutes);
+        }
+        catch (FileNotFoundException) { return FileBusyException.RecordLimit; }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(path, ex); }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Unreadable job record wait policy.", ex);
+        }
+    }
+
+    private async Task<JsonDocument> ReadKnownJobDocumentAsync(string path, string folder, CancellationToken ct)
+    {
+        try
+        {
+            return await FileContention.RetryAsync(path, () => ReadJobJsonDocumentAsync(path, ct), ct,
+                () => HasJournal(folder), _underAdmissionGate, readLimit: () => ReadLimit(folder));
+        }
+        catch (FileNotFoundException ex) when (HasJournal(folder))
+        {
+            throw new InvalidDataException("Job journal has no metadata.", ex);
+        }
+    }
+
     private async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
     {
         var path = Path.Combine(jobFolder, "job.json");
-        using var doc = await ReadJobJsonDocumentAsync(path, ct);
+        using var doc = await ReadKnownJobDocumentAsync(path, jobFolder, ct);
         var root = doc.RootElement;
         ValidateJobSchema(root);
         if (!string.Equals(JobFolder(root.GetProperty("runId").GetString()!), jobFolder, StringComparison.OrdinalIgnoreCase))
@@ -691,11 +978,24 @@ public sealed class FileSystemJobStore : IJobStore
             PlannedActions = ReadOptionalNonNegativeInt(root, "plannedActions"),
             OrchestratorExecutionInterrupted = root.TryGetProperty("orchestratorExecutionInterrupted", out var interrupted) &&
                                                interrupted.ValueKind == JsonValueKind.True,
+            InterruptedAt = root.TryGetProperty("interruptedAt", out var interruptedAt) && interruptedAt.ValueKind != JsonValueKind.Null
+                ? interruptedAt.GetDateTimeOffset() : null,
+            Waits = root.TryGetProperty("waits", out var waits)
+                ? (waits.Deserialize<WaitLimits>(Options) ?? throw new InvalidDataException("Missing wait limits.")).Validate()
+                : WaitLimits.Defaults,
+            RecoveryHours = root.TryGetProperty("recoveryHours", out var recoveryHours)
+                ? AutomaticRecovery.ValidateHours(recoveryHours.GetInt32()) : AutomaticRecovery.DefaultHours,
+            RejectedBeforeDispatch = root.TryGetProperty("rejectedBeforeDispatch", out var rejected) && rejected.GetBoolean(),
             ExecutionDispatchProof = ReadExecutionDispatchProof(root),
             PendingCompletion = root.TryGetProperty("pendingCompletion", out var pending) && pending.ValueKind != JsonValueKind.Null
                 ? pending.Deserialize<JobCompletion>(Options) : null,
+            DisputedCompletion = root.TryGetProperty("disputedCompletion", out var disputed) && disputed.ValueKind != JsonValueKind.Null
+                ? disputed.Deserialize<JobCompletion>(Options) : null,
             CompletionRevision = root.TryGetProperty("completionRevision", out var revision) && revision.ValueKind != JsonValueKind.Null
-                ? revision.GetGuid() : null
+                ? revision.GetGuid() : null,
+            CompletionSummary = root.TryGetProperty("completionSummary", out var summary) && summary.ValueKind != JsonValueKind.Null
+                ? summary.Deserialize<RunReportSummary>(Options) : null,
+            SettlementEvidence = root.TryGetProperty("settlementEvidence", out var evidence) ? evidence.GetString() : null
         };
     }
 
@@ -772,12 +1072,12 @@ public sealed class FileSystemJobStore : IJobStore
                 : EndpointSide.Left,
             EndpointOperationIds = ReadEndpointOperationIds(proofElement),
             EndpointRoutes = proofElement.TryGetProperty("endpointRoutes", out var routes)
-                ? routes.Deserialize<JobEndpointOperation[]>(Options) ?? [] : [],
+                ? routes.Deserialize<JobEndpointOperation[]>(Options) ?? throw new InvalidDataException("Invalid endpoint routes.") : [],
             PathReservation = proofElement.TryGetProperty("pathReservation", out var paths)
                 ? paths.Deserialize<JobPathReservation>(Options)
                 : null,
             VolumeReservations = proofElement.TryGetProperty("volumeReservations", out var volumes)
-                ? volumes.Deserialize<JobVolumeReservation[]>(Options) ?? []
+                ? volumes.Deserialize<JobVolumeReservation[]>(Options) ?? throw new InvalidDataException("Invalid volume reservations.")
                 : []
         };
 

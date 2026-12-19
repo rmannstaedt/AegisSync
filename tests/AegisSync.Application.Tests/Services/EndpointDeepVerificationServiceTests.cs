@@ -5,8 +5,10 @@ public sealed class EndpointDeepVerificationServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 6, 14, 0, 0, TimeSpan.Zero);
 
-    [Fact]
-    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsThroughEndpointWorkAndComparesImportedManifests()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsThroughEndpointWorkAndComparesImportedManifests(bool storedFlag)
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         var importer = new EchoManifestImporter();
@@ -33,7 +35,7 @@ public sealed class EndpointDeepVerificationServiceTests
             ("right-only.txt", 4, "right-only"));
 
         var report = await service.VerifyAsync(
-            Profile(),
+            Profile(storedFlag),
             Workspace(),
             runId: "verify-run");
 
@@ -57,6 +59,9 @@ public sealed class EndpointDeepVerificationServiceTests
         Assert.Equal([@"H:\Photos"], right.Roots.Select(root => root.RootPath).ToArray());
 
         Assert.Equal("verify-run", report.RunId);
+        Assert.Equal(1, report.Summary.PairCount);
+        Assert.Contains(Assert.Single(report.Pairs).Entries, entry =>
+            entry.RelativePath == "different.txt" && entry.Status == DeepVerificationStatus.Mismatched);
         Assert.Equal(1, report.Summary.Matched);
         Assert.Equal(2, report.Summary.Mismatched);
         Assert.Equal(1, report.Summary.OnlyInLeft);
@@ -97,7 +102,7 @@ public sealed class EndpointDeepVerificationServiceTests
         Assert.Contains(observed, progress => progress.CurrentPath == @"Brugge\photo.jpg");
     }
 
-    private static SyncProfile Profile() => new()
+    private static SyncProfile Profile(bool storedFlag = true) => new()
     {
         Id = "profile-1",
         Name = "Profile 1",
@@ -109,7 +114,7 @@ public sealed class EndpointDeepVerificationServiceTests
                 DisplayName = "Photos",
                 LeftPath = @"D:\Photos",
                 RightPath = @"H:\Photos",
-                IsEnabled = true,
+                IsEnabled = storedFlag,
                 SyncMode = SyncMode.OneWayLeftToRight,
                 CompareMode = CompareMode.Checksum
             }

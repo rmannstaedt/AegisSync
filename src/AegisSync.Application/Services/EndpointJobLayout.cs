@@ -10,6 +10,7 @@ public static class EndpointJobLayout
 
     public static string Incoming(string jobsRoot) => Path.Combine(jobsRoot, IncomingDir);
     public static string Working(string jobsRoot) => Path.Combine(jobsRoot, WorkingDir);
+    public static string ActiveRun(string jobsRoot) => Path.Combine(Working(jobsRoot), "active-run.json");
     public static string ControlRequestPath(string jobsRoot, string operationId) =>
         Path.Combine(jobsRoot, "control", EndpointWorkRequestFileName(operationId));
 

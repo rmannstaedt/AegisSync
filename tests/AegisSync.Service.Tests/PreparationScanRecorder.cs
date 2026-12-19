@@ -12,6 +12,7 @@ internal sealed class PreparationScanRecorder : IHashCalculator
 
     public string AlgorithmName => _hash.AlgorithmName;
     public Action<string, string>? BeforeTraversal { get; set; }
+    public bool SimulateReceiverMismatch { get; set; }
     public long Checkpoint() => Interlocked.Read(ref _started);
     public Observation[] Since(long checkpoint) => _finished.Where(entry => entry.Start > checkpoint).ToArray();
     public IFileSystemReader Reader(string endpoint) => new CountingReader(this, endpoint, new FileSystemReader());
@@ -38,6 +39,8 @@ internal sealed class PreparationScanRecorder : IHashCalculator
             var result = verified
                 ? await _hash.ComputeVerifiedPathAsync(path, ct, observe)
                 : await _hash.ComputeAsync(path, ct, observe);
+            if (SimulateReceiverMismatch && !verified)
+                result = result with { Hash = new string('0', 64) };
             completed = true;
             digest = result.Status == FileStatus.Ok ? result.Hash : null;
             return result;

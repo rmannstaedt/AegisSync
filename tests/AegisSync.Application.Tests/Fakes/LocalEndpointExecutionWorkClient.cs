@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Exercises endpoint coordination against a local processor without a remote spool.
-public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+internal sealed class LocalEndpointExecutionWorkClient : ICopyTestClient
 {
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;

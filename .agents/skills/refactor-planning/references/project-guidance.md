@@ -4,6 +4,12 @@
 
 Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
+## Automated engineering acceptance
+
+Characterize existing behavior. Name responsibility transfers, their consumers, the before and after evidence and rollback point.
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). The implementing agent owns
+corrections and re-verification. Only unresolved material design decisions go to the owner.
+
 ## Read Routing
 
 For AegisSync refactor planning, consider:

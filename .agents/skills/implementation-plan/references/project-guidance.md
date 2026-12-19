@@ -4,6 +4,12 @@
 
 Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
+## Automated engineering acceptance
+
+Define ownership, authoritative readers, regression cases and the automated acceptance command for every implementation stage.
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). The implementing agent owns
+corrections and re-verification. Only unresolved material design decisions go to the owner.
+
 ## Plan Location And Template
 
 AegisSync persistent implementation plans live under `.agents/implementation-plans/`.

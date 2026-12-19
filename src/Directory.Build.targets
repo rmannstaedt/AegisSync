@@ -1,0 +1,20 @@
+<Project>
+  <!-- Compile-time policy only. The analyzer never ships with a service or desktop build. -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../tools/AegisSync.Architecture/AegisSync.Architecture.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+  <PropertyGroup>
+    <WarningsAsErrors>$(WarningsAsErrors);AD0001;CS8032;CS9057</WarningsAsErrors>
+  </PropertyGroup>
+  <!-- The gate expects a fresh record per project. A shadowing Directory.Build.targets leaves no record. -->
+  <Target Name="RecordArchitectureAnalyzer" AfterTargets="CoreCompile" Condition="'$(AegisAnalysisDirectory)' != ''">
+    <ItemGroup>
+      <_BoundaryRules Include="@(Analyzer)" Condition="'%(Analyzer.Filename)%(Analyzer.Extension)' == 'AegisSync.Architecture.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_BoundaryRules)' == '' or '$(_SkipAnalyzers)' == 'true' or '$(SkipCompilerExecution)' == 'true'"
+           Text="Missing architecture analyzer for $(MSBuildProjectName)." />
+    <WriteLinesToFile File="$(AegisAnalysisDirectory)/$(MSBuildProjectName).txt"
+                      Lines="@(_BoundaryRules->'%(FullPath)')" Overwrite="true" />
+  </Target>
+</Project>

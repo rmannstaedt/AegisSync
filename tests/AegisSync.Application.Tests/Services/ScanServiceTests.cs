@@ -61,6 +61,79 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task LockedHashIsDeferredUntilOtherFilesFinishAndCountedOnlyOnce()
+    {
+        var entries = new[] { MakeEntry("held.bin", 2, FixedTime), MakeEntry("free.bin", 4, FixedTime) };
+        var (service, writer, hash) = Build(entries);
+        hash.OnCompute = (_, _) =>
+        {
+            if (hash.RequestedPaths.Count == 1)
+                throw new FileBusyException("held.bin", new IOException("Sharing violation"));
+        };
+        var progress = new List<ScanProgress>();
+        var summary = await service.ScanAsync(new ScanRequest(@"C:\left", "out", ComputeHash: true),
+            TestContext.Current.CancellationToken, new CaptureProgress<ScanProgress>(progress.Add));
+        Assert.Equal(new[] { "free.bin", "held.bin" }, writer.WrittenEntries.Select(file => file.RelativePath.Value));
+        Assert.Contains(progress, sample => sample.Stage?.Contains("Temporarily locked") == true);
+        Assert.Contains(progress, sample => sample.CurrentPath == "free.bin" && sample.FileWait?.Contains("held.bin") == true);
+        Assert.Null(progress[^1].FileWait);
+        Assert.Equal(3, hash.RequestedPaths.Count);
+        Assert.Equal(2, summary.FileCount);
+        Assert.Equal(6, summary.TotalBytes);
+        Assert.Equal(0, summary.ErrorCount);
+    }
+
+    private sealed class ScanClock : IClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = FixedTime;
+    }
+
+    [Fact]
+    public async Task ScanCanResolveALockDuringOtherWorkBeyondTheMinimumWait()
+    {
+        var clock = new ScanClock();
+        var writer = new FakeManifestWriter();
+        var hash = new FakeHashCalculator();
+        hash.OnCompute = (_, _) =>
+        {
+            if (hash.RequestedPaths.Count == 1)
+                throw new FileBusyException("held.bin", new IOException("Sharing violation"));
+            clock.UtcNow = FixedTime.AddHours(4);
+        };
+        var scan = new ScanService(new FakeFileSystemReader(
+            [MakeEntry("held.bin", 2, FixedTime), MakeEntry("free.bin", 4, FixedTime),
+             MakeEntry("last.bin", 1, FixedTime)]), hash, writer, clock);
+        var summary = await scan.ScanAsync(new ScanRequest(@"C:\left", "out", ComputeHash: true),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(3, summary.FileCount);
+        Assert.Equal(7, summary.TotalBytes);
+        Assert.Equal(new[] { "free.bin", "held.bin", "last.bin" },
+            writer.WrittenEntries.Select(file => file.RelativePath.Value));
+    }
+
+    [Fact]
+    public async Task ExpiredScanFileIsNotReopenedAndCannotProduceACompleteComparison()
+    {
+        var clock = new ScanClock();
+        var writer = new FakeManifestWriter();
+        var hash = new FakeHashCalculator();
+        hash.OnCompute = (_, _) =>
+        {
+            if (hash.RequestedPaths.Count == 1)
+                throw new FileBusyException("held.bin", new IOException("Sharing violation"));
+            clock.UtcNow = FixedTime.AddHours(4);
+        };
+        var scan = new ScanService(new FakeFileSystemReader(
+            [MakeEntry("held.bin", 2, FixedTime), MakeEntry("free.bin", 4, FixedTime)]), hash, writer, clock);
+        var failure = await Assert.ThrowsAsync<IOException>(() => scan.ScanAsync(
+            new ScanRequest(@"C:\left", "out", ComputeHash: true), TestContext.Current.CancellationToken));
+        Assert.Contains("held.bin", failure.Message);
+        Assert.Equal(2, hash.RequestedPaths.Count);
+        Assert.Equal("free.bin", Assert.Single(writer.WrittenEntries).RelativePath.Value);
+        Assert.Null(writer.WrittenFooter);
+    }
+
+    [Fact]
     public async Task ScanAsync_WritesHeaderWithCorrectFields()
     {
         var (service, writer, _) = Build();

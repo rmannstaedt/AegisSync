@@ -16,6 +16,8 @@ public sealed record SyncPlan
     public string? JobDefinitionId { get; init; }
     public string? ReviewedFolderPairId { get; init; }
     public DeletePolicy? ReviewedDeletePolicy { get; init; }
+    // Absent on older approvals, whose removals still require the reviewed content hash.
+    public bool MetadataOnlyRemovals { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.VerifyOnly;
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public DateTimeOffset GeneratedAt { get; init; }

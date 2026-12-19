@@ -39,6 +39,10 @@ public sealed record JobExecutionDispatchProof
             throw new InvalidOperationException("Plan safety proof is required before endpoint execution dispatch.");
         if (!Enum.IsDefined(SourceSide))
             throw new ArgumentOutOfRangeException(nameof(SourceSide));
+        if (EndpointOperationIds is null || EndpointRoutes is null || VolumeReservations is null ||
+            EndpointOperationIds.Any(id => id is null) || EndpointRoutes.Any(route => route is null) ||
+            VolumeReservations.Any(volume => volume is null))
+            throw new InvalidDataException("A dispatch proof collection or entry is missing.");
         foreach (var operationId in EndpointOperationIds)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(operationId);

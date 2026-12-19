@@ -31,6 +31,8 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Plan review behaviour
 
 - Plan review is mandatory before execution.
+- Fast Review displays differences in relative path, size or modification time. A transfer
+  checksum in retained metadata cannot add a hash difference to the Review explanation.
 - Combined multi-folder-pair reviews should be presented as one run-level plan, not as serial
   folder-pair pages.
 - Action reasons should be visible and phrased for users.
@@ -44,6 +46,8 @@ verification, endpoint finalization, durable job execution, or resume logic.
   The separate dash skips items where available. Folder choices apply to all eligible descendants,
   even under a filter or collapsed folder. A later file choice overrides its folder choice.
   The combined run waits for resolved conflicts.
+- Preserve the selection of visible rows when a Review action rebuilds the grid. Match rows by
+  folder pair, relative path, and file or folder kind so revised action IDs can change safely.
 - Refresh compares the current folders before submission. It carries applicable choices within
   each pair to the new revision, including after a partial failure. New differences use the saved
   job default even inside a previously edited folder.
@@ -56,6 +60,9 @@ verification, endpoint finalization, durable job execution, or resume logic.
   during work and validated manifest digests in the preparation summary. Use a single preparation
   ETA for discovered work, and leave the aggregate target open while more pairs can request hashes.
 
+- Keep the endpoint's temporary file wait visible while progress continues for other files.
+  Treat any reported application as an observation. Clear resolved waits and count a lock as a
+  failure only when the endpoint reports expiry. The UI never probes or retries a file.
 - Execution starts only from an approved plan.
 - Execution is submitted to the orchestrator service.
 - UI remains responsive during long-running work.

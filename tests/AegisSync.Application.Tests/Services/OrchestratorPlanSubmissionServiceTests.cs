@@ -23,7 +23,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             SafetyOverrideApproved = true
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains(expectedMessage, result.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Null(store.CreatedJob);
     }
@@ -45,7 +46,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 new PlanSafetyAssessment(true, [new PlanSafetyFinding("earlier-warning", "Earlier warning", 1, null)]))
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains("safety findings changed", result.Message);
         Assert.Null(store.CreatedJob);
     }
@@ -69,7 +71,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             PlanRevision = PlanRevision.Compute(plan)
         });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Contains(expectedMessage, result.Message);
         Assert.Null(store.CreatedJob);
     }
@@ -84,7 +87,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         var result = await service.ProcessAsync(
             new OrchestratorPlanSubmissionRequest { RunId = "run-1", PlanPath = "plan.json", PlanRevision = PlanRevision.Compute(Plan()) });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("", executor.EndpointRootArgument);
         Assert.NotNull(store.CreatedJob);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
@@ -107,7 +111,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal(plan.RunIdCandidate, result.RunId);
         Assert.Equal("", executor.EndpointRootArgument);
         Assert.NotNull(store.CreatedJob);
@@ -133,7 +138,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Equal(1, result.Summary?.Skipped);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
     }
@@ -161,7 +167,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal(1, result.Summary?.Skipped);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
     }
@@ -182,7 +189,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("submit-run", result.RunId);
         Assert.Equal("submit-run", store.CreatedJob?.Plan.RunIdCandidate);
     }
@@ -205,7 +213,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "pair-photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal("photos", store.CreatedJob?.Metadata.ProfileId);
         Assert.Equal("Photos", store.CreatedJob?.Metadata.DisplayName);
         Assert.Equal("pair-photos", store.CreatedJob?.Metadata.FolderPairId);
@@ -235,7 +244,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         var observation = Assert.Single(history.Observations);
         Assert.Equal("backup", observation.Key.ProfileId);
         Assert.Equal("photos", observation.Key.FolderPairId);
@@ -265,7 +275,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
     }
 
@@ -291,7 +302,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 FolderPairId = "photos"
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Empty(history.Observations);
     }
 
@@ -319,15 +331,18 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new OrchestratorPlanSubmissionRequest
             {
                 RunId = "run-suspicious",
+                RecoveryHours = 36,
                 PlanPath = "plan.json",
                 PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Contains("suspicious-batch", result.Message);
         Assert.NotNull(result.JobFolder);
         Assert.NotNull(store.CreatedJob);
+        Assert.Equal(36, store.CreatedJob.Metadata.RecoveryHours);
         Assert.Equal([JobStatus.Failed], store.StatusTransitions);
         Assert.Contains("suspicious-batch", store.Reports["failure.md"]);
     }
@@ -370,7 +385,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.Contains("Destination-space safety", result.Message);
         Assert.NotNull(result.JobFolder);
         Assert.NotNull(store.CreatedJob);
@@ -394,12 +410,12 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.NotNull(executor.DispatchPreconditions);
         Assert.True(executor.DispatchPreconditions.DestinationSpaceProofSatisfied);
         Assert.True(executor.DispatchPreconditions.PlanSafetyProofSatisfied);
         Assert.Contains("run-endpoint-proof", executor.DispatchPreconditions.ProofId);
-        Assert.False(executor.CalledWithoutProof);
     }
 
     [Fact]
@@ -419,7 +435,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         var proof = Assert.Single(store.DispatchProofs);
         Assert.Equal("submission-run-durable-proof", proof.ProofId);
         Assert.Equal(Now, proof.CreatedAt);
@@ -444,7 +461,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Null(result.JobFolder);
         Assert.Null(store.CreatedJob);
         Assert.Contains("Could not read submitted plan", result.Message);
@@ -465,7 +483,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Null(result.JobFolder);
         Assert.Null(store.CreatedJob);
         Assert.Contains("unsafe", result.Message);
@@ -502,7 +521,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SafetyAssessmentRevision = PlanRevision.ComputeSafetyAssessment(new SuspiciousBatchPlanSafetyGuard().Assess(plan))
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Completed, result.TerminalStatus);
         Assert.NotNull(store.CreatedJob);
     }
 
@@ -563,7 +583,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.NotNull(result.JobFolder);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Failed);
@@ -593,7 +614,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.False(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.Release, result.Disposition);
+        Assert.Equal(JobStatus.Failed, result.TerminalStatus);
         Assert.NotNull(result.JobFolder);
         Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
@@ -622,7 +644,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 SubmittedAt = Now
             });
 
-        Assert.True(result.Succeeded);
+        Assert.Equal(SubmissionClaimDisposition.TrackRunning, result.Disposition);
+        Assert.Null(result.TerminalStatus);
         Assert.Equal([JobStatus.Running], store.StatusTransitions);
         Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
         Assert.DoesNotContain(((FakeActionEventLog)store.CreatedJob!.EventLog).Events, e =>
@@ -648,7 +671,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()),
             new FakeClock(Now),
             new TestDispatchGate(),
-            performanceHistoryStore: performanceHistoryStore);
+            performanceHistoryStore: performanceHistoryStore, operations: new LocalOnlyDispatch());
 
     // Provides a controllable dispatch gate so the test can exercise its caller in isolation.
     private sealed class TestDispatchGate : ISetupWorkGate, IAsyncDisposable
@@ -736,12 +759,14 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies finalizing executor state for orchestrator plan submission service.
     private sealed class FinalizingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public string? EndpointRootArgument { get; private set; }
 
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             EndpointRootArgument = endpointJobsFolder;
             foreach (var action in job.Plan.Actions)
@@ -752,6 +777,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     Timestamp = Now,
                     FromState = ActionState.Approved,
                     ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action),
                     Message = "Done."
                 }, cancellationToken);
             }
@@ -761,20 +787,24 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies user cancel executor state for orchestrator plan submission service.
     private sealed class UserCancelExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
     // Supplies timed finalizing executor state for orchestrator plan submission service.
     private sealed class TimedFinalizingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             for (var i = 0; i < job.Plan.Actions.Count; i++)
             {
@@ -817,30 +847,36 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     ActionId = action.ActionId,
                     Timestamp = startedAt.AddSeconds(18),
                     FromState = ActionState.Finalizing,
-                    ToState = ActionState.Finalized
+                    ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action)
                 }, cancellationToken);
             }
         }
     }
 
-    // Makes executor calls fail to detect unexpected use or exercise the failure boundary.
+    // A row failed before the executor threw. Keep its failure distinct from a lost dispatch reply.
     private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
+        public async Task ExecuteAsync(
+            JobHandle job, string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
+        {
+            foreach (var action in job.Plan.Actions)
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId, Timestamp = Now, FromState = ActionState.Approved,
+                    ToState = ActionState.Failed, Message = message
+                }, cancellationToken);
             throw new InvalidOperationException(message);
+        }
     }
 
     // Makes preconditioned executor calls fail to detect unexpected use or exercise the failure boundary.
-    private sealed class ThrowingPreconditionedExecutor(string message) : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class ThrowingPreconditionedExecutor(string message) : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Expected dispatch preconditions.");
+        public bool NeedsCopyBatchDelivery(string runId) => false;
 
         public Task ExecuteAsync(
             JobHandle job,
@@ -851,13 +887,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Supplies still running preconditioned executor state for orchestrator plan submission service.
-    private sealed class StillRunningPreconditionedExecutor : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class StillRunningPreconditionedExecutor : IStagedPlanExecutor
     {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Expected dispatch preconditions.");
+        public bool NeedsCopyBatchDelivery(string runId) => false;
 
         public Task ExecuteAsync(
             JobHandle job,
@@ -868,8 +900,10 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Supplies proof recording executor state for orchestrator plan submission service.
-    private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class ProofRecordingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         private readonly List<string>? _operations;
 
         public ProofRecordingExecutor(List<string>? operations = null)
@@ -878,17 +912,6 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
 
         public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
-        public bool CalledWithoutProof { get; private set; }
-
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
-        {
-            _operations?.Add("execute-without-proof");
-            CalledWithoutProof = true;
-            return Task.CompletedTask;
-        }
 
         public async Task ExecuteAsync(
             JobHandle job,
@@ -906,6 +929,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     Timestamp = Now,
                     FromState = ActionState.Approved,
                     ToState = ActionState.Finalized,
+                    Details = FixtureDispatchReader.Finalized(job, action),
                     Message = "Endpoint proof accepted."
                 }, cancellationToken);
             }
@@ -915,10 +939,12 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies safety skipped executor state for orchestrator plan submission service.
     private sealed class SafetySkippedExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             await job.EventLog.AppendAsync(new ActionEvent
             {
@@ -934,10 +960,12 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     // Supplies partially finalizing cancel executor state for orchestrator plan submission service.
     private sealed class PartiallyFinalizingCancelExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public async Task ExecuteAsync(
             JobHandle job,
             string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
+            EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             await job.EventLog.AppendAsync(new ActionEvent
             {
@@ -1001,8 +1029,15 @@ public sealed class OrchestratorPlanSubmissionServiceTests
     }
 
     // Provides a controllable job store so the test can exercise its caller in isolation.
-    private sealed class FakeJobStore : IJobStore
+    private sealed class FakeJobStore : IJobSubmissionStore, IReservationInventory
     {
+        public IReservationInventory ReservationProbe => this;
+
+        public async Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
+            (await LoadJobAsync(runId, cancellationToken)).Metadata;
+
+        public Task<IReadOnlyList<JobSummary>> InspectActiveJobsAsync(CancellationToken cancellationToken) =>
+            ListNonTerminalJobsAsync(cancellationToken);
         private readonly List<string>? _operations;
 
         public FakeJobStore(List<string>? operations = null)
@@ -1022,7 +1057,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             _operations?.Add("create");
             if (dispatchProof is not null)
@@ -1039,6 +1075,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 {
                     RunId = runId,
                     CreatedAt = Now,
+                    RecoveryHours = recovery?.Hours ?? AutomaticRecovery.DefaultHours,
+                    InterruptedAt = recovery?.InterruptedAt,
+                    OrchestratorExecutionInterrupted = recovery?.InterruptedAt is not null,
                     ProfileId = profileId,
                     DisplayName = displayName,
                     FolderPairId = folderPairId,
@@ -1122,8 +1161,9 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default)
+            Guid? revision, CancellationToken cancellationToken)
         {
+            Assert.Equal(CreatedJob!.Metadata.PendingCompletion?.Revision, revision);
             WrittenStates.AddRange(states);
             return Task.CompletedTask;
         }

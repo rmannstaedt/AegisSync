@@ -135,7 +135,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -166,7 +166,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -185,6 +185,22 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         Assert.True(destinationSubmit < firstStatusPoll);
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
         Assert.All(states, state => Assert.Equal(ActionState.Finalized, state.State));
+    }
+
+    [Theory]
+    [InlineData("source published")]
+    [InlineData("destination published")]
+    [InlineData("observation")]
+    public async Task UncertainDispatchOrObservationKeepsApprovedRowsRecoverable(string fault)
+    {
+        var client = new RecordingEndpointExecutionWorkClient { Fault = fault };
+        var job = JobWith(CopyAction("act-0001", "file.bin", "payload"u8.ToArray()));
+        var pending = await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
+            BuildExecutor(client).ExecuteAsync(job, EndpointJobs, DispatchProof()));
+        Assert.Contains(fault, pending.Message);
+        Assert.Single(client.SourceBatchRequests);
+        Assert.Equal(fault == "source published" ? 0 : 1, client.DestinationBatchRequests.Count);
+        Assert.DoesNotContain(Events(job), e => ActionStates.IsTerminal(e.ToState));
     }
 
     [Fact]
@@ -207,7 +223,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
         await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
-            ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            ((IStagedPlanExecutor)executor).ExecuteAsync(
                 job,
                 EndpointJobs,
                 DispatchProof()));
@@ -216,7 +232,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_FailedDestinationBatchWithoutItemsMarksOnlyUnfinishedActionsFailed()
+    public async Task ExecuteAsync_FailedBatchPreservesOnlyConfirmedItemResults()
     {
         var bytes = "payload"u8.ToArray();
         var client = new RecordingEndpointExecutionWorkClient
@@ -240,6 +256,9 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             completed.RelativePath,
                             EndpointExecutionStatus.Succeeded,
                             Now,
+                            StagedPayloadPath: completed.StagedPayloadPath,
+                            FinalDestinationPath: completed.FinalDestinationPath,
+                            ChecksumAlgorithm: completed.ExpectedChecksumAlgorithm,
                             ExpectedChecksum: completed.ExpectedChecksum,
                             ActualChecksum: completed.ExpectedChecksum,
                             FinalSizeBytes: completed.ExpectedSizeBytes)
@@ -253,8 +272,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         UpdatedAt = Now.AddSeconds(1),
                         Failure = new EndpointFailureClassification(
                             EndpointFailureKind.EndpointReturnedError,
-                            "Access to the path is denied."),
-                        Items = null
+                            "Access to the path is denied.")
                     }
                 ];
             }
@@ -310,7 +328,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -320,7 +338,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -367,7 +385,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
-                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
                     ]),
@@ -388,7 +406,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -398,7 +416,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -447,7 +465,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
-                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
                     ]),
@@ -468,7 +486,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
             ]
@@ -478,7 +496,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -526,7 +544,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "a.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -571,7 +589,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", approvedBytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -618,7 +636,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -661,7 +679,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                             StagedPayloadPath: request.Items[0].StagedPayloadPath,
                             FinalDestinationPath: request.Items[0].FinalDestinationPath,
                             ExpectedChecksum: request.Items[0].ExpectedChecksum,
-                            ActualChecksum: request.Items[0].ExpectedChecksum ?? "destination-hash",
+                            ActualChecksum: request.Items[0].ExpectedChecksum ?? new string('a', 64),
                             ChecksumAlgorithm: request.Items[0].ExpectedChecksumAlgorithm,
                             FinalSizeBytes: request.Items[0].ExpectedSizeBytes)
                     ]),
@@ -682,7 +700,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.StagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.ExpectedChecksum,
-                        ActualChecksum: item.ExpectedChecksum ?? "destination-hash",
+                        ActualChecksum: item.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.ExpectedSizeBytes)).ToArray())
             ]
@@ -692,7 +710,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CopyAction("act-0001", "a.bin", first),
             CopyAction("act-0002", "b.bin", second));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -774,7 +792,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
 
-        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        await ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof());
@@ -796,7 +814,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
         using var cts = new CancellationTokenSource();
 
-        var execute = ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+        var execute = ((IStagedPlanExecutor)executor).ExecuteAsync(
             job,
             EndpointJobs,
             DispatchProof(),
@@ -917,7 +935,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             FinalSizeBytes: request.PlanProof.ExpectedSizeBytes);
 
     // Records endpoint execution work client interactions so the test can assert what was sent.
-    private sealed class RecordingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    private sealed class RecordingEndpointExecutionWorkClient : ICopyTestClient
     {
         private readonly Dictionary<EndpointOperationId, EndpointExecutionStatusSnapshot> _statuses = [];
         private readonly Dictionary<EndpointOperationId, Queue<EndpointExecutionStatusSnapshot>> _statusSequences = [];
@@ -925,6 +943,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         public List<EndpointSourcePushRequest> SourceRequests { get; } = [];
         public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
         public List<EndpointSourceTransferBatchRequest> SourceBatchRequests { get; } = [];
+        public string? Fault { get; init; }
         public List<EndpointDestinationVerifyFinalizeBatchRequest> DestinationBatchRequests { get; } = [];
         public List<string> CallLog { get; } = [];
 
@@ -947,7 +966,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
             else
                 _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
-                    SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
+                    SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? new string('a', 64));
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.SourceEndpointId,
@@ -962,6 +981,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         {
             CallLog.Add("submit-source-batch");
             SourceBatchRequests.Add(request);
+            if (Fault == "source published")
+                throw new InvalidDataException(Fault);
             if (SourceBatchStatusSequenceFactory?.Invoke(request) is { } sourceSequence)
             {
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
@@ -985,7 +1006,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         StagedPayloadPath: item.DestinationStagedPayloadPath,
                         FinalDestinationPath: item.FinalDestinationPath,
                         ExpectedChecksum: item.PlanProof.ExpectedChecksum,
-                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? new string('a', 64),
                         ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray());
             }
@@ -1036,6 +1057,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         {
             CallLog.Add("submit-destination-batch");
             DestinationBatchRequests.Add(request);
+            if (Fault == "destination published")
+                throw new InvalidDataException(Fault);
             if (DestinationBatchStatusSequenceFactory?.Invoke(request) is { } destinationSequence)
             {
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(destinationSequence);
@@ -1085,6 +1108,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CancellationToken cancellationToken = default)
         {
             CallLog.Add($"status:{operationId.Value}");
+            if (Fault == "observation")
+                throw new KeyNotFoundException(Fault);
             if (_statusSequences.TryGetValue(operationId, out var sequence) && sequence.Count > 0)
             {
                 var next = sequence.Dequeue();
@@ -1122,7 +1147,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     // Holds endpoint execution work client work at a controlled boundary so the test can observe the in-flight state.
-    private sealed class BlockingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    private sealed class BlockingEndpointExecutionWorkClient : ICopyTestClient
     {
         private EndpointExecutionStatusSnapshot? _status;
 

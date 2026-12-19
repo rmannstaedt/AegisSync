@@ -37,6 +37,7 @@ internal sealed class OneWayMirrorPlanner(IClock clock)
 
         return plan with
         {
+            MetadataOnlyRemovals = actions.Any(action => action.Type == SyncActionType.Delete),
             Actions = actions.Select((action, index) => action with { ActionId = $"act-{index + 1:D4}" }).ToArray()
         };
     }
@@ -45,8 +46,6 @@ internal sealed class OneWayMirrorPlanner(IClock clock)
     {
         if (action.Type != SyncActionType.Skip || action.Reason != sourceMissing)
             return action;
-        if (!MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm))
-            throw new InvalidDataException($"Destination-only file '{action.RelativePath}' has no verified checksum. Prepare the pair again.");
 
         return action with
         {

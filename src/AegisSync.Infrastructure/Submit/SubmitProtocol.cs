@@ -11,6 +11,9 @@ public sealed record SubmitRequest
     public required string RunId { get; init; }
     public required string PlanPath { get; init; }
     public DateTimeOffset SubmittedAt { get; init; }
+    public bool RecoveredClaim { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public bool SafetyOverrideApproved { get; init; }
     public string? PlanRevision { get; init; }
     public string? SafetyAssessmentRevision { get; init; }
@@ -77,6 +80,12 @@ public static class SubmitProtocol
         if (File.Exists(finalPath) || File.Exists(processingPath))
             throw new IOException($"A submit request already exists for run id '{request.RunId}'.");
 
+        await WriteEnvelopeAsync(request, finalPath, replaceClaim: false, cancellationToken);
+    }
+
+    internal static async Task WriteEnvelopeAsync(
+        SubmitRequest request, string finalPath, bool replaceClaim, CancellationToken cancellationToken)
+    {
         var tmpPath = finalPath + $".{Guid.NewGuid():N}.tmp";
 
         try
@@ -90,7 +99,10 @@ public static class SubmitProtocol
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tmpPath, finalPath, overwrite: false);
+            if (replaceClaim)
+                File.Replace(tmpPath, finalPath, null);
+            else
+                File.Move(tmpPath, finalPath, overwrite: false);
         }
         catch
         {
@@ -128,6 +140,12 @@ public static class SubmitProtocol
                 PlanPath = planPath,
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                RecoveredClaim = root.TryGetProperty("recoveredClaim", out var recovered) && recovered.GetBoolean(),
+                Waits = root.TryGetProperty("waits", out var waits)
+                    ? (waits.Deserialize<WaitLimits>(WriteOptions) ?? throw new InvalidDataException("Missing wait limits.")).Validate()
+                    : WaitLimits.Defaults,
+                RecoveryHours = root.TryGetProperty("recoveryHours", out var hours)
+                    ? AutomaticRecovery.ValidateHours(hours.GetInt32()) : AutomaticRecovery.DefaultHours,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
                     soa.ValueKind == JsonValueKind.True,
                 PlanRevision = ReadOptionalString(root, "planRevision"),
@@ -203,6 +221,8 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             PlanPath = ApprovedPlanPath(request.RunId),
             PlanRevision = request.PlanRevision,
             SubmittedAt = request.SubmittedAt,
+            RecoveryHours = request.RecoveryHours,
+            Waits = request.Waits,
             SafetyOverrideApproved = request.SafetyOverrideApproved,
             SafetyAssessmentRevision = request.SafetyAssessmentRevision,
             JobDefinitionName = request.JobDefinitionName,
@@ -213,7 +233,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var path = SubmitPath(request.RunId, request.GroupId is not null);
         if (request.GroupId is not null && File.Exists(submit.PlanPath))
         {
-            var stagedPlan = await new JsonSyncPlanReader().ReadAsync(submit.PlanPath, cancellationToken);
+            var stagedPlan = await new JsonSyncPlanReader().ReadForAdmissionAsync(submit.PlanPath, cancellationToken);
             if (PlanExecutionAdmission.CheckRevision(stagedPlan, submit.PlanRevision) is not null)
                 throw new InvalidDataException($"Staged plan diverges for run '{request.RunId}'.");
 
@@ -226,7 +246,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         if (request.GroupId is not null && File.Exists(path))
         {
             var existing = await SubmitProtocol.TryReadAsync(path, cancellationToken);
-            if (existing != submit)
+            if (existing is null || existing with { RecoveredClaim = false } != submit)
                 throw new InvalidDataException($"Staged request diverges for run '{request.RunId}'.");
             return;
         }
@@ -242,11 +262,6 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var runs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var committed = new Dictionary<string, bool>(StringComparer.Ordinal);
         var awaitingReceipt = 0;
-        foreach (var processing in ListOrphanedProcessingFiles())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            runs.Add(Path.GetFileName(processing)[..^".processing.json".Length]);
-        }
         foreach (var path in EnumeratePendingFiles())
         {
             var request = await SubmitProtocol.TryReadAsync(path, cancellationToken);
@@ -266,13 +281,19 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             runs.Add(request?.RunId ?? Path.GetFileName(path));
         }
 
+        // Follow the pending -> processing rename so an in-flight claim cannot slip between both reads.
+        foreach (var processing in ListOrphanedProcessingFiles())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            runs.Add(Path.GetFileName(processing)[..^".processing.json".Length]);
+        }
         return new SubmissionActivity(runs.Order(StringComparer.OrdinalIgnoreCase).ToArray(), awaitingReceipt);
     }
 
     public IReadOnlySet<string> ListReferencedPlanPaths()
     {
         var planPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!Directory.Exists(_submitFolder))
+        if (!MaintenanceRecords.Exists(_submitFolder, directory: true))
             return planPaths;
 
         foreach (var path in EnumerateSubmitReferenceFiles())
@@ -356,6 +377,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         var group = await ReadCommittedGroupAsync(request.GroupId!, ct);
         return group is not null && group.Children.Any(child =>
             child.RunId == request.RunId &&
+            child.RecoveryHours == request.RecoveryHours && child.Waits == request.Waits &&
             child.PlanPath == request.PlanPath &&
             child.PlanRevision == request.PlanRevision &&
             child.SafetyAssessmentRevision == request.SafetyAssessmentRevision &&
@@ -426,18 +448,16 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             cancellationToken);
     }
 
-    public bool TryRequeue(ClaimedSubmitRequest claim, out string submitFilePath)
+    public async Task<string> RequeueInterruptedAsync(ClaimedSubmitRequest claim, CancellationToken ct)
     {
-        submitFilePath = SubmitPath(claim.Request.RunId, claim.Request.GroupId is not null);
-        try
-        {
-            File.Move(claim.ProcessingPath, submitFilePath, overwrite: false);
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
+        // Mark the claim while still owned. A crash on either side of the final move
+        // leaves its original submission time and recovery obligation intact.
+        if (!claim.Request.RecoveredClaim)
+            await SubmitProtocol.WriteEnvelopeAsync(claim.Request with { RecoveredClaim = true },
+                claim.ProcessingPath, replaceClaim: true, ct);
+        var path = SubmitPath(claim.Request.RunId, claim.Request.GroupId is not null);
+        File.Move(claim.ProcessingPath, path, overwrite: false);
+        return path;
     }
 
     public bool HasFailedSubmission(string runId) =>
@@ -539,13 +559,13 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             yield return path;
 
         var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
-        if (!Directory.Exists(failedRoot))
+        if (!MaintenanceRecords.Exists(failedRoot, directory: true))
             yield break;
 
         foreach (var folder in Directory.EnumerateDirectories(failedRoot))
         {
             var failurePath = Path.Combine(folder, "failure.json");
-            if (!Path.GetFileName(folder).StartsWith('.') && File.Exists(failurePath))
+            if (!Path.GetFileName(folder).StartsWith('.') && MaintenanceRecords.Exists(failurePath))
                 yield return failurePath;
         }
     }
@@ -555,21 +575,25 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
         try
         {
             using var stream = File.OpenRead(jsonPath);
-            using var document = JsonDocument.Parse(stream);
-            if (!document.RootElement.TryGetProperty("planPath", out var planPathElement) ||
-                planPathElement.ValueKind != JsonValueKind.String)
-            {
+            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = document.RootElement;
+            // An archived unreadable claim has no recoverable plan path. A live claim must always carry one.
+            if (Path.GetFileName(jsonPath) == "failure.json" && root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("planPath", out var path) && path.ValueKind == JsonValueKind.Null &&
+                root.TryGetProperty("schemaVersion", out var version) && version.ValueKind == JsonValueKind.String && version.ValueEquals("1") &&
+                root.TryGetProperty("runId", out var run) && run.ValueKind == JsonValueKind.String &&
+                run.ValueEquals(Path.GetFileName(Path.GetDirectoryName(jsonPath))) &&
+                root.TryGetProperty("claimFileName", out var claim) && claim.ValueKind == JsonValueKind.String &&
+                claim.GetString()!.EndsWith(".processing.json", StringComparison.OrdinalIgnoreCase))
                 return;
-            }
-
-            var planPath = planPathElement.GetString();
-            if (!string.IsNullOrWhiteSpace(planPath))
-                planPaths.Add(Path.GetFullPath(planPath));
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("planPath", out var element) ||
+                element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(element.GetString()))
+                throw new InvalidDataException($"Missing plan reference in '{jsonPath}'.");
+            planPaths.Add(Path.GetFullPath(element.GetString()!));
         }
-        catch
-        {
-            // Best effort reference discovery; unreadable claims are handled by submit recovery.
-        }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(jsonPath, ex); }
+        catch (JsonException ex) { throw new InvalidDataException($"Unreadable plan reference '{jsonPath}'.", ex); }
     }
 
     public static string ToProcessingPath(string submitFilePath)

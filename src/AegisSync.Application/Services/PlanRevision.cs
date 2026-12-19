@@ -76,6 +76,8 @@ public static class PlanRevision
             WriteOptional(writer, plan.ReviewedFolderPairId);
             WriteOptional(writer, plan.ReviewedDeletePolicy?.ToString());
         }
+        if (plan.MetadataOnlyRemovals)
+            writer.Write("metadata-only-removals/1");
     });
 
     public static string ComputeSafetyAssessment(PlanSafetyAssessment assessment) =>

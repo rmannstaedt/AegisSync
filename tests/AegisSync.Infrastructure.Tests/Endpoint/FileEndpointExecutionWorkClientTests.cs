@@ -3,11 +3,95 @@ namespace AegisSync.Infrastructure.Tests;
 // Verifies file endpoint execution work client behavior against its callers' expectations.
 public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 {
+    private const string DigestA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string DigestB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     private readonly TempDirectory _dir = new();
     private readonly JsonEndpointWorkArtifactStore _store = new();
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 21, 0, 0, TimeSpan.Zero);
 
     public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public void RecoveryHoursAreCoveredByTheEndpointSignature()
+    {
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var work = new EndpointWorkRequest
+        {
+            OperationId = EndpointOperationId.Parse("op-policy"), EndpointId = EndpointIdentity.Parse("aegis"),
+            OrchestratorId = OrchestratorIdentity.Parse("orchestrator"), OperationKind = EndpointOperationKind.EnumerateAndHash,
+            Side = EndpointSide.Right, FolderPairId = "pair", RootPath = _dir.Root, RequestedAt = Now
+        };
+        var original = trust.Sign(work);
+        foreach (var limits in new[] { new WaitLimits(FileLockMinutes: 0), new(TransferRecordMinutes: 0),
+                     new(JobRecordMinutes: 0), new(PreparationPickupMinutes: 0), new(StalledEndpointMinutes: 0) })
+        {
+            Assert.False(trust.Validate(original with { Waits = limits }).IsAuthorized);
+            var custom = trust.Sign(work with { Waits = limits });
+            Assert.True(trust.Validate(custom).IsAuthorized);
+            Assert.False(trust.Validate(custom with { Waits = WaitLimits.Defaults }).IsAuthorized);
+        }
+        foreach (var hours in new[] { 0, 24, 36 })
+        {
+            var signed = trust.Sign(work with { RecoveryHours = hours });
+            Assert.True(trust.Validate(signed).IsAuthorized);
+            Assert.False(trust.Validate(signed with { RecoveryHours = hours == 24 ? 0 : 24 }).IsAuthorized);
+        }
+    }
+
+    [Fact]
+    public async Task ControlSignatureProtectsEachPauseAcrossMissedRevisions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var operation = EndpointOperationId.Parse("op-offline");
+        var endpoint = EndpointIdentity.Parse("firebird");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret");
+        var resume = new JobControlIntent("run-1", 4, JobControlMode.Resume, Now.AddHours(27), false)
+        {
+            Pauses = [new(Now, Now.AddHours(1)), new(Now.AddHours(26), Now.AddHours(27))]
+        };
+        Assert.True(await BuildClient().DeliverOperatorControlAsync(resume, operation, endpoint, ct));
+        var signed = await _store.ReadRequestAsync(EndpointJobLayout.ControlRequestPath(FirebirdRoot, operation.Value), ct);
+        Assert.Equal(resume.Pauses, signed.Pauses);
+        Assert.True(trust.Validate(signed).IsAuthorized);
+        Assert.False(trust.Validate(signed with { Pauses = [new(Now, Now.AddHours(27))] }).IsAuthorized);
+        Assert.False(trust.Validate(signed with { Pauses = null }).IsAuthorized);
+        Assert.Throws<ArgumentException>(() => (signed with
+        {
+            Pauses = [new(Now, Now.AddHours(27)), resume.Pauses[1]]
+        }).Validate());
+    }
+
+    [Fact]
+    public async Task ExecutionProbeRejectsContradictoryOrMisfiledEvidence()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var endpoint = EndpointIdentity.Parse("firebird");
+        var worker = new FileEndpointRunPreparationWorker(
+            EndpointJobRootMap.FromDictionary(new Dictionary<string, string> { ["firebird"] = FirebirdRoot }),
+            _store, new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret"),
+            new FakeClock(Now), OrchestratorIdentity.Parse("orchestrator"));
+        foreach (var id in new[] { "conflict", "misfiled" })
+        {
+            var operation = EndpointOperationId.Parse(id);
+            var rootId = PreparationRootOperation.For(operation, 0);
+            var request = new EndpointRunPreparationRequest(operation, endpoint, EndpointSide.Left,
+                [new("pair", _dir.Root, Path.Combine(_dir.Root, "manifest.jsonl"), true,
+                    IncludeDirectories: true, TrackSyncRoot: true, ObserveRootOnly: true)], Hash: false)
+                { ExecutionRunId = "run-1" };
+            var success = new EndpointWorkResult
+            {
+                OperationId = rootId, EndpointId = endpoint, Status = EndpointOperationStatus.Succeeded,
+                CompletedAt = Now, FileCount = 0, ErrorCount = 0, TotalBytes = 0,
+                ManifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(FirebirdRoot, rootId.Value)
+            };
+            if (id == "conflict")
+                await _store.WriteResultAsync(success, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, rootId.Value), ct);
+            await _store.WriteResultAsync(id == "conflict"
+                ? success with { Status = EndpointOperationStatus.Failed, FailureKind = EndpointFailureKind.EndpointReturnedError }
+                : success, EndpointJobLayout.FailedEndpointWorkFailurePath(FirebirdRoot, rootId.Value), ct);
+            await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => worker.PrepareAsync(request, cancellationToken: ct));
+        }
+    }
 
     [Fact]
     public async Task TryResumeMirrorObservation_RequiresPublicationAndMatchingSignedWork()
@@ -46,12 +130,13 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     [Theory]
     [InlineData(SyncMode.OneWayLeftToRight, false)]
     [InlineData(SyncMode.OneWayRightToLeft, true)]
+    [InlineData(SyncMode.OneWayRightToLeft, false, true)]
     public async Task DeferredMirror_ObservesDispatchedRemovalWithoutRepeatingSourceWork(
-        SyncMode direction, bool restart)
+        SyncMode direction, bool restart, bool expireDuringCheck = false)
     {
         var ct = TestContext.Current.CancellationToken;
         var fs = new SystemFileSystem();
-        var clock = new FakeClock(Now);
+        var clock = new ClaimClock(Now);
         var checksum = new string('a', 64);
         var action = new SyncAction
         {
@@ -76,7 +161,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 fs.ResolveStorageLocation(plan.DestinationRoot).CanonicalPath)
         };
         var jobs = new FileSystemJobStore(Path.Combine(_dir.Root, "jobs"), clock);
-        var job = await jobs.CreateJobAsync(plan, dispatchProof: proof, cancellationToken: ct);
+        var job = await jobs.CreateJobAsync(plan, dispatchProof: proof, cancellationToken: ct,
+            recovery: expireDuringCheck ? new JobRecoveryContext(24, Now.AddHours(-23)) : null);
         var item = new EndpointWorkItem
         {
             ActionId = action.ActionId, RelativePath = action.RelativePath.Value, MirrorAction = action.Type,
@@ -88,6 +174,34 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             plan.SourceSide, plan.DestinationRoot, [item]);
         var receiving = plan.DestinationSide == EndpointSide.Left ? FirebirdRoot : AegisRoot;
         var sending = plan.SourceSide == EndpointSide.Left ? FirebirdRoot : AegisRoot;
+        if (expireDuringCheck)
+        {
+            var live = new EndpointCoordinatedStagedExecutor(BuildClient(clock: clock), clock,
+                new() { PollInterval = TimeSpan.FromMilliseconds(10), PerActionTimeout = TimeSpan.FromSeconds(2),
+                    StagingRoots = new(Path.Combine(_dir.Root, "safe-stage")) }, fileSystem: fs);
+            var running = live.ExecuteAsync(job, receiving, new EndpointExecutionDispatchPreconditions(true, true), ct);
+            var sourcePath = Path.Combine(EndpointJobLayout.Incoming(sending),
+                EndpointJobLayout.EndpointWorkRequestFileName(sourceId.Value));
+            while (!File.Exists(sourcePath) && !running.IsCompleted)
+                await Task.Delay(10, ct);
+            if (running.IsCompleted)
+                await running;
+            Assert.True(File.Exists(sourcePath));
+            clock.UtcNow = Now.AddHours(1);
+            await _store.WriteResultAsync(new EndpointWorkResult
+            {
+                OperationId = sourceId, EndpointId = ManagedEndpointRoles.ForSide(plan.SourceSide),
+                Status = EndpointOperationStatus.Succeeded, CompletedAt = clock.UtcNow,
+                Items = [new EndpointWorkResultItem
+                {
+                    ActionId = action.ActionId, RelativePath = item.RelativePath, Status = EndpointOperationStatus.Succeeded
+                }]
+            }, EndpointJobLayout.CompletedEndpointWorkResultPath(sending, sourceId.Value), ct);
+            await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() => running);
+            Assert.False(File.Exists(Path.Combine(EndpointJobLayout.Incoming(receiving),
+                EndpointJobLayout.EndpointWorkRequestFileName(destinationId.Value))));
+            return;
+        }
         // The current staging configuration is unsafe for a new dispatch. It must not
         // prevent read-only observation of work published under the original configuration.
         var executor = new EndpointCoordinatedStagedExecutor(restart ? BuildClient() : client, clock,
@@ -249,6 +363,52 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
+    [Fact]
+    public async Task FailedSourceAfterRestartCannotWaitForAnUnpublishedSibling()
+    {
+        var run = Path.Combine(_dir.Root, "local-run");
+        var source = SourceBatchRequest() with { OperationId = EndpointCopyBatchOperations.SourceFor("run-1") };
+        var destination = DestinationBatchRequest() with { OperationId = EndpointCopyBatchOperations.DestinationFor("run-1") };
+        Directory.CreateDirectory(AegisRoot);
+        var blocked = EndpointJobLayout.Incoming(AegisRoot);
+        await File.WriteAllTextAsync(blocked, "temporarily unavailable");
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
+            BuildClient().DeliverCopyBatchAsync(run, source, destination, CancellationToken.None));
+        File.Delete(blocked);
+        var result = new EndpointWorkResult
+        {
+            OperationId = source.OperationId, EndpointId = EndpointIdentity.Parse("firebird"),
+            Status = EndpointOperationStatus.Failed, CompletedAt = Now
+        };
+        await _store.WriteResultAsync(result, EndpointJobLayout.FailedEndpointWorkFailurePath(FirebirdRoot, source.OperationId.Value));
+        var restarted = BuildClient();
+        var sourceRoute = new JobEndpointOperation(source.OperationId.Value, "firebird");
+        Assert.Equal(EndpointDispatchState.Unknown, await restarted.InspectAsync(run, sourceRoute, CancellationToken.None));
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(source.OperationId.Value);
+        File.Move(Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), name),
+            Path.Combine(FirebirdRoot, EndpointJobLayout.FailedDir, name));
+        Assert.Equal(EndpointDispatchState.Stopped, await restarted.InspectAsync(run,
+            new JobEndpointOperation(source.OperationId.Value, "firebird"), CancellationToken.None));
+        var route = new JobEndpointOperation(destination.OperationId.Value, "aegis");
+        Assert.Equal(EndpointDispatchState.NotPublished, await restarted.InspectAsync(run, route, CancellationToken.None));
+
+        var legacy = Path.Combine(run, "endpoint-dispatch",
+            EndpointJobLayout.EndpointWorkRequestFileName(destination.OperationId.Value));
+        File.Move(legacy + ".prepared", legacy);
+        Assert.Equal(EndpointDispatchState.Unknown, await restarted.InspectAsync(run, route, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task InvalidDispatchEntryIsNotEvidenceThatPublicationNeverStarted()
+    {
+        var run = Path.Combine(_dir.Root, "local-run");
+        var id = EndpointCopyBatchOperations.DestinationFor("run-1");
+        Directory.CreateDirectory(AegisRoot);
+        Directory.CreateDirectory(Path.Combine(run, "endpoint-dispatch", EndpointJobLayout.EndpointWorkRequestFileName(id.Value)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => BuildClient().InspectAsync(run,
+            new JobEndpointOperation(id.Value, "aegis"), CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -266,8 +426,9 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
         await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
             BuildClient().DeliverCopyBatchAsync(runFolder, source, destination, CancellationToken.None));
-        var savedSource = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch", sourceName));
-        var savedDestination = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch", destinationName));
+        var savedSource = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch",
+            blockSource ? sourceName + ".prepared" : sourceName));
+        var savedDestination = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch", destinationName + ".prepared"));
 
         var sourceIncoming = Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), sourceName);
         var sourceWorking = Path.Combine(EndpointJobLayout.Working(FirebirdRoot), sourceName);
@@ -324,8 +485,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -335,7 +496,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(EndpointExecutionStatus.Succeeded, status.Status);
         Assert.Equal("run-1", status.RunId);
         Assert.Equal("act-0001", status.ActionId);
-        Assert.Equal("abc", status.ActualChecksum);
+        Assert.Equal(DigestA, status.ActualChecksum);
         Assert.Equal(123, status.FinalSizeBytes);
     }
 
@@ -385,6 +546,74 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task MalformedProgressCannotEndAnActiveOperation()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        var path = Path.Combine(EndpointJobLayout.Working(FirebirdRoot),
+            EndpointJobLayout.EndpointWorkProgressFileName("op-source"));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, "{}");
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+        Assert.NotNull(status);
+        Assert.False(EndpointExecutionStatusRules.IsTerminal(status.Status));
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InconsistentTerminalResultsCannotReleaseAnObservedWriter(bool both)
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        var result = new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("op-source"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now
+        };
+        if (both)
+            await _store.WriteResultAsync(result, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
+        await _store.WriteResultAsync(both ? result with { Status = EndpointOperationStatus.Failed } : result,
+            EndpointJobLayout.FailedEndpointWorkFailurePath(FirebirdRoot, "op-source"));
+        var status = await client.GetExecutionStatusAsync(result.OperationId);
+        Assert.Equal(EndpointExecutionStatus.ObservationUnavailable, status?.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status?.Failure?.Kind);
+        var cancel = new JobControlIntent("run-1", 1, JobControlMode.Cancel, Now, false);
+        Assert.False(await client.DeliverOperatorControlAsync(cancel, result.OperationId, result.EndpointId, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CancellationWaitsForTerminalRequestMove()
+    {
+        var client = BuildClient();
+        var run = Path.Combine(_dir.Root, "local-run");
+        var source = SourceBatchRequest() with { OperationId = EndpointCopyBatchOperations.SourceFor("run-1") };
+        var destination = DestinationBatchRequest() with { OperationId = EndpointCopyBatchOperations.DestinationFor("run-1") };
+        var ct = TestContext.Current.CancellationToken;
+        await client.DeliverCopyBatchAsync(run, source, destination, ct);
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(source.OperationId.Value);
+        var working = Path.Combine(EndpointJobLayout.Working(FirebirdRoot), name);
+        Directory.CreateDirectory(EndpointJobLayout.Working(FirebirdRoot));
+        File.Move(Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), name), working);
+        var result = new EndpointWorkResult
+        {
+            OperationId = source.OperationId, EndpointId = ManagedEndpointRoles.Left,
+            Status = EndpointOperationStatus.Succeeded, CompletedAt = Now
+        };
+        await _store.WriteResultAsync(result, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, source.OperationId.Value));
+        var cancel = new JobControlIntent("run-1", 1, JobControlMode.Cancel, Now, false);
+        var route = new JobEndpointOperation(source.OperationId.Value, "firebird");
+        Assert.False(await client.DeliverOperatorControlAsync(cancel, result.OperationId, result.EndpointId, ct));
+        Assert.Equal(EndpointDispatchState.Unknown, await client.InspectAsync(run, route, ct));
+        File.Move(working, Path.Combine(FirebirdRoot, EndpointJobLayout.CompletedDir, name));
+        Assert.True(await client.DeliverOperatorControlAsync(cancel, result.OperationId, result.EndpointId, ct));
+        Assert.Equal(EndpointDispatchState.Stopped, await client.InspectAsync(run, route, ct));
+    }
+
+    [Fact]
     public async Task GetExecutionStatusAsync_RejectsResultForDifferentOperation()
     {
         var client = BuildClient();
@@ -395,15 +624,15 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
         var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
 
         Assert.NotNull(status);
-        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.False(EndpointExecutionStatusRules.IsTerminal(status.Status));
         Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
         Assert.Contains("other-operation", status.Failure?.Message);
     }
@@ -419,15 +648,15 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("aegis"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
         var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
 
         Assert.NotNull(status);
-        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.False(EndpointExecutionStatusRules.IsTerminal(status.Status));
         Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
         Assert.Contains("aegis", status.Failure?.Message);
     }
@@ -453,7 +682,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
 
         Assert.NotNull(status);
-        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.False(EndpointExecutionStatusRules.IsTerminal(status.Status));
         Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
     }
 
@@ -545,8 +774,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             EndpointId = EndpointIdentity.Parse("firebird"),
             Status = EndpointOperationStatus.Succeeded,
             CompletedAt = Now,
-            ExpectedChecksum = "abc",
-            ActualChecksum = "abc",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestA,
             FinalSizeBytes = 123
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
 
@@ -572,8 +801,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             CompletedAt = Now,
             FailureKind = EndpointFailureKind.EndpointReturnedError,
             Message = "Endpoint-local hash did not match expected.",
-            ExpectedChecksum = "abc",
-            ActualChecksum = "def",
+            ExpectedChecksum = DigestA,
+            ActualChecksum = DigestB,
             FinalSizeBytes = 123
         }, EndpointJobLayout.FailedEndpointWorkFailurePath(AegisRoot, "op-destination"));
 
@@ -583,7 +812,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Status);
         Assert.Equal("firebird", status.SourceEndpointId.Value);
         Assert.Equal(EndpointFailureKind.EndpointReturnedError, status.Failure?.Kind);
-        Assert.Equal("def", status.ActualChecksum);
+        Assert.Equal(DigestB, status.ActualChecksum);
     }
 
     [Theory]
@@ -617,8 +846,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                     AttemptCount = 0,
                     StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
                     DestinationPath = @"H:\Right\a.bin",
-                    ExpectedChecksum = "abc",
-                    ActualChecksum = "abc",
+                    ExpectedChecksum = DigestA,
+                    ActualChecksum = DigestA,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 123
                 },
@@ -631,8 +860,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                     Message = "Endpoint-local hash did not match expected.",
                     StagedPayloadPath = @"H:\.AegisSyncStaging\b.bin",
                     DestinationPath = @"H:\Right\b.bin",
-                    ExpectedChecksum = "abc",
-                    ActualChecksum = "def",
+                    ExpectedChecksum = DigestA,
+                    ActualChecksum = DigestB,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 123
                 }
@@ -647,7 +876,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.NotNull(status.Items);
         Assert.Equal(EndpointExecutionStatus.Succeeded, status.Items[0].Status);
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Items[1].Status);
-        Assert.Equal("def", status.Items[1].ActualChecksum);
+        Assert.Equal(DigestB, status.Items[1].ActualChecksum);
     }
 
     [Fact]
@@ -741,7 +970,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Null(await client.GetExecutionStatusAsync(request.OperationId));
     }
 
-    private FileEndpointExecutionWorkClient BuildClient(EndpointJobRootMap? map = null, DateTimeOffset? now = null) =>
+    private FileEndpointExecutionWorkClient BuildClient(EndpointJobRootMap? map = null, DateTimeOffset? now = null,
+        IClock? clock = null) =>
         new(
             map ?? EndpointJobRootMap.FromDictionary(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -751,7 +981,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 }),
             _store,
             new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret"),
-            new FakeClock(now ?? Now),
+            clock ?? new FakeClock(now ?? Now),
             OrchestratorIdentity.Parse("orchestrator"));
 
     private static EndpointSourcePushRequest SourceRequest() => new(
@@ -770,7 +1000,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         new EndpointSourcePlanProof(
             123,
             Now.AddMinutes(-1),
-            "abc",
+            DigestA,
             "SHA-256"),
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
@@ -809,7 +1039,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\a.bin",
                 @"H:\Right\a.bin",
                 FinalizationMode.CreateNew,
-                new EndpointSourcePlanProof(123, Now.AddMinutes(-1), "abc", "SHA-256")),
+                new EndpointSourcePlanProof(123, Now.AddMinutes(-1), DigestA, "SHA-256")),
             new EndpointSourceTransferItem(
                 "act-0002",
                 RelativeFilePath.Parse("b.bin"),
@@ -819,7 +1049,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\b.bin",
                 @"H:\Right\b.bin",
                 FinalizationMode.CreateNew,
-                new EndpointSourcePlanProof(456, Now.AddMinutes(-1), "def", "SHA-256"))
+                new EndpointSourcePlanProof(456, Now.AddMinutes(-1), DigestB, "SHA-256"))
         ],
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
@@ -835,10 +1065,101 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         @"H:\.aegissync-staging\file.bin",
         @"H:\Right\file.bin",
         123,
-        "abc",
+        DigestA,
         "SHA-256",
         FinalizationMode.CreateNew,
         ExpectedLastModifiedUtc: Now.AddMinutes(-1));
+
+    public static TheoryData<string, bool, bool, bool> TransferCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, bool, bool, bool>();
+            foreach (var reverse in new[] { false, true })
+            foreach (var fallback in new[] { false, true })
+            {
+                foreach (var variant in new[] { "valid", "deep", "deep-stage", "missing", "stage", "other-source",
+                    "other-operation", "wrong-side", "wrong-stage-view", "wrong-target-view", "short", "wrong-algorithm", "wrong-size" })
+                    cases.Add(variant, variant is "valid" or "deep", reverse, fallback);
+                if (fallback)
+                    cases.Add("wrong-locator", false, reverse, true);
+            }
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TransferCases))]
+    public async Task ReceiverSuccessRequiresBoundProofAcrossPathNamespaces(string variant, bool valid,
+        bool reverse, bool fallback)
+    {
+        var client = BuildClient();
+        var request = DestinationBatchRequest();
+        if (reverse)
+            request = request with { SourceEndpointId = ManagedEndpointRoles.Right, DestinationEndpointId = ManagedEndpointRoles.Left };
+        var root = reverse ? FirebirdRoot : AegisRoot;
+        var source = EndpointCopyBatchOperations.SourceFor(request.RunId);
+        var original = request.Items[0];
+        var proofPath = client.GetSourceProofPath(request.SourceEndpointId, source, original.ActionId);
+        var deep = variant.StartsWith("deep", StringComparison.Ordinal);
+        var sourceView = new EndpointTransferPathView(@"\\server\staging\a.bin", @"\\server\right\a.bin");
+        var item = original with
+        {
+            SourceSide = reverse ? EndpointSide.Right : EndpointSide.Left,
+            DestinationSide = reverse ? EndpointSide.Left : EndpointSide.Right,
+            ExpectedChecksum = deep ? DigestA : null, SourcePathView = sourceView,
+            SourceProofPath = Path.Combine(@"Z:\jobs\working", Path.GetFileName(proofPath))
+        };
+        request = request with { OperationId = EndpointCopyBatchOperations.DestinationFor(request.RunId), Items = [item] };
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(request);
+        if (!deep && variant != "missing")
+        {
+            await _store.WriteSourceProofAsync(new EndpointSourceProof
+            {
+                OperationId = variant == "other-operation" ? request.OperationId : source,
+                RunId = request.RunId, ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+                SourceSide = variant == "wrong-side" ? item.DestinationSide : item.SourceSide,
+                DestinationSide = variant == "wrong-side" ? item.SourceSide : item.DestinationSide,
+                SourceEndpointId = request.SourceEndpointId, DestinationEndpointId = request.DestinationEndpointId,
+                StagedPayloadPath = variant == "wrong-stage-view" ? item.StagedPayloadPath : sourceView.StagedPayloadPath,
+                FinalDestinationPath = variant == "wrong-target-view" ? item.FinalDestinationPath : sourceView.DestinationPath,
+                FinalSizeBytes = item.ExpectedSizeBytes, ExpectedSourceSizeBytes = item.ExpectedSizeBytes,
+                ExpectedSourceLastModifiedUtc = item.ExpectedLastModifiedUtc!.Value, CreatedAt = Now,
+                FinalizationMode = item.FinalizationMode, ChecksumAlgorithm = "SHA-256",
+                Checksum = variant == "other-source" ? DigestB : DigestA
+            }, proofPath);
+        }
+        var row = new EndpointWorkResultItem
+        {
+            ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+            Status = EndpointOperationStatus.Succeeded, AttemptCount = 0,
+            StagedPayloadPath = variant is "stage" or "deep-stage" ? "unapproved" : item.StagedPayloadPath,
+            DestinationPath = item.FinalDestinationPath, FinalSizeBytes = variant == "wrong-size" ? 9 : item.ExpectedSizeBytes,
+            ExpectedChecksum = variant == "short" ? "abc" : DigestA, ActualChecksum = variant == "short" ? "abc" : DigestA,
+            ChecksumAlgorithm = variant == "wrong-algorithm" ? "MD5" : "SHA-256"
+        };
+        if (fallback)
+            await _store.WriteItemStateAsync(new EndpointWorkItemState
+            {
+                OperationId = request.OperationId, EndpointId = request.DestinationEndpointId, RunId = request.RunId,
+                ActionId = item.ActionId, RelativePath = item.RelativePath.Value,
+                SourceSide = item.SourceSide, DestinationSide = item.DestinationSide, Status = EndpointWorkItemStatus.Succeeded,
+                StagedPayloadPath = row.StagedPayloadPath, FinalDestinationPath = row.DestinationPath, FinalSizeBytes = row.FinalSizeBytes,
+                SourceProofPath = variant == "wrong-locator" ? "unapproved" : item.SourceProofPath,
+                ExpectedChecksum = row.ExpectedChecksum, ActualChecksum = row.ActualChecksum,
+                ChecksumAlgorithm = row.ChecksumAlgorithm, UpdatedAt = Now
+            }, EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId));
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId, EndpointId = request.DestinationEndpointId,
+            Status = EndpointOperationStatus.Succeeded, CompletedAt = Now, Items = fallback ? [] : [row]
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(root, request.OperationId.Value));
+
+        var status = await client.GetExecutionStatusAsync(request.OperationId);
+        Assert.NotNull(status);
+        Assert.Equal(valid, status.Status == EndpointExecutionStatus.Succeeded);
+        Assert.Equal(valid, status.Items?.Single().Status == EndpointExecutionStatus.Succeeded);
+    }
 
     private static EndpointDestinationVerifyFinalizeBatchRequest DestinationBatchRequest() => new(
         EndpointOperationId.Parse("op-destination-batch"),
@@ -854,7 +1175,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\a.bin",
                 @"H:\Right\a.bin",
                 123,
-                "abc",
+                DigestA,
                 "SHA-256",
                 FinalizationMode.CreateNew,
                 ExpectedLastModifiedUtc: Now.AddMinutes(-1)),
@@ -866,7 +1187,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 @"H:\.AegisSyncStaging\b.bin",
                 @"H:\Right\b.bin",
                 123,
-                "abc",
+                DigestA,
                 "SHA-256",
                 FinalizationMode.CreateNew,
                 ExpectedLastModifiedUtc: Now.AddMinutes(-1))

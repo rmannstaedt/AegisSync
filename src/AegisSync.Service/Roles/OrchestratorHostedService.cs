@@ -183,7 +183,7 @@ public sealed class OrchestratorHostedService : BackgroundService
                     return false;
                 Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
                 return job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
-                    RecoveryOutcome.SkippedOwnership;
+                    RecoveryOutcome.Unverified or RecoveryOutcome.SkippedOwnership;
             }, ct, _options.Scheduler.ObservationPoll);
     }
 
@@ -232,6 +232,9 @@ public sealed class OrchestratorHostedService : BackgroundService
             RunId = claim.Request.RunId,
             PlanPath = claim.Request.PlanPath,
             SubmittedAt = claim.Request.SubmittedAt,
+            RecoveredClaim = claim.Request.RecoveredClaim,
+            RecoveryHours = claim.Request.RecoveryHours,
+            Waits = claim.Request.Waits,
             SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
             PlanRevision = claim.Request.PlanRevision,
             SafetyAssessmentRevision = claim.Request.SafetyAssessmentRevision,
@@ -246,23 +249,26 @@ public sealed class OrchestratorHostedService : BackgroundService
         try
         {
             var result = await _submissionService.ProcessAsync(request, ct);
+            var waits = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+            while (result.WaitingForFile is { } path)
+            {
+                if (waits.TryAdd(path, DateTimeOffset.UtcNow))
+                    Console.WriteLine($"[orchestrator] {request.RunId} {result.Message}");
+                if (DateTimeOffset.UtcNow - waits[path] >= TimeSpan.FromMinutes(request.Waits.JobRecordMinutes))
+                {
+                    result = result with { Message = $"Admission blocked by a file lock for {request.Waits.JobRecordMinutes} minute(s). {result.Message}" };
+                    break;
+                }
+                await Task.Delay(FileBusyException.RecordInterval, ct);
+                result = await _submissionService.ProcessAsync(request, ct);
+            }
             await using var lease = await _workGate.EnterAsync(ct);
 
-            if (!result.Succeeded)
+            if (result.Disposition == SubmissionClaimDisposition.ArchiveRejected)
             {
-                Console.Error.WriteLine($"[orchestrator] Submit failed: runId={result.RunId} {result.Message}");
-                if (string.IsNullOrWhiteSpace(result.JobFolder))
-                {
-                    var failureFolder = await _submitQueue.FailAsync(
-                        claim,
-                        result.Message ?? "Submit failed before a durable job artifact could be created.",
-                        ct);
-                    Console.Error.WriteLine($"[orchestrator] Moved failed submit claim to failed submissions: {failureFolder}");
-                }
-                else
-                {
-                    _submitQueue.Complete(claim);
-                }
+                var failureFolder = await _submitQueue.FailAsync(
+                    claim, result.Message ?? "No durable job was created.", ct);
+                Console.Error.WriteLine($"[orchestrator] Submission rejected: runId={result.RunId} {result.Message} {failureFolder}");
                 return;
             }
 
@@ -274,7 +280,7 @@ public sealed class OrchestratorHostedService : BackgroundService
             else
             {
                 Console.WriteLine(
-                    $"[orchestrator] Job complete: runId={result.RunId} " +
+                    $"[orchestrator] Job {result.TerminalStatus}: runId={result.RunId} " +
                     $"finalized={result.Summary?.Finalized ?? 0} " +
                     $"failed={result.Summary?.Failed ?? 0} " +
                     $"verif.fail={result.Summary?.VerificationFailed ?? 0}");

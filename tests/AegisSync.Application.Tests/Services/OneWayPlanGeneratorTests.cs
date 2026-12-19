@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Exercises directional comparisons, approval defaults and the evidence required for planned transfers.
 public class OneWayPlanGeneratorTests
 {
     private static readonly DateTimeOffset Now = new(2025, 6, 1, 12, 0, 0, TimeSpan.Zero);

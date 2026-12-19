@@ -171,6 +171,28 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public void VerificationAndEndpointDelaySurviveRefreshWithoutEnablingAnotherRun()
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var job = new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1",
+            EndpointObservation: new(true));
+        var row = new JobDefinitionRowViewModel(summary, null, [new(job)]);
+        Assert.False(row.IsReadyToRun);
+        Assert.Equal("Verifying...", row.StatusText);
+        Assert.Equal(row.StatusText, Assert.Single(row.Runs).StatusText);
+        row.Update(summary, null, [new(job with { EndpointObservation = new(true, "firebird", TimeSpan.FromMinutes(125)) })]);
+        Assert.Contains("FIREBIRD", row.StatusText);
+        Assert.Contains("125 min", row.StatusText);
+        Assert.False(row.IsReadyToRun);
+        row.Update(summary, null, [new(job with { Status = JobStatus.Unverified })]);
+        Assert.Equal("Finished (unverified)", row.StatusText);
+        Assert.Equal(row.StatusText, Assert.Single(row.Runs).StatusText);
+        Assert.True(row.IsReadyToRun);
+        row.Update(summary, null, [new(job with { Status = JobStatus.Completed })]);
+        Assert.Equal("Succeeded", row.StatusText);
+    }
+
+    [Fact]
     public void JobDefinitionRow_ActiveRunStatusIsRunning()
     {
         var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
@@ -326,6 +348,22 @@ public sealed class JobsListViewModelTests
         Assert.Equal(@"C:\Verify\verify-1", row.JobFolder);
         Assert.Equal("photos", row.JobDefinitionName);
         Assert.Equal(row, vm.SelectedRun);
+    }
+
+    [Fact]
+    public async Task FreshJobsViewShowsSuccessfulUnattendedRunAfterDesktopAbsence()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "unattended", Now.AddHours(-160), Now.AddHours(-38), JobStatus.Completed,
+            @"C:\Jobs\unattended", "Photos backup", "photos", JobDefinitionId: "photos"));
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Succeeded, definition.Status);
+        Assert.Equal("Succeeded", definition.StatusText);
+        Assert.Equal("unattended", Assert.Single(definition.Runs).RunId);
     }
 
     [Fact]
@@ -875,17 +913,125 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task EditCopyAndAddKeepSeparateDefinitionsAndRevisionsDuringDelayedLoadsAndSaves()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "a", "Alpha");
+        SeedDefinition(client, "b", "Beta");
+        var endpoints = new[] { new EndpointDefinitionDto("firebird", "LEFT-PC"), new EndpointDefinitionDto("aegis", "RIGHT-PC") };
+        client.ProfilesByName["a"] = client.ProfilesByName["a"] with
+        {
+            Revision = "first", Endpoints = endpoints,
+            FolderPairs = [client.ProfilesByName["a"].FolderPairs[0] with
+                { IsEnabled = false, LeftEndpointId = "firebird", RightEndpointId = "aegis" }]
+        };
+        var jobs = new JobsListViewModel(client);
+        await jobs.RefreshAsync();
+        void Select(string key) => jobs.SelectedDefinition = jobs.JobDefinitions.Single(j => j.Key == key);
+        Select("a");
+        client.GetProfileDelayGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loading = jobs.OpenDefinitionDraftAsync(copy: false);
+        Assert.False(loading.IsCompleted);
+        Select("b");
+        client.GetProfileDelayGate.SetResult();
+        var alpha = Assert.IsType<ProfileEditorViewModel>(await loading);
+        Assert.Equal("Alpha", alpha.ProfileDisplayName);
+        var beta = Assert.IsType<ProfileEditorViewModel>(await jobs.OpenDefinitionDraftAsync(copy: false));
+        var fresh = jobs.CreateDefinitionDraft();
+        Assert.Null(fresh.ProfileName);
+        Assert.Null(fresh.ProfileDisplayName);
+        beta.ProfileDisplayName = "Discard this";
+        fresh.ProfileDisplayName = "Gamma";
+        alpha.ProfileDisplayName = "Renamed";
+        client.SaveDelay = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var saving = alpha.SaveAsync();
+        Assert.False(saving.IsCompleted);
+        alpha.ProfileDisplayName = "Renamed again";
+        client.SaveDelay.SetResult();
+        await saving;
+        Assert.True(alpha.IsDirty);
+        Assert.Equal("Renamed again", alpha.ProfileDisplayName);
+        var written = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("first", written.ExpectedRevision);
+        Assert.Equal("a", written.Name);
+        Assert.Equal("Renamed", written.Profile.Name);
+        Assert.Equal(endpoints, written.Profile.Endpoints);
+        var active = Assert.Single(written.Profile.FolderPairs);
+        Assert.True(active.IsEnabled);
+        Assert.Equal(("firebird", "aegis"), (active.LeftEndpointId, active.RightEndpointId));
+        var revision = client.ProfilesByName["a"].Revision;
+        await alpha.SaveAsync();
+        Assert.False(alpha.IsDirty);
+        Assert.Equal(revision, client.SaveProfileCalls[1].ExpectedRevision);
+        Assert.Equal("Gamma", fresh.ProfileDisplayName);
+        Assert.Equal("Beta", client.ProfilesByName["b"].Name);
+        Assert.DoesNotContain("gamma", client.ProfilesByName.Keys);
+
+        Select("a");
+        var copy = Assert.IsType<ProfileEditorViewModel>(await jobs.OpenDefinitionDraftAsync(copy: true));
+        Assert.Null(copy.ProfileId);
+        await copy.SaveAsync();
+        var copied = client.SaveProfileCalls[^1];
+        Assert.Null(copied.ExpectedRevision);
+        Assert.NotEqual("a", copied.Name);
+        Assert.Equal(endpoints, copied.Profile.Endpoints);
+        Assert.Equal(active, Assert.Single(copied.Profile.FolderPairs));
+        Assert.Equal("Renamed again", client.ProfilesByName["a"].Name);
+
+        Select("b");
+        client.ProfilesByName["b"] = client.ProfilesByName["b"] with { Id = "recreated" };
+        Assert.Null(await jobs.OpenDefinitionDraftAsync(copy: true));
+        client.ProfilesByName.Remove("b");
+        Assert.Null(await jobs.OpenDefinitionDraftAsync(copy: false));
+        Assert.NotNull(jobs.ErrorMessage);
+        Assert.Equal("Renamed again", alpha.ProfileDisplayName);
+        Assert.Equal(3, client.SaveProfileCalls.Count);
+    }
+
+    [Fact]
+    public async Task EarlierLoadOrSaveCannotOverwriteTheActiveInlineDraft()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "a", "Alpha");
+        SeedDefinition(client, "b", "Beta");
+        var editor = new ProfileEditorViewModel(client);
+        client.GetProfileDelayGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var earlier = editor.LoadAsync("a");
+        Assert.False(earlier.IsCompleted);
+        editor.LoadProfile("b", client.ProfilesByName["b"] with { Revision = "original-b" });
+        editor.ProfileDisplayName = "Beta edited";
+        client.GetProfileDelayGate.SetResult();
+        await earlier;
+        Assert.Equal("Beta edited", editor.ProfileDisplayName);
+        Assert.True(editor.IsDirty);
+
+        client.SaveDelay = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = editor.SaveAsync();
+        Assert.False(pending.IsCompleted);
+        var oldPair = Assert.Single(editor.FolderPairs);
+        editor.LoadProfile("a", client.ProfilesByName["a"] with { Revision = "original-a" });
+        oldPair.LeftPath = @"C:\Ignored";
+        Assert.False(editor.IsDirty);
+        editor.ProfileDisplayName = "Alpha edited";
+        client.SaveDelay.SetResult();
+        await pending;
+        Assert.Equal("a", editor.ProfileName);
+        Assert.Equal("Alpha edited", editor.ProfileDisplayName);
+        Assert.True(editor.IsDirty);
+        await editor.SaveAsync();
+        Assert.Equal(["original-b", "original-a"], client.SaveProfileCalls.Select(r => r.ExpectedRevision));
+        Assert.False(editor.IsDirty);
+    }
+
+    [Fact]
     public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsWithOneBlankPair()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
-        var editor = new ProfileEditorViewModel(client);
-        var vm = new JobsListViewModel(client, definitionEditor: editor);
+        var vm = new JobsListViewModel(client);
 
         await vm.RefreshAsync();
-        var prepared = await vm.PrepareEmptyDefinitionForEditingAsync();
-
-        Assert.True(prepared);
+        var editor = vm.CreateDefinitionDraft();
         Assert.Null(editor.ProfileDisplayName);
         var pair = Assert.Single(editor.FolderPairs);
         Assert.Same(pair, editor.SelectedPair);
@@ -903,13 +1049,10 @@ public sealed class JobsListViewModelTests
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
-        var editor = new ProfileEditorViewModel(client);
-        var vm = new JobsListViewModel(client, definitionEditor: editor);
+        var vm = new JobsListViewModel(client);
 
         await vm.RefreshAsync();
-        var prepared = await vm.PrepareSelectedDefinitionCopyForEditingAsync();
-
-        Assert.True(prepared);
+        var editor = Assert.IsType<ProfileEditorViewModel>(await vm.OpenDefinitionDraftAsync(copy: true));
         Assert.Equal("Photos backup copy", editor.ProfileDisplayName);
         Assert.Single(editor.FolderPairs);
         Assert.Empty(client.SaveProfileCalls);
@@ -920,13 +1063,10 @@ public sealed class JobsListViewModelTests
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
-        var editor = new ProfileEditorViewModel(client);
-        var vm = new JobsListViewModel(client, definitionEditor: editor);
+        var vm = new JobsListViewModel(client);
 
         await vm.RefreshAsync();
-        var loaded = await vm.LoadSelectedDefinitionForEditingAsync();
-
-        Assert.True(loaded);
+        var editor = Assert.IsType<ProfileEditorViewModel>(await vm.OpenDefinitionDraftAsync(copy: false));
         Assert.Equal("photos", editor.ProfileName);
         Assert.Equal("Photos backup", editor.ProfileDisplayName);
     }
@@ -1085,8 +1225,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, key, "Sync test");
         client.ProfilesByName[key] = client.ProfilesByName[key] with { Id = "deleted-definition" };
-        var editor = new ProfileEditorViewModel(client);
-        var vm = new JobsListViewModel(client, definitionEditor: editor);
+        var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
         vm.RunRequested += (_, definition) => requested = definition;
 
@@ -1097,7 +1236,7 @@ public sealed class JobsListViewModelTests
         Assert.Contains("Complete the folder-pair edits", vm.CurrentJobActionErrorMessage);
 
         await vm.DeleteSelectedDefinitionAsync();
-        Assert.True(await vm.PrepareEmptyDefinitionForEditingAsync());
+        var editor = vm.CreateDefinitionDraft();
         editor.ProfileDisplayName = "Sync test";
         var first = Assert.Single(editor.FolderPairs);
         first.LeftPath = @"D:\New-A";

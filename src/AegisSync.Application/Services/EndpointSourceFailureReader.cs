@@ -3,11 +3,13 @@ namespace AegisSync.Application;
 // Reads durable source failure evidence so destination work can settle without waiting for a missing proof.
 internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore artifacts)
 {
+    internal bool SourceDeferred { get; private set; }
     private readonly Dictionary<string, BatchFailure?> _batches = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task<EndpointWorkResultItem?> ReadAsync(
         EndpointWorkRequest request, EndpointWorkItem item, CancellationToken cancellationToken)
     {
+        SourceDeferred = false;
         var proofPath = item.SourceProofPath!;
         var proofName = Path.GetFileName(proofPath);
         var suffix = $".{item.ActionId}.endpoint-source-proof.json";
@@ -31,13 +33,14 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             string.Equals(state.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
                 StringComparison.OrdinalIgnoreCase))
         {
+            SourceDeferred = state.LockedSinceUtc is not null;
             if (state.Status == EndpointWorkItemStatus.Cancelled)
                 return Negative(item, EndpointOperationStatus.Cancelled, EndpointFailureKind.Cancelled,
                     state.LastFailureMessage, state.AttemptCount);
             if (state.Status == EndpointWorkItemStatus.Rejected)
                 return Negative(item, EndpointOperationStatus.Rejected, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
-            if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= 3 })
+            if (EndpointItemEvidence.IsSettledFailure(state))
                 return Negative(item, EndpointOperationStatus.Failed, state.LastFailureKind,
                     state.LastFailureMessage, state.AttemptCount);
         }
@@ -62,15 +65,18 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
     private async Task<BatchFailure?> ReadBatchFailureAsync(
         string root, EndpointOperationId operation, EndpointIdentity endpoint, CancellationToken cancellationToken)
     {
-        var failed = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value);
-        var completed = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value);
-        var path = artifacts.ResultExists(failed) ? failed : artifacts.ResultExists(completed) ? completed : null;
-        if (path is null)
+        EndpointWorkResult? result;
+        try
+        {
+            result = await EndpointCessationEvidence.ReadAsync(artifacts, root, operation, endpoint, cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            // Disputed batch evidence cannot decide a row. A later pass may see a valid proof.
             return null;
+        }
 
-        var result = await artifacts.ReadResultAsync(path, cancellationToken);
-        if (result.OperationId != operation || result.EndpointId != endpoint ||
-            result.Status is not (EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected or EndpointOperationStatus.Cancelled))
+        if (result is null || result.Status == EndpointOperationStatus.Succeeded)
             return null;
 
         var rows = (result.Items ?? []).GroupBy(row => row.ActionId, StringComparer.Ordinal)
@@ -90,7 +96,8 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             Message = message ?? "Source work ended without a usable payload.",
             StagedPayloadPath = item.StagedPayloadPath,
             DestinationPath = item.DestinationPath,
-            AttemptCount = status == EndpointOperationStatus.Failed ? Math.Max(3, attempts) : attempts
+            AttemptCount = status == EndpointOperationStatus.Failed && failure != EndpointFailureKind.FileLocked
+                ? Math.Max(EndpointItemEvidence.MaxItemAttempts, attempts) : attempts
         };
 
     // Caches terminal source batch evidence for destination rows awaiting proof.

@@ -218,6 +218,68 @@
                     </Grid>
                 </GroupBox>
 
+                <GroupBox Header="Automatic recovery" Padding="10" Margin="0,0,0,12">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Time allowed per interruption" />
+                            <TextBox x:Name="RecoveryHoursBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.RecoveryHours"
+                                     AutomationProperties.Name="Recovery hours per interruption"
+                                     Text="{Binding RecoveryHours, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="hours" />
+                        </StackPanel>
+                        <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
+                                   Text="Applies to newly approved runs. Enter whole hours, or 0 to disable automatic recovery. The default is 24 hours. Closing the desktop leaves running jobs active." />
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Wait limits" Padding="10" Margin="0,0,0,12">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" ToolTip="Minimum wait for a locked file. The endpoint keeps trying while independent work continues.">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Locked file" />
+                            <TextBox x:Name="FileLockMinutesBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.FileLockMinutes"
+                                     AutomationProperties.Name="Locked file in minutes"
+                                     Text="{Binding FileLockMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="minutes" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" ToolTip="Minimum wait for a locked transfer record. At expiry the endpoint preserves evidence and stops file access for the affected action.">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Transfer proof or rename record" />
+                            <TextBox x:Name="TransferRecordMinutesBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.TransferRecordMinutes"
+                                     AutomationProperties.Name="Transfer proof or rename record in minutes"
+                                     Text="{Binding TransferRecordMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="minutes" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" ToolTip="How long to retry a busy job record. An unavailable record still blocks conflicting work.">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Job record" />
+                            <TextBox x:Name="JobRecordMinutesBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.JobRecordMinutes"
+                                     AutomationProperties.Name="Job record in minutes"
+                                     Text="{Binding JobRecordMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="minutes" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" ToolTip="How long to wait for an endpoint to pick up preparation work.">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Preparation pickup" />
+                            <TextBox x:Name="PreparationPickupMinutesBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.PreparationPickupMinutes"
+                                     AutomationProperties.Name="Preparation pickup in minutes"
+                                     Text="{Binding PreparationPickupMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="minutes" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" ToolTip="When to show how long an endpoint has been silent. This notice does not stop work.">
+                            <TextBlock Width="268" Style="{StaticResource ConfigLabelStyle}" Text="Show stalled endpoint after" />
+                            <TextBox x:Name="StalledEndpointMinutesBox" Style="{StaticResource ConfigTextBoxStyle}"
+                                     AutomationProperties.AutomationId="Configuration.StalledEndpointMinutes"
+                                     AutomationProperties.Name="Show stalled endpoint after in minutes"
+                                     Text="{Binding StalledEndpointMinutes, UpdateSourceTrigger=PropertyChanged}" />
+                            <TextBlock Style="{StaticResource UnitTextStyle}" Text="minutes" />
+                        </StackPanel>
+                        <TextBlock Margin="0,5,0,0" TextWrapping="Wrap"
+                                   Text="Whole minutes for new work. With 0, a wait ends as soon as independent work finishes. A notice set to 0 appears immediately." />
+                    </StackPanel>
+                </GroupBox>
+
                 <GroupBox Header="Notifications" Padding="10">
                     <CheckBox Content="Play completion sounds"
                               IsChecked="{Binding PlayCompletionSounds}"

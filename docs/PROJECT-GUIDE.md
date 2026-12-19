@@ -2,8 +2,8 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-The current application version is **0.98 beta**. Package and assembly metadata are maintained in
-`Directory.Build.props`.
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
+are maintained in `Directory.Build.props`. The available illustrated guides cover 0.98 beta.
 
 The [Community and Professional licenses](../LICENSE) accompany published builds.
 Read both offline under **About AegisSync → View license**. Community covers personal use,
@@ -73,6 +73,8 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 
 The saved job defines which folder pairs are scanned and compared. In Plan review, use the
 action controls to choose which file and folder actions are included in the run.
+Every listed pair participates in fresh preparation, even when an older definition
+marked a pair as disabled. Choose **Skip** in Review to exclude a pair for this run.
 
 The order of folder pairs in a named job and rows in Plan review is for display. AegisSync
 determines the processing order and can run independent work concurrently within storage
@@ -100,8 +102,8 @@ direction change, choose that direction again after the folder pair returns to R
 
 ### Choosing the comparison in Jobs
 
-**Run** uses Fast comparison for all enabled pairs. **Run with deep verify** uses Checksum
-comparison for all enabled pairs. **Refresh** keeps that choice for the current Review.
+**Run** uses Fast comparison and **Run with deep verify** uses Checksum comparison for all
+pairs in the job. **Refresh** keeps that choice for the current Review.
 Both paths verify every transfer with SHA-256 before finalization.
 
 ### Mirroring a folder pair
@@ -119,9 +121,10 @@ recycling is unavailable, that endpoint permanently deletes the approved files. 
 directly. The run report records the outcome for each item. For a recycled file, Windows restores it to
 the holding path shown in the report. Move the restored file from there to its original destination path.
 
-One-way jobs use checksums to prove safe file removal, including in Fast compare. Preparation blocks missing or
+One-way and two-way removals require the reviewed path, size and modification time in both modes.
+A content change that preserves these values can be deleted. One-way preparation blocks missing or
 unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
-on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
+on the same volume, outside the mirrored tree. The endpoint tracks the file by identity through disposal.
 
 ### Synchronising a folder pair
 
@@ -130,9 +133,9 @@ on the same volume, outside the mirrored tree. A destination file that changes a
    Review lists proposed removals, which can occur on either side.
 2. Select **Run** to prepare Review. The first comparison captures both sides and asks for a decision
    on each differing file. Later comparisons propose the changes from either side since the last
-   verified run. Fast compares sizes and modification times when only metadata is available.
-   Matching sizes and content hashes keep a file out of Review in every sync type.
-   After a Fast baseline, **Run with deep verify** starts a fresh comparison. When the two
+   verified run. Fast uses size and modification time only. If just the timestamp differs,
+   Fast shows the file and Deep checks whether the contents match.
+   After a Fast baseline, **Run with deep verify** starts a fresh comparison of same-size files. When the two
    copies differ and the previous contents are unknown, choose a direction in Review.
 3. Select one or more files or folders in Review and click an action icon on a selected row.
    The left and right arrows choose the source side. The double arrow uses the normal two-way
@@ -171,9 +174,9 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
-- One-way Checksum hashes same-size counterparts. Mirror also hashes destination-only files. Two-way
-  Checksum captures hashes for the complete file inventory. Two-way Fast hashes differing files
-  for potential overwrites or removals after comparing their metadata.
+- Checksum hashes only same-path, same-size counterparts. Fast never requests comparison hashes.
+  For absent or differently sized counterparts, compare each side with its
+  recorded size and modification time. Copies without a digest obtain SHA-256 during staging.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
 - Destination buckets wait for source proof/payload and must not finalize from source proof alone.
@@ -182,6 +185,9 @@ directory. A failed or cancelled run keeps the prior verified baseline.
 - Endpoint work must be signed by the trusted orchestrator and match the local endpoint id.
 - Optional restricted-path policy fails closed before endpoint-local I/O.
 - Endpoint/process restart recovery does not count as a row processing failure attempt.
+- File locks defer dependent work locally for the configured minimum (default ten minutes). Once the endpoint
+  has finished other work, expiry permanently bars file access for that operation. See
+  [recovery rules](AegisSync-ResumeRecoveryDesign.md).
 - Real row processing failures retry twice, for three total attempts, before the row is marked
   failed.
 - Failed endpoint work writes durable evidence.
@@ -202,6 +208,7 @@ src/
   AegisSync.Presentation.Wpf/
 
 tests/
+  AegisSync.Architecture.Tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
@@ -222,6 +229,78 @@ tests/
 Domain contains the model. Application owns workflow and policy. Infrastructure implements concrete
 filesystem, hashing, JSON, endpoint-work, report, and HTTP-client details. Presentation owns
 ViewModels and UI state. Service/CLI/WPF hosts wire the system.
+
+## Automated engineering checks
+
+The build-only analyzer in `tools/AegisSync.Architecture` checks production references and selected
+responsibility boundaries. The [acceptance rules](../.agents/standards/automated-review.md) cover
+the SOLID review, baseline and failure policy. Production binaries do not require the analyzer.
+
+Use the .NET 11 SDK, PowerShell 7.4 or newer, Git and an authenticated Codex CLI supporting
+read-only sandboxing, ephemeral sessions, `--ignore-user-config` and structured output. The reviewer
+prefers `codex.exe` and isolates personal model and tool settings. The gate sets the approval policy
+to `never` and on Windows explicitly selects [MXC](https://developers.openai.com/codex/windows/).
+This requires a compatible Windows installation and CLI. To test support without changing user
+settings, run the following at the repository root. Expect the current commit ID and exit code zero.
+
+```powershell
+codex.exe -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :read-only -- git rev-parse HEAD
+```
+
+For a trusted fresh checkout, inspect
+the existing hook configuration and the active hooks directory before enabling the versioned hook.
+Use the second command only if the checkout has no existing hooks to preserve. Otherwise retain
+the current configuration and have the existing pre-commit dispatcher run
+`pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Commit` as its final check.
+Propagate every nonzero exit code.
+
+```powershell
+git config --get core.hooksPath
+git config --local core.hooksPath .githooks
+```
+
+The implementing agent runs these commands before editing and after each meaningful code change.
+
+```powershell
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
+pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
+```
+
+When committing an authorized stage, use the pre-commit gate as its acceptance check.
+Skip the duplicate `-Mode Accept` invocation. Local runs select affected suites, including known
+downstream consumers. Version-only changes check the compiled version metadata across the executable
+projects. Core sync and domain changes, shared configuration, unresolved scope, gate changes, final
+integration and CI require all suites. Use `-FullSuite` for integrated local verification.
+Check `selection.json` for the actual scope. See the [selection rules](../.agents/standards/automated-review.md#local-test-selection).
+
+The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes
+partially staged application changes. The hook checks its executable bit and compares the bootstrap
+scripts to the staged blobs before loading helpers. It checks those same entries and the exported
+script text again in the private snapshot. Working-tree acceptance also matches the loaded script text
+against its private snapshot, without requiring staging. Working-tree checks reject hidden tracked paths
+marked skip-worktree or assume-unchanged. They leave the Git flags intact. The staged gate exports the
+complete proposed index, including those paths. The eight required suites still apply if a project disappears.
+Each invocation gets its own evidence folder under
+`artifacts/architecture/runs`. Inspect the proposal, test results, signals, review and acceptance
+record there. Each review covers the proposed fix and affected behavior. At remediation plan
+closure, review the entire solution. Follow-up reviews check prior blockers,
+corrections and affected behavior using the full current evidence for context. New serious
+regressions still block acceptance. These files include diffs, source and local paths. Keep them private.
+Ordinary test additions alone have a `test-additions.txt` receipt after deterministic checks.
+Changes to existing tests receive focused coverage review. Test infrastructure and gate changes
+always require independent review.
+The independent reviewer reads Git and the complete proposed solution on demand from an isolated
+directory. A private Git database names the parent and proposed tree under `refs/review/` and reads
+existing objects by hash. No temporary commits, branches or refs are added to the developer's repository.
+The short initial request contains instructions only. Content read by the reviewer enters its model
+context and uses Codex allowance. A failed sandbox blocks acceptance. The ten-minute limit
+includes prompt delivery and output. A timeout blocks acceptance and leaves `review.log.timeout.txt`
+beside `review.log`. A failed gate returns a nonzero exit code. The author handles corrections without
+an owner review step.
+
+The Windows [workflow](../.github/workflows/architecture.yml) runs `-Mode CI` on pushes and pull requests.
+It uses no Codex account. It cannot certify a local independent review. Local hooks can be bypassed.
+No remote branch protection or service configuration is implied.
 
 ## Build and tests
 
@@ -492,6 +571,12 @@ for each saved pair.
 - Endpoint preparation now uses folder-pair/root-granular work, endpoint-owned volume scheduling,
   pair-level orchestration, and separate metadata-scan/content-hash progress. Metadata enumeration
   uses a distinct priority lane and does not wait behind same-volume content hashing.
+  By default an endpoint runs up to four workers. Up to 32 additional claimed scan
+  sessions can wait without holding execution slots or volume lanes. All claims
+  still belong to the same launch. A recent checkpoint for a sibling in that launch
+  distinguishes a busy queue from an endpoint that has stopped picking up requests.
+  Repeated observations of an unclaimed execution request use its original signed
+  publication time. A queue notice does not authorize abandoning an active writer.
 - The endpoint-preparation implementation plan has been archived under
   `.agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - The Windows acceptance installer is a candidate for live installation and restart verification.

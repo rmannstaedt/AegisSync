@@ -9,10 +9,10 @@ public sealed class FastComparer
         IEnumerable<ManifestFileEntry> right) =>
         ManifestComparison.CompareEntries(left, right, CompareMode.Fast, ClassifyPair);
 
-    private static DiffKind ClassifyPair(ManifestFileEntry l, ManifestFileEntry r)
-    {
-        var match = ManifestComparison.MatchContentProof(l, r) ??
-            (l.SizeBytes == r.SizeBytes && l.LastModifiedUtc == r.LastModifiedUtc);
-        return match ? DiffKind.Same : DiffKind.Different;
-    }
+    // The caller has already paired the paths. Even a verified transfer digest is irrelevant here.
+    internal static bool MatchesMetadata(ManifestFileEntry left, ManifestFileEntry right) =>
+        left.SizeBytes == right.SizeBytes && left.LastModifiedUtc == right.LastModifiedUtc;
+
+    private static DiffKind ClassifyPair(ManifestFileEntry left, ManifestFileEntry right) =>
+        MatchesMetadata(left, right) ? DiffKind.Same : DiffKind.Different;
 }

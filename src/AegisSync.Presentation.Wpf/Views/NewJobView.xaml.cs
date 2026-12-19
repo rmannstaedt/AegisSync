@@ -21,6 +21,7 @@ public partial class NewJobView : UserControl
     private JobDetailsViewModel? _subscribedRunDetails;
     private NewJobWizardViewModel? _subscribedWizard;
     private CancellationTokenSource? _activePoll;
+    private SyncPlanRowViewModel[] _reviewSelectionBeforeAction = [];
 
     public NewJobView()
     {
@@ -142,14 +143,45 @@ public partial class NewJobView : UserControl
         }
 
         if (_subscribedWizard is not null)
+        {
             _subscribedWizard.PreparationCompleted -= OnPreparationCompleted;
+            _subscribedWizard.PlanReviewStep.ReviewActionRowsChanging -= OnReviewActionRowsChanging;
+            _subscribedWizard.PlanReviewStep.ReviewActionRowsChanged -= OnReviewActionRowsChanged;
+        }
 
+        _reviewSelectionBeforeAction = [];
         _subscribedWizard = wizard;
 
         if (_subscribedWizard is not null)
+        {
             _subscribedWizard.PreparationCompleted += OnPreparationCompleted;
+            _subscribedWizard.PlanReviewStep.ReviewActionRowsChanging += OnReviewActionRowsChanging;
+            _subscribedWizard.PlanReviewStep.ReviewActionRowsChanged += OnReviewActionRowsChanged;
+        }
 
         SubscribeToRunDetails(_subscribedWizard?.RunDetails);
+    }
+
+    private void OnReviewActionRowsChanging(object? sender, EventArgs e) =>
+        _reviewSelectionBeforeAction = PlanReviewGrid.SelectedItems.OfType<SyncPlanRowViewModel>().ToArray();
+
+    private void OnReviewActionRowsChanged(object? sender, EventArgs e)
+    {
+        var previousRows = _reviewSelectionBeforeAction;
+        _reviewSelectionBeforeAction = [];
+        if (previousRows.Length == 0 || sender is not PlanReviewStepViewModel review)
+            return;
+
+        var selectedRows = review.MatchVisibleReviewRows(previousRows);
+        var primary = review.SelectedReviewRow;
+        PlanReviewGrid.UnselectAll();
+        if (primary is not null && selectedRows.Contains(primary))
+            PlanReviewGrid.SelectedItems.Add(primary);
+        foreach (var row in selectedRows)
+        {
+            if (!ReferenceEquals(row, primary))
+                PlanReviewGrid.SelectedItems.Add(row);
+        }
     }
 
     private void SubscribeToRunDetails(JobDetailsViewModel? runDetails)

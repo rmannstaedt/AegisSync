@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace AegisSync.Application;
 
 // Rebuilds compact progress from bounded journal pages outside interactive status requests.
-public sealed class JobProgressRepairQueue(IJobStore store, ILogger<JobProgressRepairQueue> logger)
+public sealed class JobProgressRepairQueue(IJobRunStore store, ILogger<JobProgressRepairQueue> logger)
 {
     private readonly Channel<string> _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(64)
     {
@@ -35,16 +35,17 @@ public sealed class JobProgressRepairQueue(IJobStore store, ILogger<JobProgressR
         {
             try
             {
-                if (await store.ReadProgressAsync(runId, cancellationToken) is not null)
-                    continue;
-
                 await using var writer = await store.TryAcquireRunWriterAsync(runId, cancellationToken);
-                if (writer is null || await store.ReadProgressAsync(runId, cancellationToken) is not null)
+                if (writer is null)
+                    continue;
+                var metadata = await store.ReadMetadataAsync(runId, cancellationToken);
+                var current = await store.ReadProgressAsync(runId, cancellationToken);
+                if (current?.Matches(metadata) == true)
                     continue;
 
                 var job = await store.LoadJobAsync(runId, cancellationToken);
                 if (job.EventLog is ProgressTrackingActionEventLog progress)
-                    await progress.RebuildAsync(cancellationToken);
+                    await progress.RebuildAsync(job.Metadata, cancellationToken);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                                        or System.Text.Json.JsonException or NotSupportedException)

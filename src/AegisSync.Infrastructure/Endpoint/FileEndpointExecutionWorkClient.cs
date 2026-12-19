@@ -1,10 +1,11 @@
 namespace AegisSync.Infrastructure;
 
 // Publishes signed execution batches and reads endpoint evidence through the work spools.
-public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient, IJobOperationCache
+public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient,
+    IEndpointDispatchLifetime, IEndpointDispatchReader
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
-    private readonly JsonEndpointWorkArtifactStore _artifactStore;
+    private readonly IEndpointWorkArtifactStore _artifactStore;
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
     private readonly OrchestratorIdentity _orchestratorId;
@@ -13,7 +14,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
     public FileEndpointExecutionWorkClient(
         EndpointJobRootMap endpointJobRoots,
-        JsonEndpointWorkArtifactStore artifactStore,
+        IEndpointWorkArtifactStore artifactStore,
         IEndpointWorkTrustService trustService,
         IClock clock,
         OrchestratorIdentity orchestratorId,
@@ -32,6 +33,28 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         foreach (var entry in _operations)
             if (entry.Value.RunId == runId)
                 _operations.TryRemove(entry);
+    }
+
+    public async Task<EndpointDispatchState> InspectAsync(string folder, JobEndpointOperation route, CancellationToken ct)
+    {
+        var id = EndpointOperationId.Parse(route.OperationId);
+        var endpoint = EndpointIdentity.Parse(route.EndpointId);
+        var root = _endpointJobRoots.GetRequired(endpoint);
+        if (_availability?.CanAccess(root) == false)
+            return EndpointDispatchState.Unknown;
+
+        var attempted = ControlEntryExists(DispatchPath(folder, id)) || _operations.ContainsKey(id);
+        if (!attempted && !EndpointWorkArtifactExists(root, id))
+        {
+            // A missing/disconnected share is not proof of an empty spool.
+            return Directory.Exists(root) ? EndpointDispatchState.NotPublished : EndpointDispatchState.Unknown;
+        }
+
+        if (await EndpointCessationEvidence.ReadAsync(_artifactStore, root, id, endpoint, ct, cessationOnly: true) is null)
+            return EndpointDispatchState.Unknown;
+        if (RequestOutstanding(root, id) || _availability?.CanAccess(root) == false || !Directory.Exists(root))
+            return EndpointDispatchState.Unknown;
+        return EndpointDispatchState.Stopped;
     }
 
     public async Task<bool> TryResumeMirrorObservationAsync(string jobFolder, EndpointMirrorBatchRequest request,
@@ -66,7 +89,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         try
         {
             var sealedWork = await SealBatchAsync(jobFolder, CreateMirrorBatch(request), cancellationToken);
-            await PublishAsync(sealedWork, cancellationToken);
+            await PublishAsync(sealedWork, cancellationToken, jobFolder, request.Publication);
             RegisterBatch(sealedWork);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -86,6 +109,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             DestinationSide = request.ExpectedSyncRoot is null ? null : request.SourceSide.Opposite(),
             OperationId = request.OperationId, RunId = request.RunId, RootPath = request.RootPath,
             OrchestratorId = _orchestratorId, RequestedAt = _clock.UtcNow,
+            RecoveryHours = request.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours,
+            Waits = request.Publication?.Waits ?? WaitLimits.Defaults,
             SourceEndpointId = ManagedEndpointRoles.ForSide(request.SourceSide),
             DestinationEndpointId = ManagedEndpointRoles.ForSide(request.SourceSide.Opposite()),
             EndpointId = ManagedEndpointRoles.ForSide(request.Side),
@@ -173,6 +198,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.SourceEndpointId,
             OperationKind = EndpointOperationKind.SourceTransferBatch,
+            RecoveryHours = request.DispatchPreconditions.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours,
+            Waits = request.DispatchPreconditions.Publication?.Waits ?? WaitLimits.Defaults,
             RunId = request.RunId,
             SourceEndpointId = request.SourceEndpointId,
             DestinationEndpointId = request.DestinationEndpointId,
@@ -275,7 +302,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     {
         var work = CreateDestinationBatch(request);
         await PublishAsync(work, cancellationToken);
-        return RegisterBatch(work, request.Items);
+        return RegisterBatch(work);
     }
 
     private EndpointWorkRequest CreateDestinationBatch(EndpointDestinationVerifyFinalizeBatchRequest request)
@@ -292,6 +319,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.DestinationEndpointId,
             OperationKind = EndpointOperationKind.DestinationVerifyFinalizeBatch,
+            RecoveryHours = request.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours,
+            Waits = request.Publication?.Waits ?? WaitLimits.Defaults,
             RunId = request.RunId,
             SourceEndpointId = request.SourceEndpointId,
             DestinationEndpointId = request.DestinationEndpointId,
@@ -313,7 +342,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 FinalizationMode = item.FinalizationMode,
                 ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
                 ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
-                ExpectedDestinationChecksum = item.ExpectedDestinationChecksum
+                ExpectedDestinationChecksum = item.ExpectedDestinationChecksum,
+                MatchDestinationByMetadata = item.MatchDestinationByMetadata
             }).ToArray()
         };
 
@@ -322,8 +352,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     private static string SchemaFor(ObservedSyncRoot? root) => root is null
         ? EndpointWorkRequest.CurrentSchemaVersion : EndpointWorkRequest.TwoWaySchemaVersion;
 
-    private EndpointOperationSubmission RegisterBatch(
-        EndpointWorkRequest work, IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? destinationItems = null)
+    private EndpointOperationSubmission RegisterBatch(EndpointWorkRequest work)
     {
         _operations[work.OperationId] = new OperationRecord(
             work.OperationId,
@@ -339,7 +368,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             ExpectedChecksumAlgorithm: "SHA-256",
             ExpectedSizeBytes: work.Items!.Sum(item => item.ExpectedSizeBytes ?? 0),
             work.RequestedAt,
-            DestinationItems: destinationItems,
+            Transfer: work.OperationKind is EndpointOperationKind.SourceTransferBatch
+                or EndpointOperationKind.DestinationVerifyFinalizeBatch ? work : null,
             ConfiguredRootActionId: work.ExpectedSyncRoot is null ? null :
                 work.Items!.FirstOrDefault(item => item.RelativePath == ".")?.ActionId);
 
@@ -374,6 +404,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             RunId = intent.RunId,
             ControlMode = intent.Mode,
             ControlRevision = intent.Revision,
+            Pauses = intent.Pauses.Length == 0 ? null : intent.Pauses,
             RequestedAt = intent.RequestedAt
         });
 
@@ -386,43 +417,49 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             if (current?.Authorization != expected.Authorization)
                 await _artifactStore.WriteRequestAsync(expected, path, cancellationToken);
 
-            var ackPath = EndpointJobLayout.CompletedEndpointWorkResultPath(root, ticket.Value);
-            if (File.Exists(ackPath))
-            {
-                var ack = await _artifactStore.ReadResultAsync(ackPath, cancellationToken);
-                return ack.OperationId == ticket && ack.EndpointId == endpoint && ack.Status == EndpointOperationStatus.Succeeded;
-            }
+            // A cancellation receipt can be visible while the endpoint is still retiring the request.
+            if (intent.Mode == JobControlMode.Cancel && (RequestOutstanding(root, operation) ||
+                _availability?.CanAccess(root) == false || !Directory.Exists(root)))
+                return false;
+            if (await EndpointCessationEvidence.ReadAsync(_artifactStore, root, ticket, endpoint, cancellationToken) is { } ack)
+                return ack.Status == EndpointOperationStatus.Succeeded;
 
-            var terminal = await EndpointArtifactReader.ReadIfPresentAsync(
-                EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value),
-                _artifactStore.ReadResultAsync, cancellationToken)
-                ?? await EndpointArtifactReader.ReadIfPresentAsync(
-                    EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value),
-                    _artifactStore.ReadResultAsync, cancellationToken);
-            if (terminal is not null)
-                return terminal.OperationId == operation && terminal.EndpointId == endpoint &&
-                    terminal.Status is EndpointOperationStatus.Succeeded or EndpointOperationStatus.Failed or
-                        EndpointOperationStatus.Rejected or EndpointOperationStatus.Cancelled;
+            if (await EndpointCessationEvidence.ReadAsync(_artifactStore, root, operation, endpoint, cancellationToken,
+                    cessationOnly: true) is not null)
+                return true;
 
             var workName = EndpointJobLayout.EndpointWorkRequestFileName(operation.Value);
-            // Probe incoming first so a request being claimed is still observed in working.
-            if (intent.Mode == JobControlMode.Cancel && ControlEntryExists(Path.Combine(EndpointJobLayout.Incoming(root), workName)))
-                return false;
             if (ControlEntryExists(Path.Combine(EndpointJobLayout.Working(root), workName)))
                 return intent.Mode == JobControlMode.Resume;
 
             // If publication is still pending, a later claim must honor the durable control before starting.
             return (await _artifactStore.ReadRequestAsync(path, cancellationToken)).Authorization == expected.Authorization;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException || IsInvalidArtifact(ex))
         {
             return false;
         }
     }
 
+    private static bool IsInvalidArtifact(Exception ex) =>
+        ex is InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException or ArgumentException or
+            FormatException or InvalidOperationException or OverflowException or NotSupportedException;
+
+    private static bool RequestOutstanding(string root, EndpointOperationId operation)
+    {
+        var name = EndpointJobLayout.EndpointWorkRequestFileName(operation.Value);
+        return ControlEntryExists(Path.Combine(EndpointJobLayout.Incoming(root), name)) ||
+               ControlEntryExists(Path.Combine(EndpointJobLayout.Working(root), name));
+    }
+
     private static bool ControlEntryExists(string path)
     {
-        try { return (File.GetAttributes(path) & FileAttributes.Directory) == 0; }
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+                throw new InvalidDataException($"Expected an endpoint control file at '{path}', found a directory.");
+            return true;
+        }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
     }
@@ -447,10 +484,10 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             var sealedSource = await SealBatchAsync(jobFolder, expectedSource, cancellationToken);
             var sealedDestination = await SealBatchAsync(jobFolder, expectedDestination, cancellationToken);
 
-            await PublishAsync(sealedSource, cancellationToken);
+            await PublishAsync(sealedSource, cancellationToken, jobFolder, source.DispatchPreconditions.Publication);
             RegisterBatch(sealedSource);
-            await PublishAsync(sealedDestination, cancellationToken);
-            RegisterBatch(sealedDestination, destination.Items);
+            await PublishAsync(sealedDestination, cancellationToken, jobFolder, destination.Publication);
+            RegisterBatch(sealedDestination);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -462,7 +499,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             var destinationSettled = await TrySettleRejectedDispatchAsync(expectedDestination, cancellationToken);
             if (!sourceSettled || !destinationSettled)
                 throw new EndpointWorkStillRunningException("Settling previously published work before failing an invalid dispatch.");
-            throw;
+            throw new EndpointDispatchRejectedException(ex.Message, ex);
         }
     }
 
@@ -492,27 +529,51 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     private async Task<EndpointWorkRequest> SealBatchAsync(
         string jobFolder, EndpointWorkRequest expected, CancellationToken cancellationToken)
     {
-        if (await ReadSealedBatchAsync(jobFolder, expected, cancellationToken) is { } existing)
+        if (await ReadSealedBatchAsync(jobFolder, expected, cancellationToken, includePrepared: true) is { } existing)
             return existing;
 
         var signed = _trustService.Sign(expected.Validate());
-        await _artifactStore.WriteRequestAsync(signed, DispatchPath(jobFolder, expected.OperationId), cancellationToken);
+        await _artifactStore.WriteRequestAsync(signed, PreparedPath(jobFolder, expected.OperationId), cancellationToken);
         return signed;
     }
+
+    private static string PreparedPath(string jobFolder, EndpointOperationId operationId) =>
+        DispatchPath(jobFolder, operationId) + ".prepared";
 
     private static string DispatchPath(string jobFolder, EndpointOperationId operationId) =>
         Path.Combine(jobFolder, "endpoint-dispatch", EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
 
-    private async Task<EndpointWorkRequest?> ReadSealedBatchAsync(
-        string jobFolder, EndpointWorkRequest expected, CancellationToken cancellationToken)
+    public async Task<EndpointWorkRequest?> ReadDispatchAsync(JobHandle job, EndpointOperationId operation, CancellationToken ct)
     {
-        EndpointWorkRequest sealedRequest;
-        try
+        var path = DispatchPath(job.JobFolder, operation);
+        if (!ControlEntryExists(path))
+            return null;
+        EndpointWorkRequest request;
+        try { request = await _artifactStore.ReadRequestAsync(path, ct); }
+        catch (Exception ex) when (IsInvalidArtifact(ex))
         {
-            sealedRequest = await _artifactStore.ReadRequestAsync(DispatchPath(jobFolder, expected.OperationId), cancellationToken);
+            throw new InvalidDataException($"The saved dispatch for {operation} is malformed.", ex);
         }
-        catch (FileNotFoundException) { return null; }
-        catch (DirectoryNotFoundException) { return null; }
+        if (ControlEntryExists(PreparedPath(job.JobFolder, operation)) ||
+            request.RunId != job.RunId || request.OperationId != operation ||
+            request.OrchestratorId != _orchestratorId || request.Authorization is null ||
+            _trustService.Sign(request).Authorization != request.Authorization)
+            throw new InvalidDataException($"The saved dispatch for {operation} is ambiguous or unauthenticated.");
+        return request;
+    }
+
+    private async Task<EndpointWorkRequest?> ReadSealedBatchAsync(
+        string jobFolder, EndpointWorkRequest expected, CancellationToken cancellationToken, bool includePrepared = false)
+    {
+        var attempted = DispatchPath(jobFolder, expected.OperationId);
+        var prepared = PreparedPath(jobFolder, expected.OperationId);
+        var hasAttempt = ControlEntryExists(attempted);
+        var hasPrepared = ControlEntryExists(prepared);
+        if (hasAttempt && hasPrepared)
+            throw new InvalidDataException("Conflicting local dispatch records.");
+        if (!hasAttempt && !(includePrepared && hasPrepared))
+            return null;
+        var sealedRequest = await _artifactStore.ReadRequestAsync(hasAttempt ? attempted : prepared, cancellationToken);
 
         // Recovery can already have credited some rows. The remaining rows must be an
         // exact subset of the originally signed batch.
@@ -549,6 +610,10 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
+        catch (Exception ex) when (IsInvalidArtifact(ex))
+        {
+            return InvalidArtifact(operation, _clock.UtcNow, ex.Message);
+        }
     }
 
     private async Task<EndpointExecutionStatusSnapshot> ReadExecutionStatusAsync(
@@ -559,32 +624,14 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         var root = _endpointJobRoots.GetRequired(operation.TargetEndpointId);
         if (_availability?.CanAccess(root) == false)
             throw new IOException($"Endpoint '{operation.TargetEndpointId}' is unavailable.");
-        var completedPath = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
-        if (await EndpointArtifactReader.ReadIfPresentAsync(
-                completedPath, _artifactStore.ReadResultAsync, cancellationToken) is { } completed)
+        if (await EndpointCessationEvidence.ReadAsync(_artifactStore, root, operationId,
+                operation.TargetEndpointId, cancellationToken) is { } result)
         {
-            if (!MatchesOperation(operation, completed, out var message))
-                return InvalidArtifact(operation, completed.CompletedAt, message);
-            return await IncludeInterruptionAsync(operation, root,
-                MapResult(operation, CheckDestinationResults(operation, completed)), cancellationToken);
-        }
+            if (operation.Transfer is { } transfer)
+                result = await new EndpointTransferResultReader(_artifactStore, _endpointJobRoots, _availability)
+                    .ReadAsync(transfer, result, cancellationToken);
 
-        var failedPath = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value);
-        if (await EndpointArtifactReader.ReadIfPresentAsync(
-                failedPath, _artifactStore.ReadResultAsync, cancellationToken) is { } result)
-        {
-            if (!MatchesOperation(operation, result, out var message))
-                return InvalidArtifact(operation, result.CompletedAt, message);
-
-            if (result is { Status: EndpointOperationStatus.Failed, Items: null or { Count: 0 } }
-                && operation.DestinationItems is { } destinationItems)
-            {
-                var verifiedItems = await ReadVerifiedDestinationItemsAsync(root, operation, destinationItems, cancellationToken);
-                result = result with { Items = verifiedItems };
-            }
-
-            return await IncludeInterruptionAsync(operation, root,
-                MapResult(operation, CheckDestinationResults(operation, result)), cancellationToken);
+            return await IncludeInterruptionAsync(operation, root, MapResult(operation, result), cancellationToken);
         }
 
         var progressPath = Path.Combine(
@@ -611,92 +658,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             return snapshot with { RecoveredInterruptedRequest = true };
 
         return snapshot;
-    }
-
-    private async Task<IReadOnlyList<EndpointWorkResultItem>> ReadVerifiedDestinationItemsAsync(
-        string root,
-        OperationRecord operation,
-        IReadOnlyList<EndpointDestinationVerifyFinalizeItem> destinationItems,
-        CancellationToken cancellationToken)
-    {
-        var verified = new List<EndpointWorkResultItem>();
-        foreach (var item in destinationItems)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var path = EndpointJobLayout.EndpointWorkItemStatePath(root, operation.OperationId.Value, item.ActionId);
-            EndpointWorkItemState? state;
-            try
-            {
-                state = await _artifactStore.TryReadItemStateAsync(path, cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // The batch failure still applies when an individual item record cannot be read.
-                continue;
-            }
-
-            if (state is not { Status: EndpointWorkItemStatus.Succeeded, AttemptCount: >= 0 and < 3 }
-                || !string.Equals(state.StagedPayloadPath, item.StagedPayloadPath, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(state.SourceProofPath, item.SourceProofPath, StringComparison.OrdinalIgnoreCase)
-                || !EndpointCompletionEvidence.MatchesIdentity(
-                    state, operation.OperationId, operation.TargetEndpointId, operation.RunId, item.ActionId,
-                    item.RelativePath.Value, item.SourceSide)
-                || !EndpointCompletionEvidence.MatchesDestination(
-                    item.FinalDestinationPath, item.ExpectedSizeBytes, item.ExpectedChecksum, item.ExpectedChecksumAlgorithm,
-                    state.FinalDestinationPath, state.FinalSizeBytes, state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm))
-            {
-                continue;
-            }
-
-            verified.Add(new EndpointWorkResultItem
-            {
-                ActionId = state.ActionId,
-                RelativePath = state.RelativePath,
-                Status = EndpointOperationStatus.Succeeded,
-                AttemptCount = state.AttemptCount,
-                Message = state.CompletionMessage,
-                StagedPayloadPath = state.StagedPayloadPath,
-                DestinationPath = state.FinalDestinationPath,
-                ExpectedChecksum = state.ExpectedChecksum,
-                ActualChecksum = state.ActualChecksum,
-                ChecksumAlgorithm = state.ChecksumAlgorithm,
-                FinalSizeBytes = state.FinalSizeBytes,
-                VerifiedCopyRoots = state.VerifiedCopyRoots
-            });
-        }
-
-        return verified;
-    }
-
-    private static EndpointWorkResult CheckDestinationResults(OperationRecord operation, EndpointWorkResult result)
-    {
-        if (operation.DestinationItems is not { } expectedItems || result.Items is not { } results)
-            return result;
-
-        var expectedById = expectedItems.ToDictionary(item => item.ActionId, StringComparer.Ordinal);
-        var validated = results.GroupBy(item => item.ActionId, StringComparer.Ordinal)
-            .Where(items => expectedById.ContainsKey(items.Key))
-            .Select(items =>
-            {
-                var item = items.First();
-                var expected = expectedById[item.ActionId];
-                if (items.Count() == 1 && item.RelativePath == expected.RelativePath.Value &&
-                    (item.Status != EndpointOperationStatus.Succeeded ||
-                    item.AttemptCount is >= 0 and < 3 &&
-                    EndpointCompletionEvidence.MatchesDestination(
-                        expected.FinalDestinationPath, expected.ExpectedSizeBytes, expected.ExpectedChecksum, expected.ExpectedChecksumAlgorithm,
-                        item.DestinationPath, item.FinalSizeBytes, item.ExpectedChecksum, item.ActualChecksum, item.ChecksumAlgorithm)))
-                    return item;
-
-                return item with
-                {
-                    RelativePath = expected.RelativePath.Value,
-                    Status = EndpointOperationStatus.Rejected,
-                    FailureKind = EndpointFailureKind.InvalidOrUntrustedResponse,
-                    Message = "Destination evidence did not match the approved work item."
-                };
-            }).ToArray();
-        return result with { Items = validated };
     }
 
     public async Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
@@ -734,7 +695,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 "Endpoint cancellation requested through durable endpoint work."));
     }
 
-    private async Task PublishAsync(EndpointWorkRequest request, CancellationToken cancellationToken)
+    private async Task PublishAsync(EndpointWorkRequest request, CancellationToken cancellationToken,
+        string? jobFolder = null, EndpointPublicationGuard? publication = null)
     {
         // A registered operation was already published or found in the endpoint spool.
         // A temporarily invisible artifact must not cause another publication during follow-up.
@@ -753,6 +715,15 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
         Directory.CreateDirectory(incoming);
         var signed = request.Authorization is null ? _trustService.Sign(request.Validate()) : request.Validate();
+        publication?.RequireOpen();
+        if (jobFolder is not null)
+        {
+            // Both sides are signed before the first send. Only this atomic transition permits
+            // delivery. An older seal at the original name remains a possible writer after a crash.
+            var attempted = DispatchPath(jobFolder, request.OperationId);
+            if (!ControlEntryExists(attempted))
+                File.Move(PreparedPath(jobFolder, request.OperationId), attempted);
+        }
         await _artifactStore.WriteRequestAsync(signed, path, cancellationToken);
     }
 
@@ -760,10 +731,10 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
     {
         var requestFileName = EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value);
         // Follow the direction of claim and settlement so a concurrent move cannot hide the operation.
-        return File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName)) ||
-               File.Exists(Path.Combine(EndpointJobLayout.Working(root), requestFileName)) ||
-               File.Exists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
-               File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value));
+        return ControlEntryExists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName)) ||
+               ControlEntryExists(Path.Combine(EndpointJobLayout.Working(root), requestFileName)) ||
+               ControlEntryExists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
+               ControlEntryExists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value));
     }
 
     private static EndpointExecutionStatusSnapshot Queued(OperationRecord operation) =>
@@ -794,14 +765,12 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                     or EndpointOperationKind.SourceTransferBatch
                 ? EndpointExecutionStatus.SourceProving
                 : EndpointExecutionStatus.DestinationVerifying,
-            EndpointOperationStatus.Failed => EndpointExecutionStatus.Failed,
-            EndpointOperationStatus.Cancelled => EndpointExecutionStatus.Cancelled,
-            EndpointOperationStatus.Rejected => EndpointExecutionStatus.Rejected,
-            _ => EndpointExecutionStatus.Failed
+            // Only a published result can establish cessation, even for cancelled or rejected work.
+            _ => EndpointExecutionStatus.ObservationUnavailable
         };
 
         var items = progress.Items?
-            .Where(item => operation.DestinationItems is null || item.Status != EndpointOperationStatus.Succeeded)
+            .Where(item => operation.Transfer is null || item.Status != EndpointOperationStatus.Succeeded)
             .Select(item => MapResultItem(
                 operation,
                 progress.UpdatedAt,
@@ -856,29 +825,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         return true;
     }
 
-    private static bool MatchesOperation(
-        OperationRecord operation,
-        EndpointWorkResult result,
-        out string message)
-    {
-        if (!string.Equals(result.OperationId.Value, operation.OperationId.Value, StringComparison.Ordinal))
-        {
-            message =
-                $"Endpoint result operation id '{result.OperationId.Value}' does not match expected operation '{operation.OperationId.Value}'.";
-            return false;
-        }
-
-        if (!string.Equals(result.EndpointId.Value, operation.TargetEndpointId.Value, StringComparison.OrdinalIgnoreCase))
-        {
-            message =
-                $"Endpoint result endpoint id '{result.EndpointId.Value}' does not match expected endpoint '{operation.TargetEndpointId.Value}'.";
-            return false;
-        }
-
-        message = "";
-        return true;
-    }
-
     private static EndpointExecutionStatusSnapshot InvalidArtifact(
         OperationRecord operation,
         DateTimeOffset updatedAt,
@@ -889,7 +835,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             operation.DestinationEndpointId,
             operation.RunId,
             operation.ActionId,
-            EndpointExecutionStatus.Failed,
+            EndpointExecutionStatus.ObservationUnavailable,
             operation.CreatedAt,
             updatedAt,
             new EndpointFailureClassification(
@@ -1023,6 +969,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         string? ExpectedChecksumAlgorithm,
         long? ExpectedSizeBytes,
         DateTimeOffset CreatedAt,
-        IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? DestinationItems = null,
+        EndpointWorkRequest? Transfer = null,
         string? ConfiguredRootActionId = null);
 }

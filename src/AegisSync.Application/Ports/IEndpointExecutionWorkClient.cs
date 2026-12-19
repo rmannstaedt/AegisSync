@@ -3,38 +3,18 @@ namespace AegisSync.Application;
 // Delivers approved copy work and observes endpoint execution without granting arbitrary filesystem operations.
 public interface IEndpointExecutionWorkClient
 {
-    // Bind observation to a previously published, signed request without publishing any work.
+    /// <summary>Bind only to the same signed Mirror request. Never publish work during observation.</summary>
     Task<bool> TryResumeMirrorObservationAsync(string jobFolder, EndpointMirrorBatchRequest request,
-        CancellationToken cancellationToken) => Task.FromResult(false);
+        CancellationToken cancellationToken);
 
-    Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("This endpoint client does not support mirror work.");
+    Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request, CancellationToken cancellationToken);
 
-    async Task DeliverCopyBatchAsync(
+    /// <summary>Deliver a verified pair of requests and retain enough evidence for retry after interruption.</summary>
+    Task DeliverCopyBatchAsync(
         string jobFolder, EndpointSourceTransferBatchRequest source,
-        EndpointDestinationVerifyFinalizeBatchRequest destination, CancellationToken cancellationToken)
-    {
-        await SubmitSourceTransferBatchAsync(source, cancellationToken);
-        await SubmitDestinationVerifyFinalizeBatchAsync(destination, cancellationToken);
-    }
+        EndpointDestinationVerifyFinalizeBatchRequest destination, CancellationToken cancellationToken);
 
-    bool NeedsCopyBatchDelivery(string runId) => false;
-
-    Task<EndpointOperationSubmission> SubmitSourcePushAsync(
-        EndpointSourcePushRequest request,
-        CancellationToken cancellationToken = default);
-
-    Task<EndpointOperationSubmission> SubmitSourceTransferBatchAsync(
-        EndpointSourceTransferBatchRequest request,
-        CancellationToken cancellationToken = default);
-
-    Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
-        EndpointDestinationVerifyFinalizeRequest request,
-        CancellationToken cancellationToken = default);
-
-    Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
-        EndpointDestinationVerifyFinalizeBatchRequest request,
-        CancellationToken cancellationToken = default);
+    bool NeedsCopyBatchDelivery(string runId);
 
     string GetSourceProofPath(
         EndpointIdentity sourceEndpointId,
@@ -45,7 +25,4 @@ public interface IEndpointExecutionWorkClient
         EndpointOperationId operationId,
         CancellationToken cancellationToken = default);
 
-    Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
-        EndpointOperationId operationId,
-        CancellationToken cancellationToken = default);
 }

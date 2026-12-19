@@ -6,59 +6,102 @@ public sealed class JobAdmissionException(
     string message,
     string? planPath = null,
     object? findings = null,
-    bool isConflict = false) : Exception(message)
+    bool isConflict = false,
+    Exception? innerException = null) : Exception(message, innerException)
 {
     public string Code { get; } = code;
     public string? PlanPath { get; } = planPath;
     public object? Findings { get; } = findings;
     public bool IsConflict { get; } = isConflict;
+    public string? RejectedAdmission { get; internal set; }
 }
 
 // Checks exact reviewed revisions and commits the queue receipt that authorizes child submissions.
 public sealed class JobAdmissionService(
-    ISyncPlanReader planReader,
+    IAdmissionPlanReader planReader,
     IPlanSafetyGuard safetyGuard,
     DestinationSpaceScheduler destinationSpace,
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     ISetupWorkGate gate,
+    IReservationSource jobs,
     EndpointPathNamespaces? endpointPaths = null,
     IFileSystem? fileSystem = null,
     EndpointCoordinatedStagedExecutorOptions? endpointOptions = null,
     TwoWayReviewService? twoWayReview = null,
     IProfileRepository? profiles = null,
-    WizardWorkspaceOptions? workspace = null)
+    WizardWorkspaceOptions? workspace = null,
+    IRunTimingProvider? recovery = null,
+    ReviewLifetime? reviews = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
+    private readonly AdmissionRecordWait _recordWait = new();
 
-    public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct)
+    // A claim can move from the queue to durable execution during inspection.
+    public async Task<string?> FindIncumbentAsync(CancellationToken ct) =>
+        (await queue.ListAcceptedRunIdsAsync(ct)).FirstOrDefault() ??
+        (await jobs.ReservationProbe.InspectActiveJobsAsync(ct)).FirstOrDefault(j => j.Owner == JobOwner.Orchestrator)?.RunId;
+
+    public bool IsRetryingAdmission(Guid requestId, bool group) =>
+        _recordWait.IsRetrying(new SubmissionIdentity(requestId, group).AdmissionId);
+
+    public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct, ReviewDesktop? desktop = null)
     {
         var plan = new SubmitGroupPlanDto(request.PlanPath, request.FolderPairId, DisplayName: null,
             request.SafetyOverrideApproved, request.JobDefinitionName, request.JobName, request.PlanRevision,
             request.SafetyAssessmentRevision);
-        var receipt = await SubmitPlansAsync([plan], request.RequestId, JobGroupRecord.SingleSubmissionPrefix, ct);
+        var receipt = await SubmitPlansAsync([plan], new(request.RequestId, false), desktop, ct);
         return receipt.Children.Single();
     }
 
     // The request identity lets a client recover the committed receipt after losing its response.
-    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct) =>
-        SubmitPlansAsync(request.Plans, request.RequestId, "group-", ct);
+    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct, ReviewDesktop? desktop = null) =>
+        SubmitPlansAsync(request.Plans, new(request.RequestId, true), desktop, ct);
 
     private async Task<SubmitGroupResultDto> SubmitPlansAsync(
-        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix, CancellationToken ct)
+        IReadOnlyList<SubmitGroupPlanDto> items, SubmissionIdentity identity, ReviewDesktop? desktop, CancellationToken ct)
     {
-        if (requestId == Guid.Empty)
+        if (identity.RequestId == Guid.Empty)
             throw new JobAdmissionException("request-id-required", "Submission requires a stable request ID.");
         if (items is not { Count: > 0 } || items.Any(plan => plan is null))
             throw new JobAdmissionException("plans-required", "Submission requires at least one plan.");
 
-        var groupId = $"{admissionPrefix}{requestId:N}";
+        var groupId = identity.AdmissionId;
         var fingerprint = PlanRevision.ComputeGroupAdmission(items);
+        return await _recordWait.ShareAsync(groupId, fingerprint,
+            () => AdmitOnceAsync(items, identity, fingerprint, desktop, ct), ct);
+    }
+
+    private async Task<SubmitGroupResultDto> AdmitOnceAsync(IReadOnlyList<SubmitGroupPlanDto> items,
+        SubmissionIdentity identity, string fingerprint, ReviewDesktop? desktop, CancellationToken ct)
+    {
+        var groupId = identity.AdmissionId;
         var setupRevision = await gate.ReadRevisionAsync(ct);
+        var minutes = (recovery?.GetRunTiming().Waits ?? WaitLimits.Defaults).JobRecordMinutes;
+        try
+        {
+            return await _recordWait.RunAsync(groupId, fingerprint, minutes, reserve =>
+                TrySubmitAsync(items, identity, fingerprint, setupRevision, reserve, desktop, ct), ct);
+        }
+        catch (JobAdmissionException rejection) when (rejection.Code != "request-content-changed")
+        {
+            // A committed receipt always wins. Unknown storage outcomes never release a pending ID.
+            if (await FindMatchingAdmissionAsync(groupId, fingerprint, ct) is { IsCommitted: true } committed)
+                return Receipt(committed.Group);
+            rejection.RejectedAdmission = groupId;
+            throw;
+        }
+    }
+
+    private async Task<SubmitGroupResultDto> TrySubmitAsync(
+        IReadOnlyList<SubmitGroupPlanDto> items, SubmissionIdentity identity, string fingerprint, Guid setupRevision, Action reserve, ReviewDesktop? desktop, CancellationToken ct)
+    {
+        var groupId = identity.AdmissionId;
         var previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
 
+        _recordWait.CheckOwner(groupId, fingerprint);
         var plans = new List<SyncPlan>(items.Count);
         var children = new List<JobGroupChildRecord>(items.Count);
         for (var index = 0; index < items.Count; index++)
@@ -67,9 +110,7 @@ public sealed class JobAdmissionService(
             var assessment = item.SafetyOverrideApproved ? item.SafetyAssessmentRevision : null;
             var plan = await ReadApprovedAsync(item.PlanPath, item.PlanRevision, assessment, ct);
             plans.Add(plan);
-            var runId = admissionPrefix == JobGroupRecord.SingleSubmissionPrefix
-                ? PlanRevision.GroupChildRunId(groupId, index)
-                : GroupedRunId.Create(requestId, index);
+            var runId = identity.ChildRunId(index);
             children.Add(new JobGroupChildRecord(
                 runId, queue.ApprovedPlanPath(runId), item.FolderPairId, item.DisplayName,
                 item.JobDefinitionName, item.JobName, item.PlanRevision!, assessment,
@@ -78,17 +119,35 @@ public sealed class JobAdmissionService(
                 plan.JobDefinitionId));
         }
         CheckStorage(plans);
-        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
+        await RequireCompleteTwoWayReviewAsync(plans, items, preflight: true, ct);
 
         await using var lease = await gate.EnterAsync(ct);
         await RequireSetupRevisionAsync(setupRevision, ct);
         previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
         if (previous is { IsCommitted: true })
             return Receipt(previous.Group);
-        await RequireCompleteTwoWayReviewAsync(plans, items, ct);
-        // Under the profile writer's gate and after checking any committed receipt.
+        // Claim the retry slot before any protected profile read can release this lease.
+        reserve();
+        // A saved Mirror definition can be checked even while a job is active.
         for (var index = 0; index < plans.Count; index++)
             await RequireCurrentMirrorAsync(plans[index], items[index], ct);
+        // An active writer's incomplete results cannot establish that the Review is stale.
+        var incumbent = await FindIncumbentAsync(ct);
+        if (incumbent is not null)
+            throw new JobAdmissionException("job-active",
+                $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
+        await RequireCompleteTwoWayReviewAsync(plans, items, preflight: false, ct);
+        var reviewed = await RequireReviewOwnerAsync(desktop, items, ct);
+        // All pairs share the setting captured at approval. Retrying an existing receipt
+        // must not change its policy when Settings has since been edited.
+        var saved = previous?.Group.Children[0];
+        var (hours, waits) = saved is not null
+            ? (saved.RecoveryHours, saved.Waits)
+            : recovery?.GetRunTiming() ?? (AutomaticRecovery.DefaultHours, WaitLimits.Defaults);
+        AutomaticRecovery.ValidateHours(hours);
+        waits.Validate();
+        for (var index = 0; index < children.Count; index++)
+            children[index] = children[index] with { RecoveryHours = hours, Waits = waits };
         // A staged receipt can outlive an upgrade to performance history attribution.
         if (previous is not null &&
             !previous.Group.Children.Select(IgnoreHistoryKey).SequenceEqual(children.Select(IgnoreHistoryKey)))
@@ -104,6 +163,8 @@ public sealed class JobAdmissionService(
                 PlanPath = child.PlanPath,
                 PlanRevision = child.PlanRevision,
                 SubmittedAt = group.CreatedAt,
+                RecoveryHours = child.RecoveryHours,
+                Waits = child.Waits,
                 SafetyOverrideApproved = child.SafetyAssessmentRevision is not null,
                 SafetyAssessmentRevision = child.SafetyAssessmentRevision,
                 JobDefinitionName = child.JobDefinitionName,
@@ -113,8 +174,26 @@ public sealed class JobAdmissionService(
             }, ct);
         }
 
+        reviews?.BindAdmission(reviewed, groupId);
         await groups.CommitAdmissionAsync(groupId, ct);
         return Receipt(group);
+    }
+
+    private async Task<IReadOnlyList<WizardTaskDto>> RequireReviewOwnerAsync(
+        ReviewDesktop? desktop, IReadOnlyList<SubmitGroupPlanDto> items, CancellationToken ct)
+    {
+        if (reviews is null) return [];
+        try
+        {
+            return await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct,
+                includeEarlierRevisions: true);
+        }
+        catch (WizardTaskStartBlockedException blocked)
+        {
+            // This check precedes staging. AdmitOnceAsync must still reconcile the receipt
+            // before identifying the refused request to the caller.
+            throw new JobAdmissionException(blocked.ErrorCode, blocked.Message, isConflict: true, innerException: blocked);
+        }
     }
 
     private static JobGroupChildRecord IgnoreHistoryKey(JobGroupChildRecord child) =>
@@ -154,9 +233,10 @@ public sealed class JobAdmissionService(
         SyncPlan plan;
         try
         {
-            plan = await planReader.ReadAsync(path, ct);
+            plan = await planReader.ReadForAdmissionAsync(path, ct);
         }
         catch (OperationCanceledException) { throw; }
+        catch (FileBusyException) { throw; }
         catch (Exception ex)
         {
             throw new JobAdmissionException("plan-read-failed", ex.Message, path);
@@ -206,13 +286,14 @@ public sealed class JobAdmissionService(
         {
             profile = await profiles.ReadAsync(Path.Combine(workspace.ProfilesFolder, item.JobDefinitionName + ".profile.json"), ct);
         }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
             throw Changed();
         }
         var pairs = profile.FolderPairs.Where(pair => pair.Id == item.FolderPairId).ToArray();
         if (profile.Id != plan.JobDefinitionId ||
-            pairs is not [{ IsEnabled: true, DeletePolicy: DeletePolicy.Delete } pair] ||
+            pairs is not [{ DeletePolicy: DeletePolicy.Delete } pair] ||
             pair.SyncMode != plan.SyncMode || !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
             !SamePath(pair.LeftPath, plan.LeftRoot) || !SamePath(pair.RightPath, plan.RightRoot))
             throw Changed();
@@ -223,7 +304,7 @@ public sealed class JobAdmissionService(
     }
 
     private async Task RequireCompleteTwoWayReviewAsync(
-        IReadOnlyList<SyncPlan> plans, IReadOnlyList<SubmitGroupPlanDto> items, CancellationToken ct)
+        IReadOnlyList<SyncPlan> plans, IReadOnlyList<SubmitGroupPlanDto> items, bool preflight, CancellationToken ct)
     {
         var reviews = plans.Select((plan, index) => (plan, item: items[index]))
             .Where(item => item.plan.SyncMode == SyncMode.TwoWay).ToArray();
@@ -233,21 +314,27 @@ public sealed class JobAdmissionService(
         try
         {
             foreach (var (plan, item) in reviews)
-                await service.ValidateForAdmissionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+            {
+                if (preflight)
+                    await service.CheckReviewDefinitionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+                else
+                    await service.ValidateForAdmissionAsync(plan, item.JobDefinitionName, item.FolderPairId, ct);
+            }
             foreach (var definition in reviews.GroupBy(entry => entry.item.JobDefinitionName, StringComparer.OrdinalIgnoreCase))
             {
                 var profile = await service.ReadDefinitionAsync(definition.Key, ct);
-                var required = profile.FolderPairs.Where(pair => pair.IsEnabled && pair.SyncMode == SyncMode.TwoWay)
+                var required = profile.FolderPairs.Where(pair => pair.SyncMode == SyncMode.TwoWay)
                     .Select(pair => pair.Id).ToHashSet(StringComparer.Ordinal);
                 if (!required.IsSubsetOf(definition.Select(entry => entry.item.FolderPairId!)))
                     throw new JobAdmissionException("two-way-combined-review-required",
-                        "Submit the reviewed plans for every enabled two-way pair in the saved job.");
+                        "Submit the reviewed plans for every two-way pair in the saved job.");
             }
         }
         catch (WizardEngineValidationException ex)
         {
             throw new JobAdmissionException(ex.ErrorCode, ex.Message);
         }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new JobAdmissionException("two-way-evidence-unavailable", ex.Message);

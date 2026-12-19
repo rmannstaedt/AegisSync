@@ -7,6 +7,43 @@ public sealed class JobExecutionProgressCalculatorTests
     private const long MiB = 1024L * 1024L;
 
     [Fact]
+    public async Task DroppedTerminalCheckpointLeavesJournalAndPreviousSampleIntact()
+    {
+        var job = Job(CopyAction("one", MiB));
+        var store = new DropFinalCheckpoint();
+        var tracked = new JobHandle
+        {
+            RunId = job.RunId, JobFolder = job.JobFolder, Metadata = job.Metadata, Plan = job.Plan,
+            EventLog = new ProgressTrackingActionEventLog(job.EventLog, job.Plan, store)
+        };
+        await AppendFinalizedCopyAsync(tracked, "one", Now, Now.AddSeconds(1), MiB);
+        await tracked.EventLog.FlushAsync(TestContext.Current.CancellationToken);
+        Assert.True(store.Dropped);
+        Assert.Equal(0, store.Last!.Count(ActionState.Finalized));
+        Assert.Equal(1, store.Last.Count(ActionState.CopyingToStaging) + store.Last.Count(ActionState.CopiedToStaging)
+            + store.Last.Count(ActionState.DestinationVerifying));
+        Assert.Equal(ActionState.Finalized, Assert.IsType<FakeActionEventLog>(job.EventLog).Events[^1].ToState);
+    }
+
+    // Keep an independent copy of the previous sample as an atomic file replacement would.
+    private sealed class DropFinalCheckpoint : IJobProgressCheckpointStore
+    {
+        public JobProgressCheckpoint? Last { get; private set; }
+        public bool Dropped { get; private set; }
+        public Task<JobProgressCheckpoint?> ReadAsync(CancellationToken cancellationToken) => Task.FromResult(Last);
+        public Task WriteAsync(JobProgressCheckpoint checkpoint, CancellationToken cancellationToken)
+        {
+            if (checkpoint.Count(ActionState.Finalized) > 0)
+            {
+                Dropped = true;
+                throw new IOException("Final checkpoint unavailable.");
+            }
+            Last = checkpoint with { Counts = [.. checkpoint.Counts] };
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
     public async Task CalculateAsync_NoCopyWork_ReturnsEmptyProgress()
     {
         var job = Job(new SyncAction

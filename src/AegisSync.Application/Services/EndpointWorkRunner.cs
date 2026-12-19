@@ -8,6 +8,10 @@ public interface IEndpointWorkProcessor
         EndpointIdentity endpointId,
         IPathAllowlist allowlist,
         CancellationToken cancellationToken = default);
+
+    Task<ProcessOutcome?> ProcessWithSlotAsync(string endpointJobsFolder, EndpointIdentity endpointId,
+        IPathAllowlist allowlist, Func<TimeSpan, CancellationToken, Task> waitOutsideSlot, CancellationToken ct) =>
+        ProcessOneAsync(endpointJobsFolder, endpointId, allowlist, ct);
 }
 
 // Runs concurrent endpoint work and drains the worker tasks before returning spool ownership.
@@ -37,25 +41,66 @@ public sealed class EndpointWorkRunner
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var stopping = lifetime.Token;
+        // Bound live scan sessions separately from executing work. The endpoint keeps
+        // ownership of the claimed request throughout a parked scan.
+        var maxOutstanding = _maxConcurrentWork + 32;
+        using var slots = new SemaphoreSlim(_maxConcurrentWork, _maxConcurrentWork);
         var active = new List<Task<ProcessOutcome?>>();
+
+        async Task WaitOutsideSlot(TimeSpan delay, CancellationToken token)
+        {
+            slots.Release();
+            try { await Task.Delay(delay, token); }
+            finally
+            {
+                // Reacquire before the scheduler takes the volume lane. Even cancellation
+                // returns with a balanced slot for the worker's finally block.
+                await slots.WaitAsync(CancellationToken.None);
+            }
+        }
+
+        async Task<ProcessOutcome?> ProcessAsync()
+        {
+            try
+            {
+                var outcome = await _endpointWork.ProcessWithSlotAsync(
+                    endpointJobsFolder, endpointId, allowlist, WaitOutsideSlot, stopping);
+                if (outcome is null || outcome.Status == EndpointOperationStatus.Running)
+                {
+                    await Task.Delay(_idlePollInterval, stopping);
+                    return null;
+                }
+                return outcome;
+            }
+            finally { slots.Release(); }
+        }
+
         try
         {
             while (!stopping.IsCancellationRequested)
             {
-                while (active.Count < _maxConcurrentWork && !stopping.IsCancellationRequested)
+                if (active.Count >= maxOutstanding)
+                    await Task.WhenAny(active).WaitAsync(stopping);
+                await slots.WaitAsync(stopping);
+                try
                 {
-                    active.Add(_endpointWork.ProcessOneAsync(endpointJobsFolder, endpointId, allowlist, stopping));
+                    for (var index = active.Count - 1; index >= 0; index--)
+                    {
+                        var task = active[index];
+                        if (!task.IsCompleted)
+                            continue;
+                        active.RemoveAt(index);
+                        if (await task is { } outcome)
+                            OnProcessed?.Invoke(outcome);
+                    }
+                    stopping.ThrowIfCancellationRequested();
                 }
-
-                stopping.ThrowIfCancellationRequested();
-                var completed = await Task.WhenAny(active).WaitAsync(stopping);
-                active.Remove(completed);
-                var outcome = await completed;
-
-                if (outcome is null || outcome.Status == EndpointOperationStatus.Running)
-                    await Task.Delay(_idlePollInterval, stopping);
-                else
-                    OnProcessed?.Invoke(outcome);
+                catch
+                {
+                    slots.Release();
+                    throw;
+                }
+                active.Add(ProcessAsync());
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)

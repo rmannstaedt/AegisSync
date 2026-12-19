@@ -9,5 +9,7 @@ public enum NamedJobStatus
     Paused,
     Cancelled,
     Succeeded,
-    Failed
+    Failed,
+    Verifying,
+    Unverified
 }

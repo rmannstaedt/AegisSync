@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Coordinates revision-bound cleanup preview, exclusion of active work and durable reset outcomes.
 public sealed class SetupDataResetService(
-    IJobStore jobs,
+    IActiveJobInventory jobs,
     IWizardTaskActivity wizardTasks,
     ISetupDataCleaner cleaner,
     ISetupWorkGate gate,

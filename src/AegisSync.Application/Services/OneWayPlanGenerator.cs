@@ -84,13 +84,7 @@ public sealed class OneWayPlanGenerator
         if (left.SizeBytes != right.SizeBytes)
             return ActionReason.SizeDiffers;
 
-        if (!string.IsNullOrWhiteSpace(left.Checksum) &&
-            !string.IsNullOrWhiteSpace(right.Checksum) &&
-            !string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase))
-        {
-            return ActionReason.HashDiffers;
-        }
-
+        // Only a content comparison can report different files with identical metadata.
         return ActionReason.HashDiffers;
     }
 

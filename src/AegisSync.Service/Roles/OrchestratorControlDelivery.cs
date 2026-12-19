@@ -3,7 +3,7 @@ namespace AegisSync.Service.Roles;
 // Delivers durable control intent independently to each reachable endpoint.
 public sealed class OrchestratorControlDelivery(
     DurableJobPauseController control,
-    IJobStore jobs,
+    IJobReader jobs,
     IEndpointOperatorControlClient endpoints,
     ILogger<OrchestratorControlDelivery> logger,
     PreparationControlLedger? preparationControl = null,
@@ -39,7 +39,15 @@ public sealed class OrchestratorControlDelivery(
         if (preparationControl is null || wizardTasks is null)
             return;
 
-        foreach (var task in preparationControl.Pending())
+        IReadOnlyList<PreparationControlTask> pending;
+        try { pending = preparationControl.Pending(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Preparation controls unavailable for {EndpointId}. Retrying delivery.", endpoint.Value);
+            return;
+        }
+
+        foreach (var task in pending)
         {
             try
             {

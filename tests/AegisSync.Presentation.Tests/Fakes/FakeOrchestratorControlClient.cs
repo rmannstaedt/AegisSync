@@ -19,6 +19,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             ["aegis"] = @"C:\Tmp\AegisSync\AegisEndpointJobs"
         });
     public bool ThrowOnHealth { get; set; }
+    public Func<Task<OrchestratorHealth>>? ReadHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];
     public List<JobGroupSummaryDto> JobGroups { get; } = [];
@@ -29,7 +30,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public bool ThrowOnAnyEventRequest { get; set; }
     public HashSet<string> EventRunsThatThrow { get; } = new(StringComparer.Ordinal);
-    public List<(string RunId, int Since)> EventRequests { get; } = [];
+    public List<(string RunId, long Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<(string Id, bool Deep), string> MarkdownReports { get; } = [];
     public List<(string Id, bool Deep)> MarkdownRequests { get; } = [];
@@ -76,7 +77,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         if (ThrowOnHealth) throw new HttpRequestException("unreachable");
-        return Task.FromResult(Health);
+        return ReadHealth?.Invoke() ?? Task.FromResult(Health);
     }
 
     public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
@@ -127,8 +128,39 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ReviewPlans.TryGetValue(runId, out var plans) ? plans : null);
 
+    // Encode the fixture as UTF-8 lines to give observers the same cursor contract as the journal.
+    public static long NextPosition(ActionEventDto row) =>
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row).LongLength + 1;
+
+    public Task<ActionEventPageDto> GetEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        RecordRead(runId, position);
+        var rows = EventsByRun.GetValueOrDefault(runId) ?? [];
+        long cursor = 0;
+        var index = 0;
+        while (cursor < position && index < rows.Count)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            cursor += NextPosition(rows[index++]);
+        }
+        if (cursor != position) return Task.FromResult(new ActionEventPageDto([], 0, false, true));
+        var page = rows.Skip(index).Take(limit).ToArray();
+        return Task.FromResult(new ActionEventPageDto(page, cursor + page.Sum(NextPosition), index + page.Length < rows.Count));
+    }
+
     public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
+    {
+        RecordRead(runId, since);
+
+        if (!EventsByRun.TryGetValue(runId, out var list))
+            return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
+        return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
+    }
+
+    private void RecordRead(string runId, long since)
     {
         EventRequests.Add((runId, since));
         if (ThrowOnAnyEventRequest || EventRunsThatThrow.Contains(runId))
@@ -136,10 +168,6 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
                 "Response status code does not indicate success: 404 (Not Found).",
                 null,
                 HttpStatusCode.NotFound);
-
-        if (!EventsByRun.TryGetValue(runId, out var list))
-            return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
-        return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
     }
 
     public Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -161,10 +189,12 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     }
 
     public bool DropNextSingleReply { get; set; }
+    public Func<SubmissionIdentity, Exception>? RefuseRun { get; set; }
 
     public Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
         Submissions.Add(request);
+        if (RefuseRun is { } reject) throw reject(new(request.RequestId, false));
         if (DropNextSingleReply)
         {
             DropNextSingleReply = false;
@@ -177,6 +207,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
         GroupSubmissions.Add(request);
+        if (RefuseRun is { } reject) throw reject(new(request.RequestId, true));
         if (DropNextGroupReply)
         {
             DropNextGroupReply = false;
@@ -323,16 +354,18 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
     public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
+    public List<PlanApprovalRequestDto> DirectionChangeCalls { get; } = [];
     public Func<PlanResultDto, PlanResultDto>? SavePlanApprovalRevision { get; set; }
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
     public Func<RunPreparationRequestDto, Task<WizardTaskDto>>? StartRunPreparationTaskFactory { get; set; }
     public TaskCompletionSource? RunPreparationTaskStartedSignal { get; set; }
     public bool CancelWizardTaskLeavesTaskCancelling { get; set; }
+    public Exception? CancelWizardFailure { get; set; }
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
-    public TaskCompletionSource? ClearWizardTasksDelayGate { get; set; }
-    public TaskCompletionSource? ClearWizardTasksRequestedSignal { get; set; }
+    private int _profileLists;
+    public TaskCompletionSource? FirstProfileListDelayGate { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
     public Func<string, CancellationToken, Task<WizardTaskDto?>>? GetWizardTaskFactory { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
@@ -467,11 +500,20 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return Task.FromResult(DestinationSpaceCheckResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
     }
 
+    public Task<PlanResultDto> ChangeReviewDirectionsAsync(
+        PlanApprovalRequestDto request, CancellationToken cancellationToken = default) =>
+        ApplyReviewUpdate(request, DirectionChangeCalls, cancellationToken);
+
     public Task<PlanResultDto> SavePlanApprovalsAsync(
         PlanApprovalRequestDto request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ApplyReviewUpdate(request, PlanApprovalCalls, cancellationToken);
+
+    private Task<PlanResultDto> ApplyReviewUpdate(
+        PlanApprovalRequestDto request, List<PlanApprovalRequestDto> calls, CancellationToken cancellationToken)
     {
-        PlanApprovalCalls.Add(request);
+        cancellationToken.ThrowIfCancellationRequested();
+        calls.Add(request);
         if (PlansByPath.TryGetValue(request.PlanPath, out var original))
         {
             var approvals = request.Actions.ToDictionary(a => a.ActionId, a => a.Approval, StringComparer.Ordinal);
@@ -597,6 +639,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
         WizardTaskCancelCalls.Add(taskId);
+        if (CancelWizardFailure is { } failure) throw failure;
         var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
         var existingIsActive = existing?.Status is "Queued" or "Running" or "Cancelling";
         var status = CancelWizardTaskLeavesTaskCancelling && existingIsActive
@@ -632,16 +675,22 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return deleted;
     }
 
-    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    public int DiscardReviewCalls { get; private set; }
+    public Exception? DiscardFailure { get; set; }
+    public Task DiscardReviewAsync(CancellationToken cancellationToken = default)
     {
-        ClearWizardTasksRequestedSignal?.TrySetResult();
-        if (ClearWizardTasksDelayGate is not null)
-            await ClearWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+        DiscardReviewCalls++;
+        return DiscardFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
+    }
+
+    public Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
 
         ClearWizardTaskCalls++;
         var deleted = WizardTasks.Count;
         WizardTasks.Clear();
-        return deleted;
+        return Task.FromResult(deleted);
     }
 
     private static WizardTaskDto CompletedTask(
@@ -668,6 +717,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
     {
         ListProfilesRequestedSignal?.TrySetResult();
+        if (Interlocked.Increment(ref _profileLists) == 1 && FirstProfileListDelayGate is not null)
+            await FirstProfileListDelayGate.Task.WaitAsync(cancellationToken);
         if (ListProfilesDelayGate is not null)
             await ListProfilesDelayGate.Task.WaitAsync(cancellationToken);
 
@@ -683,9 +734,12 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return ProfilesByName.TryGetValue(name, out var p) ? p : null;
     }
 
-    public Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    public TaskCompletionSource? SaveDelay { get; set; }
+    public async Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
     {
         SaveProfileCalls.Add(request);
+        if (SaveDelay is not null)
+            await SaveDelay.Task.WaitAsync(cancellationToken);
         var path = $@"C:\profiles\{request.Name}.profile.json";
         var revision = Guid.NewGuid().ToString("N");
         ProfilesByName[request.Name] = request.Profile with { Revision = revision };
@@ -697,7 +751,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             request.Profile.Name,
             request.Profile.FolderPairs.Count,
             revision));
-        return Task.FromResult(new SaveProfileResultDto(request.Name, path, revision));
+        return new SaveProfileResultDto(request.Name, path, revision);
     }
 
     public Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default)

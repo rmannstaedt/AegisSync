@@ -218,12 +218,12 @@ public partial class FolderPairsStepViewModel : ObservableObject
     {
         ProfileErrorMessage = null;
         JobPairs.Clear();
-        foreach (var pair in pairs.Where(p => p.IsEnabled))
+        foreach (var pair in pairs)
             AddProfilePair(summary, pair);
 
         if (JobPairs.Count > 0)
         {
-            var first = pairs.First(p => p.IsEnabled);
+            var first = pairs[0];
             SelectedProfile = summary;
             SelectedFolderPair = first;
             LeftPath = CleanPathText(first.LeftPath);
@@ -233,7 +233,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
         }
         else
         {
-            SetProfileError($"Job definition '{summary.DisplayName}' has no enabled folder pairs.");
+            SetProfileError($"Job definition '{summary.DisplayName}' has no folder pairs.");
         }
 
         OnPropertyChanged(nameof(IsReady));
@@ -277,7 +277,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
 // Owns presentation state and transitions for the preflight wizard step.
 public partial class PreflightStepViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IPreparationClient _client;
 
     public ObservableCollection<PreflightIssueDto> Issues { get; } = [];
 
@@ -290,7 +290,7 @@ public partial class PreflightStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasRun;
 
-    public PreflightStepViewModel(IOrchestratorControlClient client) => _client = client;
+    public PreflightStepViewModel(IPreparationClient client) => _client = client;
 
     public int ErrorCount => Issues.Count(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase));
     public int WarningCount => Issues.Count(i => string.Equals(i.Severity, "Warning", StringComparison.OrdinalIgnoreCase));
@@ -486,7 +486,7 @@ public partial class CompareStepViewModel : ObservableObject
     private const string StartupStatusText = "Starting endpoint preparation...";
     private const string StartupActivityText = "Waiting for first endpoint progress...";
 
-    private readonly IOrchestratorControlClient _client;
+    private readonly IPreparationClient _client;
     private readonly object _activeTaskGate = new();
     private readonly object _progressUpdateGate = new();
     private readonly HashSet<string> _activeTaskIds = new(StringComparer.Ordinal);
@@ -546,15 +546,23 @@ public partial class CompareStepViewModel : ObservableObject
     [ObservableProperty]
     private RunPreparationResultDto? _preparationResult;
 
-    public CompareStepViewModel(IOrchestratorControlClient client) => _client = client;
+    public CompareStepViewModel(IPreparationClient client) => _client = client;
 
     public bool HasResult => PlanResult is not null;
     public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;
     public bool HasPlannedActions => PlanResult is not null && PlanResult.TotalActions > 0;
     public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
-    public string DisplayStatusText => HasErrorMessage
-        ? "Preparation stopped."
-        : StatusMessage ?? "Waiting for preflight to complete...";
+    public string DisplayStatusText
+    {
+        get
+        {
+            if (HasErrorMessage)
+                return "Preparation stopped.";
+            if (_preparationWait is { } wait)
+                return string.IsNullOrEmpty(StatusMessage) ? wait : wait + Environment.NewLine + StatusMessage;
+            return StatusMessage ?? "Waiting for preflight to complete...";
+        }
+    }
     public string ErrorSummaryText => BuildErrorSummary(ErrorMessage);
     public string PlanStatusText => PlanResult is null
         ? ""
@@ -572,7 +580,7 @@ public partial class CompareStepViewModel : ObservableObject
     public bool ShowLiveProgress => IsRunning && !HasErrorMessage;
     public bool ShowLiveProgressDetails =>
         ShowLiveProgress &&
-        (IsLiveReadStatus(StatusMessage) ||
+        (_preparationWait is not null || IsLiveReadStatus(StatusMessage) ||
          IsLiveProgressIndeterminate && IsLivePreparationStageStatus(StatusMessage));
     public bool HasShownLiveProgressDetails => _hasShownLiveProgressDetails;
 
@@ -581,6 +589,7 @@ public partial class CompareStepViewModel : ObservableObject
         (ActiveTaskCount > 0 || !string.IsNullOrWhiteSpace(_currentRunPreparationTaskId));
 
     private bool _hasShownLiveProgressDetails;
+    private string? _preparationWait;
     private string? _currentRunPreparationTaskId;
 
     public void BeginRunPreparationStartup(string activitySummaryText)
@@ -616,6 +625,8 @@ public partial class CompareStepViewModel : ObservableObject
 
     partial void OnIsRunningChanged(bool value)
     {
+        if (!value)
+            SetPreparationWait(null);
         OnPropertyChanged(nameof(CanCancel));
         OnPropertyChanged(nameof(ShowLiveProgress));
         OnPropertyChanged(nameof(ShowLiveProgressDetails));
@@ -867,6 +878,8 @@ public partial class CompareStepViewModel : ObservableObject
                 : progress.Stage;
         var startedAt = task.StartedAt ?? task.CreatedAt;
         var isActiveTask = task.Status is "Queued" or "Running" or "Cancelling";
+        // A first or zero-byte hash can wait without any counter changing.
+        SetPreparationWait(isActiveTask ? task.PreparationSnapshot?.FileWait : null);
         var forceRender = !isActiveTask;
         var hasVisibleProgress = progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0;
         var rollingBytesPerSecond = RecordProgressSample(progress, startedAt, now);
@@ -1794,6 +1807,12 @@ public partial class CompareStepViewModel : ObservableObject
             : $"{hours:N0} hr {minutes:N0} min";
     }
 
+    private void SetPreparationWait(string? wait)
+    {
+        if (SetProperty(ref _preparationWait, string.IsNullOrEmpty(wait) ? null : wait, nameof(DisplayStatusText)))
+            OnPropertyChanged(nameof(ShowLiveProgressDetails));
+    }
+
     partial void OnStatusMessageChanged(string? value) =>
         NotifyStatusMessageChanged();
 
@@ -1845,7 +1864,11 @@ public partial class CompareStepViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowLiveProgress));
     }
 
-    private long BeginRunPreparationSession() => ++_runPreparationSessionId;
+    private long BeginRunPreparationSession()
+    {
+        SetPreparationWait(null);
+        return ++_runPreparationSessionId;
+    }
 
     private bool IsCurrentRunPreparationSession(long sessionId) =>
         sessionId == _runPreparationSessionId;
@@ -1900,13 +1923,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private bool _isDetailsPaneDismissed;
 
     private JobExecutionProgressDto? _runExecutionProgress;
-    private JobExecutionProgressDto? _displayedRunExecutionProgress;
+    private JobExecutionProgressDto? _lastMeasuredProgress;
+    private JobExecutionProgressDto? DisplayedRunExecutionProgress => _runExecutionProgress ?? _lastMeasuredProgress;
 
     [ObservableProperty]
     private bool _isRunExecutionProgressDetailsExpanded = true;
 
     public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.CreateTypeFilters();
     public ObservableCollection<string> ReasonFilters { get; } = [];
+    public event EventHandler? ReviewActionRowsChanging;
+    public event EventHandler? ReviewActionRowsChanged;
 
     public PlanReviewStepViewModel()
     {
@@ -1929,6 +1955,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public void LoadCombined(IReadOnlyList<SyncPlanReviewSource> sources, bool retainView = false)
     {
         var reason = ReasonFilter;
+        var selectedTarget = retainView ? SelectedReviewRow?.Target : null;
+        if (retainView)
+            ReviewActionRowsChanging?.Invoke(this, EventArgs.Empty);
+
         Review.Load(sources);
         Plan = Review.Plans.Count == 1 ? Review.Plans[0].Plan : null;
         ClearActions();
@@ -1949,10 +1979,21 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        UpdateRunExecutionProgress(current: null, displayed: null);
+        UpdateRunExecutionProgress(null, reset: true);
         _approvalRevision = 0;
         ApplyFilters();
+        if (retainView)
+        {
+            SelectedReviewRow = ReviewRows.FirstOrDefault(row => row.Target == selectedTarget);
+            ReviewActionRowsChanged?.Invoke(this, EventArgs.Empty);
+        }
         NotifyPlanStatsChanged();
+    }
+
+    public IReadOnlyList<SyncPlanRowViewModel> MatchVisibleReviewRows(IEnumerable<SyncPlanRowViewModel> previousRows)
+    {
+        var targets = previousRows.Select(row => row.Target).ToHashSet();
+        return ReviewRows.Where(row => targets.Contains(row.Target)).ToArray();
     }
 
     public void Reset()
@@ -1971,7 +2012,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        UpdateRunExecutionProgress(current: null, displayed: null);
+        UpdateRunExecutionProgress(null, reset: true);
         _approvalRevision = 0;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -2035,15 +2076,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasPreparationWarning => !string.IsNullOrWhiteSpace(PreparationWarningText);
     public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
     public JobExecutionProgressDto? RunExecutionProgress => _runExecutionProgress;
-    public bool HasRunExecutionProgress => _displayedRunExecutionProgress is not null;
-    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(_displayedRunExecutionProgress) ?? 0;
-    public string RunExecutionProgressText => _displayedRunExecutionProgress is { } progress
+    public bool HasRunExecutionProgress => DisplayedRunExecutionProgress is not null;
+    public bool IsRunProgressIndeterminate => RunExecutionProgress?.IsTelemetryUnavailable == true;
+    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(DisplayedRunExecutionProgress) ?? 0;
+    public string RunExecutionProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
-    public string RunExecutionCopyProgressText => _displayedRunExecutionProgress is { } progress
+    public string RunExecutionCopyProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactCopyProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
-    public string RunExecutionVerifyProgressText => _displayedRunExecutionProgress is { } progress
+    public string RunExecutionVerifyProgressText => DisplayedRunExecutionProgress is { } progress
         ? ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress, isLastReported: RunExecutionProgress is null)
         : "";
     public string RunExecutionProgressDetailsGlyph => IsRunExecutionProgressDetailsExpanded ? "v" : ">";
@@ -2190,7 +2232,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
             _suspendActionFilterRefresh = false;
         }
 
+        ReviewActionRowsChanging?.Invoke(this, EventArgs.Empty);
         ApplyFilters();
+        ReviewActionRowsChanged?.Invoke(this, EventArgs.Empty);
         NotifyApprovalsChanged();
     }
 
@@ -2198,7 +2242,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     {
         // A refresh can report the run's status while a child progress checkpoint is unavailable.
         var current = ExecutionProgressDisplayFormatter.HasMeaningfulProgress(progress) ? progress : null;
-        UpdateRunExecutionProgress(current, current ?? _displayedRunExecutionProgress);
+        UpdateRunExecutionProgress(current);
     }
 
     internal IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
@@ -2240,15 +2284,17 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     partial void OnIsCheckingExecutionSafetyChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
 
-    private void UpdateRunExecutionProgress(JobExecutionProgressDto? current, JobExecutionProgressDto? displayed)
+    private void UpdateRunExecutionProgress(JobExecutionProgressDto? current, bool reset = false)
     {
-        if (_runExecutionProgress == current && _displayedRunExecutionProgress == displayed)
+        if (_runExecutionProgress == current && (!reset || _lastMeasuredProgress is null))
             return;
 
         _runExecutionProgress = current;
-        _displayedRunExecutionProgress = displayed;
+        if (reset || current is { IsTelemetryUnavailable: false })
+            _lastMeasuredProgress = current;
         OnPropertyChanged(nameof(RunExecutionProgress));
         OnPropertyChanged(nameof(HasRunExecutionProgress));
+        OnPropertyChanged(nameof(IsRunProgressIndeterminate));
         OnPropertyChanged(nameof(RunExecutionProgressPercent));
         OnPropertyChanged(nameof(RunExecutionProgressText));
         OnPropertyChanged(nameof(RunExecutionCopyProgressText));
@@ -2564,6 +2610,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     private bool _stateProgressBarUnlocked;
     private bool _showStateProgressBar;
     private double _stateProgressPercent;
+    private readonly bool _isFastComparison;
 
     public PlanActionReviewViewModel(PlanActionDto action)
         : this(action, null)
@@ -2572,6 +2619,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
 
     public PlanActionReviewViewModel(PlanActionDto action, SyncPlanActionIdentity? identity)
     {
+        _isFastComparison = identity?.IsFastComparison == true;
         ActionId = action.ActionId;
         RelativePath = action.RelativePath;
         Type = action.Type;
@@ -3020,7 +3068,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 : "Modified time differs");
         }
 
-        if (!string.IsNullOrWhiteSpace(LeftChecksum) &&
+        if (!_isFastComparison && !string.IsNullOrWhiteSpace(LeftChecksum) &&
             !string.IsNullOrWhiteSpace(RightChecksum) &&
             !string.Equals(LeftChecksum, RightChecksum, StringComparison.OrdinalIgnoreCase))
         {

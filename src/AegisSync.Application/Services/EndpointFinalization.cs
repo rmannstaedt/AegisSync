@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Endpoint-local journal for the gap between a verified rename and its published outcome.
 internal sealed class EndpointFinalization(
-    IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts)
+    IFileSystem fileSystem, IHashCalculator hashes, IFinalizationIntentStore artifacts, EndpointPayloadAccess payload)
 {
     private const int IntentVersion = 2;
 
@@ -89,15 +89,20 @@ internal sealed class EndpointFinalization(
         if (verifiedIdentity is null)
             return "The staged file has no verifiable filesystem identity.";
 
+        // A prior intent means we are reconciling an uncertain mutation. Only a
+        // first-time precondition check belongs to the payload attempt budget.
+        var destination = request.DestinationPath!;
         var priorDestinationIdentity = request.FinalizationMode == FinalizationMode.Overwrite
-            ? fileSystem.TryGetFileIdentity(request.DestinationPath!)
+            ? existingIntent is null ? payload.Identity(destination) : fileSystem.TryGetFileIdentity(destination)
             : null;
         if (priorDestinationIdentity == verifiedIdentity ||
             (existingIntent is not null && existingIntent.PriorDestinationIdentity != priorDestinationIdentity) ||
-            !CurrentDestinationMatches(request, priorDestinationIdentity))
+            !(existingIntent is null
+                ? payload.Inspect(destination, () => CurrentDestinationMatches(request, priorDestinationIdentity))
+                : CurrentDestinationMatches(request, priorDestinationIdentity)))
             return "The current destination does not match the approved precondition.";
         if (request.ExpectedDestinationChecksum is { } expectedChecksum &&
-            !await HasChecksumAsync(request.DestinationPath!, expectedChecksum, cancellationToken))
+            !await HasChecksumAsync(destination, expectedChecksum, cancellationToken, precommit: existingIntent is null))
             return "The destination content changed since the approved plan. The file was preserved.";
 
         var intent = CreateIntent(request, actionId, attempt, verifiedIdentity,
@@ -177,9 +182,10 @@ internal sealed class EndpointFinalization(
             (intent.ExpectedDestinationChecksum is not { } hash || await HasChecksumAsync(backup, hash, ct));
     }
 
-    private async Task<bool> HasChecksumAsync(string path, string expected, CancellationToken ct)
+    private async Task<bool> HasChecksumAsync(string path, string expected, CancellationToken ct, bool precommit = false)
     {
-        var outcome = await hashes.ComputeVerifiedPathAsync(path, ct);
+        var outcome = precommit ? await payload.VerifyDestinationAsync(path, ct)
+            : await hashes.ComputeVerifiedPathAsync(path, ct);
         return outcome.Status == FileStatus.Ok && string.Equals(outcome.Hash, expected, StringComparison.OrdinalIgnoreCase);
     }
 

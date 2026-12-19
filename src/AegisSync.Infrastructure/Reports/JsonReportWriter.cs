@@ -24,6 +24,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             terminalStatus = report.TerminalStatus?.ToString(),
             baselineGeneration = report.BaselineGeneration,
             baselineFailure = report.BaselineFailure,
+            unverifiedReason = report.UnverifiedReason,
             syncMode = report.SyncMode.ToString(),
             compareMode = report.CompareMode.ToString(),
             leftRoot = report.LeftRoot,
@@ -77,6 +78,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
+                transferProof = a.TransferProof,
                 verifiedCopyRoots = a.VerifiedCopyRoots is { } roots ? new
                 {
                     left = RootObservation(roots.Left),

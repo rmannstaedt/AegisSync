@@ -4,25 +4,21 @@ namespace AegisSync.Presentation.Tests;
 public sealed class CurrentTopologyControlClientTests
 {
     [Theory]
-    [InlineData(typeof(ServiceStatusViewModel))]
-    [InlineData(typeof(JobsListViewModel))]
-    [InlineData(typeof(JobDetailsViewModel))]
-    [InlineData(typeof(NewJobWizardViewModel))]
-    [InlineData(typeof(WizardTasksViewModel))]
-    [InlineData(typeof(ProfilesViewModel))]
-    [InlineData(typeof(ProfileEditorViewModel))]
-    [InlineData(typeof(ReportsListViewModel))]
-    [InlineData(typeof(SettingsViewModel))]
-    public void ViewModelsDependOnOrchestratorControlClient(Type viewModelType)
+    [InlineData(typeof(ServiceStatusViewModel), typeof(IHealthClient))]
+    [InlineData(typeof(JobsListViewModel), typeof(IJobsClient))]
+    [InlineData(typeof(JobDetailsViewModel), typeof(IJobDetailsClient))]
+    [InlineData(typeof(NewJobWizardViewModel), typeof(IReviewClient))]
+    [InlineData(typeof(WizardTasksViewModel), typeof(ITaskListClient))]
+    [InlineData(typeof(ProfilesViewModel), typeof(IProfileClient))]
+    [InlineData(typeof(ProfileEditorViewModel), typeof(IProfileClient))]
+    [InlineData(typeof(ReportsListViewModel), typeof(IReportsClient))]
+    [InlineData(typeof(SettingsViewModel), typeof(ISettingsClient))]
+    public void ViewModelsUseOnlyTheirOrchestratorRole(Type viewModelType, Type role)
     {
-        var dependsOnOrchestratorControlClient = viewModelType
-            .GetConstructors()
-            .Any(ctor => ctor.GetParameters()
-                .Any(parameter => parameter.ParameterType == typeof(IOrchestratorControlClient)));
-
-        Assert.True(
-            dependsOnOrchestratorControlClient,
-            $"{viewModelType.Name} should depend on IOrchestratorControlClient at the UI control boundary.");
+        Assert.True(role.IsAssignableFrom(typeof(IOrchestratorControlClient)));
+        var parameters = viewModelType.GetConstructors().SelectMany(ctor => ctor.GetParameters()).ToArray();
+        Assert.Contains(parameters, parameter => parameter.ParameterType == role);
+        Assert.DoesNotContain(parameters, parameter => parameter.ParameterType == typeof(IOrchestratorControlClient));
     }
 
     [Fact]

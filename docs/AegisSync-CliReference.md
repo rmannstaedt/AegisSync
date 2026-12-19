@@ -83,6 +83,12 @@ aegissync scan <folder> --out <manifest.jsonl> [--hash]
 | `--out` | yes | Output manifest file path. |
 | `--hash` | no | Compute SHA-256 for each file. |
 
+A complete scan reports the file, byte and error counts and returns `0`, including for an
+empty folder. If any entries could not be read, `scan` writes the diagnostic manifest,
+reports **Scan incomplete** and the counts on standard error, and returns `2`. Inspect the
+error records and rescan before comparing or planning. Both commands refuse a manifest
+that contains errors. Cancelling an unfinished scan follows the normal cancellation path.
+
 ## `inspect-file`
 
 Inspect one file and print metadata plus hash.
@@ -103,7 +109,7 @@ aegissync compare --left <left.jsonl> --right <right.jsonl> --mode <fast|checksu
 | --- | --- | --- |
 | `--left` | yes | Left manifest file. |
 | `--right` | yes | Right manifest file. |
-| `--mode` | yes | `fast` uses size and modified time when the manifests lack comparable SHA-256 evidence. `checksum` requires comparable hashes for same-size files. Matching sizes and hashes establish a match regardless of timestamps. |
+| `--mode` | yes | `fast` uses size and modified time at each relative path, ignoring any manifest hashes. `checksum` requires comparable hashes for same-size files and accepts matching content regardless of timestamps. |
 | `--out` | no | Optional JSON diff output path. |
 
 Both manifests must end with a completion footer whose counts match the records. An incomplete
@@ -112,6 +118,8 @@ manifest or recorded scan error produces exit code `2` and no new diff.
 ## `plan`
 
 Generate a sync plan from two manifests.
+
+When AegisSync reads a plan, it rejects duplicate JSON property names, including those inside individual actions.
 
 ```powershell
 aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|oneway-rl> --compare <fast|checksum> --out <plan.json>
@@ -128,7 +136,8 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|onewa
 `plan` requires complete, error-free manifests and returns exit code `2` if either scan is
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
-Files with matching sizes and comparable hashes require no action.
+Fast requires matching size and modification time at the same path to omit a file.
+Checksum comparison omits files with matching sizes and comparable hashes.
 Use `verify` to check both trees. Manifest-only drafts have no saved folder-pair binding.
 Prepare a saved one-way job through Review to approve destination-only removals.
 
@@ -147,7 +156,8 @@ aegissync profile show --profile <profile.json>
 aegissync profile validate --profile <profile.json>
 ```
 
-`profile new` creates one enabled folder pair when both `--left` and `--right` are supplied.
+`profile new` creates one active folder pair when both `--left` and `--right` are supplied.
+`profile show` treats every listed pair as active, including legacy entries with `isEnabled` set to false.
 
 ## `preflight`
 
@@ -197,7 +207,9 @@ a same-volume retained path for the displaced file until completion is recorded.
 Ctrl+C ends the file operation and publishes a `Cancelled` diagnostic outcome with both final
 reports. Wait for exit code `130`. Staged bytes are scoped to the run. After an abrupt process
 exit, the next valid `execute` using the same diagnostic root settles abandoned records whose writers
-have exited. It recovers an already recorded completion revision and otherwise records cancellation.
+have exited. It republishes a pending revision only when the plan, terminal rows and recorded
+decision still match. Damaged evidence stays on disk and the diagnostic run receives a new
+`Unverified` revision. With no pending completion it records cancellation.
 Review a fresh plan before rerunning interrupted work.
 
 ## `report`
@@ -230,12 +242,20 @@ aegissync submit --plan <plan.json> --orchestrator-url aegissync://localhost:944
 | `--orchestrator-url` | no | Selects the authorized local Orchestrator pipe. |
 | `--request-id` | no | Sets the request GUID for a pipe submission. Reuse it with the same reviewed plan to recover a lost response. |
 
+A pipe submission with a missing, unreadable or mismatched receipt returns `1`. Standard error
+includes the exact `--request-id` to retry with the same plan, even when the CLI generated it.
+A confirmed rejection also returns `1` and explains why the plan needs attention. A timeout
+after sending the request leaves its outcome unknown. Retrying under a new ID can start a
+second job. If another desktop owns the Review, a confirmed refusal leaves that Review
+with its owner. Submit from the owning desktop or close its Review before preparing again.
+
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
 Failed claims are archived under `failed-submissions/<runId>/` in the submit folder. The
 Orchestrator retains the reason under `_groups/.failed-submissions/` in the jobs root so
-clearing the submit queue alone does not erase the Jobs record.
+clearing the submit queue alone does not erase the Jobs record. A job that has already started reports any
+failed actions in its own report. Publishing that report releases the queue claim even for a failed job.
 
 The reviewed plan defines which actions are included. The services determine processing order
 and can run independent work concurrently across storage volumes.
@@ -423,6 +443,11 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | GET | `/setup/data/preview` | Preview owned setup data, optionally filtered by repeated `target` parameters. |
 | DELETE | `/setup/data` | Confirm a current preview for the exact selection with `X-AegisSync-Clear-Revision`. |
 
+Job and group status can include `executionProgress.fileWait` or `isWritingFinalReports`
+while `executionProgress.isTelemetryUnavailable` is true. In that case the numeric transfer
+fields are placeholders. Ignore them and show the notice. With no notice or measurement,
+`executionProgress` can be null. Terminal action counts come from the published completion summary.
+
 Use the `revision` from `GET /profiles/{name}` as `expectedRevision` when saving an existing
 definition. An omitted `expectedRevision` creates a new definition when the name is available.
 The save response includes the resulting revision and definition ID. Recreating a named job gives
@@ -482,4 +507,8 @@ AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
   finalization.
 - Process restart is not a row processing failure attempt. Valid signed claimed work is recovered;
   real row processing failures retry twice, for three total attempts, before a row is failed.
+- Endpoint progress may include `fileWait`. Sharing and byte-range locks defer dependent work
+  for the configured minimum per file (default ten minutes) while independent work continues. An expired action records
+  `FileLocked` without any further access to that file. Incomplete scans block the pair.
+- A busy job record can return HTTP 503 after retries. Its reservations remain protected.
 - Failed endpoint work writes structured failure artifacts and may preserve failed payload evidence.

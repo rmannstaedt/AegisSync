@@ -14,8 +14,8 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    // Missing counts must never deserialize to an idle maintenance snapshot.
-    private static readonly JsonSerializerOptions MaintenanceJson = new(JsonOptions)
+    // Maintenance snapshots and admission receipts must be complete and unambiguous.
+    private static readonly JsonSerializerOptions StrictJson = new(JsonOptions)
     {
         RespectRequiredConstructorParameters = true,
         RespectNullableAnnotations = true,
@@ -24,9 +24,12 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
+    private readonly TimeProvider _time = TimeProvider.System;
+    private static readonly TimeSpan ControlTimeout = FileBusyException.RecordLimit + TimeSpan.FromSeconds(30);
     private readonly Action<string>? _diagnosticsLog;
 
-    public HttpOrchestratorControlClient(string baseAddress, Action<string>? diagnosticsLog = null)
+    public HttpOrchestratorControlClient(string baseAddress, Action<string>? diagnosticsLog = null,
+        TimeProvider? timeProvider = null)
     {
         var address = new Uri(baseAddress.TrimEnd('/') + "/");
         _http = address.Scheme == "aegissync"
@@ -34,6 +37,11 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
                 ? WindowsLocalControlChannel.CreateClient(new Uri(WindowsLocalControlChannel.LocalAddress(baseAddress)).Port)
                 : throw new PlatformNotSupportedException("Local Orchestrator control requires Windows.")
             : new HttpClient { BaseAddress = address };
+        using var process = Process.GetCurrentProcess();
+        _http.DefaultRequestHeaders.Add(ReviewDesktop.Header,
+            $"{process.Id}/{process.StartTime.ToUniversalTime().Ticks}/{Guid.NewGuid():N}");
+        _time = timeProvider ?? TimeProvider.System;
+        _http.Timeout = Timeout.InfiniteTimeSpan;
         _ownsHttp = true;
         _diagnosticsLog = diagnosticsLog;
     }
@@ -62,7 +70,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
     {
         using var response = await GetAsync("maintenance/check", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<MaintenanceCheck>(MaintenanceJson, cancellationToken)
+        return await response.Content.ReadFromJsonAsync<MaintenanceCheck>(StrictJson, cancellationToken)
             ?? throw new InvalidDataException("Missing maintenance check.");
     }
 
@@ -167,23 +175,30 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     private async Task DownloadMarkdownAsync(string path, Stream destination, CancellationToken ct)
     {
-        using var response = await _http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendAsync(request, ct, HttpCompletionOption.ResponseHeadersRead);
         await EnsureSuccessStatusCodeAsync(response, ct);
         await response.Content.CopyToAsync(destination, ct);
     }
 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
-        var response = await PostJsonAsync("jobs/submit", request, cancellationToken);
-        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<SubmitResultDto>(JsonOptions, cancellationToken))!;
+        using var response = await SubmitRequestAsync("jobs/submit", request, request.RequestId, cancellationToken);
+        var identity = new SubmissionIdentity(request.RequestId, false);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken, identity);
+        var receipt = await response.Content.ReadFromJsonAsync<SubmitResultDto>(StrictJson, cancellationToken);
+        identity.RequireReceipt(receipt);
+        return receipt!;
     }
 
     public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
-        var response = await PostJsonAsync("job-groups/submit", request, cancellationToken);
-        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(JsonOptions, cancellationToken))!;
+        using var response = await SubmitRequestAsync("job-groups/submit", request, request.RequestId, cancellationToken);
+        var identity = new SubmissionIdentity(request.RequestId, true);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken, identity);
+        var receipt = await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(StrictJson, cancellationToken);
+        identity.RequireGroupReceipt(receipt, request.Plans.Count);
+        return receipt!;
     }
 
     public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -407,6 +422,12 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return result?.Deleted ?? 0;
     }
 
+    public async Task DiscardReviewAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await DeleteAsync("wizard/review", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+    }
+
     public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
     {
         var response = await DeleteAsync("wizard/tasks", cancellationToken);
@@ -502,14 +523,18 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return await SendAsync(request, cancellationToken);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead, bool admission = false)
     {
         var method = request.Method;
         var path = request.RequestUri;
+        using var limit = _ownsHttp && !admission ? new CancellationTokenSource(ControlTimeout, _time) : null;
+        using var linked = limit is null ? null :
+            CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
         var elapsed = Stopwatch.StartNew();
         try
         {
-            var response = await _http.SendAsync(request, cancellationToken);
+            var response = await _http.SendAsync(request, completion, linked?.Token ?? cancellationToken);
             LogDiagnostic(
                 $"[AegisSync.HTTP] {method.Method} {path} -> {(int)response.StatusCode} in {elapsed.ElapsedMilliseconds} ms");
             return response;
@@ -528,6 +553,64 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         }
     }
 
+    // Each locked record gets its own wait. Keep a single POST outstanding and
+    // renew its transport deadline only on evidence of retries for this request.
+    private async Task<HttpResponseMessage> SubmitRequestAsync<T>(string path, T body, Guid id, CancellationToken ct)
+    {
+        if (!_ownsHttp)
+            return await PostJsonAsync(path, body, ct);
+
+        var settings = await GetConfigurationAsync(ct);
+        var minutes = Math.Max(WaitLimits.Defaults.JobRecordMinutes, settings.Waits.JobRecordMinutes);
+        var interval = TimeSpan.FromMinutes(minutes) + TimeSpan.FromSeconds(30);
+        if (interval.TotalMilliseconds > uint.MaxValue - 1)
+            interval = ControlTimeout;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            { Content = JsonContent.Create(body, options: JsonOptions) };
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var pending = SendAsync(request, attempt.Token, admission: true);
+        try
+        {
+            while (true)
+            {
+                try { return await pending.WaitAsync(interval, _time, ct); }
+                catch (TimeoutException) when (!pending.IsCompleted)
+                {
+                    using var polling = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var check = IsRetryingAsync(path, id, polling.Token);
+                    if (await Task.WhenAny(pending, check) == pending)
+                    {
+                        await polling.CancelAsync();
+                        try { await check; }
+                        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
+                        return await pending;
+                    }
+
+                    if (!await check)
+                    {
+                        if (pending.IsCompleted) return await pending;
+                        throw new TaskCanceledException("The Orchestrator stopped responding during submission.");
+                    }
+                }
+            }
+        }
+        catch
+        {
+            await attempt.CancelAsync();
+            try { (await pending).Dispose(); }
+            catch (Exception) { /* Preserve the original cancellation or transport failure. */ }
+            throw;
+        }
+    }
+
+    private async Task<bool> IsRetryingAsync(string path, Guid id, CancellationToken ct)
+    {
+        using var response = await GetAsync($"{path}/{id:D}/waiting", ct);
+        await EnsureSuccessStatusCodeAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<bool>(JsonOptions, ct);
+    }
+
     private void LogDiagnostic(string message)
     {
         try
@@ -540,7 +623,8 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         }
     }
 
-    private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken,
+        SubmissionIdentity? submission = null)
     {
         if (response.IsSuccessStatusCode)
             return;
@@ -554,7 +638,25 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
             ? $"HTTP {(int)response.StatusCode} ({reason})."
             : $"HTTP {(int)response.StatusCode} ({reason}): {detail}";
 
-        throw new HttpRequestException(message, null, response.StatusCode);
+        var rejection = submission is { } id && response.StatusCode is
+            System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.BadRequest
+            ? ReadRejection(body, id) : null;
+        throw new HttpRequestException(message, rejection, response.StatusCode);
+    }
+
+    private sealed record AdmissionError(string Error, string Detail, string RejectedAdmission);
+
+    private static SubmissionRejection? ReadRejection(string body, SubmissionIdentity identity)
+    {
+        try
+        {
+            var refusal = JsonSerializer.Deserialize<AdmissionError>(body, StrictJson);
+            if (refusal?.RejectedAdmission == identity.AdmissionId && !string.IsNullOrWhiteSpace(refusal.Error) &&
+                !string.IsNullOrWhiteSpace(refusal.Detail) && refusal.Error is not ("request-content-changed" or "submit-write-failed"))
+                return new(identity, refusal.Error, refusal.Detail);
+        }
+        catch (JsonException) { } // Malformed errors leave admission uncertain.
+        return null;
     }
 
     private static string? FormatErrorDetail(string body)
@@ -577,7 +679,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
             if (TryGetString(root, "planPath") is { } planPath)
                 parts.Add($"plan={planPath}");
 
-            if (root.TryGetProperty("findings", out var findings) &&
+            if ((root.TryGetProperty("findings", out var findings) || root.TryGetProperty("issues", out findings)) &&
                 findings.ValueKind == JsonValueKind.Array)
             {
                 foreach (var finding in findings.EnumerateArray())

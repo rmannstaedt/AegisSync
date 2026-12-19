@@ -35,6 +35,7 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
             jobDefinitionId = plan.JobDefinitionId,
             reviewedFolderPairId = plan.ReviewedFolderPairId,
             reviewedDeletePolicy = plan.ReviewedDeletePolicy?.ToString(),
+            metadataOnlyRemovals = plan.MetadataOnlyRemovals,
             twoWayReview = plan.TwoWayReview,
             syncMode = plan.SyncMode.ToString(),
             compareMode = plan.CompareMode.ToString(),

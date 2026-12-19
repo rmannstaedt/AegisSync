@@ -53,7 +53,7 @@ public static class ScanCommand
                 : $"Scanning {folder.FullName} ...");
             var sw = Stopwatch.StartNew();
 
-            await scanService.ScanAsync(
+            var summary = await scanService.ScanAsync(
                 new ScanRequest(
                     RootPath: folder.FullName,
                     OutputPath: outFile.FullName,
@@ -61,7 +61,14 @@ public static class ScanCommand
                 ct);
 
             sw.Stop();
-            Console.WriteLine($"Done. Manifest written to: {outFile.FullName} ({sw.ElapsedMilliseconds} ms)");
+            ct.ThrowIfCancellationRequested();
+            var counts = $"{summary.FileCount} files, {summary.TotalBytes} bytes, {summary.ErrorCount} errors";
+            if (summary.ErrorCount != 0)
+            {
+                Console.Error.WriteLine($"Scan incomplete. {counts}. Diagnostic manifest written to {outFile.FullName}.");
+                return 2;
+            }
+            Console.WriteLine($"Done. {counts}. Manifest written to {outFile.FullName} ({sw.ElapsedMilliseconds} ms).");
             return 0;
         });
 

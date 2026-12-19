@@ -50,13 +50,21 @@ instead of materializing large directory levels before progress can continue.
 
 Long-running scan, hash, transfer, and verification operations should write progress and results incrementally where practical.
 
+A scan waiting on a lock should release its execution slot and storage lane while
+retaining its claim. Measure retry costs with locks at both ends of a large batch.
+On a warm retry, read states and proofs for pending rows only. Include complete
+validation at publication and after losing the in-memory hint. Scan lock journal
+writes should grow with transitions, including publication headers. A poll that
+does not change a scan lock must not rewrite the journal.
+
 ### QR-NET-001 — Avoid network read-back verification
 
 AegisSync shall avoid reading all destination file contents over the network for verification when an endpoint service can hash locally.
 
 ### QR-PERF-001 — Fast compare remains lightweight
 
-Fast compare should rely on metadata and avoid unnecessary content reads.
+Fast preparation, Refresh and Review edits must perform zero file-content reads for comparison.
+The source and receiver still verify every transfer.
 
 ### QR-PERF-002 — Run with deep verify is allowed to be slow
 

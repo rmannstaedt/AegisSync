@@ -4,7 +4,7 @@
 - **Created** 2026-12-14. **Updated** 2026-12-15.
 - **Owner** Franz Ruben Mannstaedt sets deployment requirements. Codex prepares the implementation and verification.
 - **Next stage** Verify install, service lifecycle, and removal on a disposable Windows installation.
-  Use the same 0.98 beta kit on both hosts.
+  Use the same 1.0 RC1 acceptance kit on both hosts. Its illustrated guides are the 0.98 beta edition.
 
 ## Goal and scope
 

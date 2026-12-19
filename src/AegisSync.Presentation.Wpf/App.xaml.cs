@@ -40,6 +40,14 @@ public partial class App : System.Windows.Application
         services.AddSingleton<HttpOrchestratorControlClient>(_ =>
             new HttpOrchestratorControlClient(orchestratorUrl, runtimeLog.Write));
         services.AddSingleton<IOrchestratorControlClient>(sp => sp.GetRequiredService<HttpOrchestratorControlClient>());
+        services.AddSingleton<IHealthClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<IJobsClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<IJobDetailsClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<IReviewClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<ITaskListClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<IProfileClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<IReportsClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
+        services.AddSingleton<ISettingsClient>(sp => sp.GetRequiredService<IOrchestratorControlClient>());
         services.AddSingleton(new UiRuntimeDetails(
             OrchestratorUrl: orchestratorUrl,
             LayoutFilePath: UiLayoutStore.DefaultPath,
@@ -55,14 +63,13 @@ public partial class App : System.Windows.Application
         services.AddSingleton<NewJobWizardViewModel>();
         services.AddSingleton<WizardTasksViewModel>();
         services.AddSingleton<ProfilesViewModel>();
-        services.AddSingleton<ProfileEditorViewModel>();
+        services.AddTransient<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
         services.AddSingleton<SettingsViewModel>();
         services.AddSingleton(sp => new JobsListViewModel(
-            sp.GetRequiredService<IOrchestratorControlClient>(),
+            sp.GetRequiredService<IJobsClient>(),
             sp.GetRequiredService<JobDetailsViewModel>(),
             sp.GetRequiredService<WizardTasksViewModel>(),
-            sp.GetRequiredService<ProfileEditorViewModel>(),
             sp.GetRequiredService<IFolderPicker>(),
             sp.GetRequiredService<IFileOpener>(),
             diagnosticsLog: runtimeLog.Write));

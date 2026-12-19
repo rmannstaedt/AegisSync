@@ -3,7 +3,7 @@ namespace AegisSync.Presentation;
 // Refreshes the wizard task list and submits operator cancellation through the control client.
 public partial class WizardTasksViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly ITaskListClient _client;
 
     public ObservableCollection<WizardTaskRowViewModel> Tasks { get; } = [];
 
@@ -18,7 +18,7 @@ public partial class WizardTasksViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public WizardTasksViewModel(IOrchestratorControlClient client)
+    public WizardTasksViewModel(ITaskListClient client)
     {
         _client = client;
     }

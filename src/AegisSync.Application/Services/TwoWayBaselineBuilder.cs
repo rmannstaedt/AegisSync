@@ -27,23 +27,27 @@ internal static class TwoWayBaselineBuilder
 
             if (action.Type is SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory)
                 continue;
-            var removal = action.Type == SyncActionType.Delete;
-            var hash = removal ? action.ExpectedDestinationChecksum : action.ExpectedChecksum;
-            var algorithm = removal ? action.ExpectedDestinationChecksumAlgorithm : action.ExpectedChecksumAlgorithm;
-            if (!MirrorActions.IsSha256(hash, algorithm) ||
-                !string.Equals(hash, result.ActualChecksum, StringComparison.OrdinalIgnoreCase))
+            if (action.Type == SyncActionType.Delete)
+            {
+                if (!MirrorActions.MatchesRemovalResult(job.Plan, action, result.ActualChecksum, result.MirrorHoldingPath))
+                    throw new InvalidDataException($"Missing or mismatched removal evidence for '{action.RelativePath}'.");
+                continue;
+            }
+            // With no comparison hash, the expected digest comes from the source's staging proof.
+            if (!EndpointCompletionEvidence.MatchesReport(job, action, result))
                 throw new InvalidDataException($"Missing or mismatched checksum proof for '{action.RelativePath}'.");
         }
     }
 
-    public static TwoWaySnapshot Build(TwoWaySnapshot review, SyncPlan plan, string generation, string runId,
+    public static TwoWaySnapshot Build(TwoWaySnapshot review, SyncPlan plan, RunReport report, string generation,
         ObservedSyncRoot leftRoot, ObservedSyncRoot rightRoot, CancellationToken ct)
     {
-        var left = new TwoWayInventory(review.Left, plan.CompareMode);
-        var right = new TwoWayInventory(review.Right, plan.CompareMode);
-        foreach (var action in plan.Actions)
+        var left = new TwoWayInventory(review.Left);
+        var right = new TwoWayInventory(review.Right);
+        for (var index = 0; index < plan.Actions.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
+            var action = plan.Actions[index];
             if (!PlanExecutionAdmission.IsApprovedWrite(action))
                 continue;
             var fromLeft = TwoWayOperations.SourceFor(plan, action) == EndpointSide.Left;
@@ -58,7 +62,10 @@ internal static class TwoWayBaselineBuilder
                         file.LastModifiedUtc != action.ExpectedLastModifiedUtc ||
                         !string.Equals(file.Checksum, action.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException($"The verified copy differs from the reviewed source at '{path}'.");
-                    destination.Files[path] = file;
+                    source.Files[path] = destination.Files[path] = file with
+                    {
+                        Checksum = report.Actions[index].ActualChecksum, ChecksumAlgorithm = "SHA-256"
+                    };
                     break;
                 case SyncActionType.Delete:
                     if (!destination.Files.Remove(path))
@@ -75,7 +82,7 @@ internal static class TwoWayBaselineBuilder
             }
         }
 
-        return new TwoWaySnapshot(review.Metadata with { Id = generation, SettlementRunId = runId },
+        return new TwoWaySnapshot(review.Metadata with { Id = generation, SettlementRunId = report.RunId },
             Project(review.Left, left, leftRoot), Project(review.Right, right, rightRoot));
     }
 

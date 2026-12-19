@@ -31,7 +31,7 @@ public sealed class PreflightService
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
 
-        foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
+        foreach (var pair in profile.FolderPairs)
         {
             // Only the assigned endpoint can distinguish a missing two-way root from unavailable storage.
             if (pair.SyncMode == SyncMode.TwoWay)

@@ -28,7 +28,7 @@ public sealed class DeepVerificationService
             ? Guid.NewGuid().ToString("N")
             : runId;
 
-        foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
+        foreach (var pair in profile.FolderPairs)
         {
             cancellationToken.ThrowIfCancellationRequested();
             pairs.Add(await VerifyPairAsync(pair, cancellationToken, progress));

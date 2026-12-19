@@ -1,7 +1,7 @@
 namespace AegisSync.Infrastructure;
 
 // Collects owned artifact identities for preview and rechecks them before deletion.
-public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
+public sealed class FileSystemSetupDataCleaner(ISubmitPlanReferenceReader? references = null) : ISetupDataCleaner
 {
     public Task<bool> HasValidOwnershipMarkerAsync(
         string path,
@@ -22,6 +22,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         try
         {
             RequirePhysicalPath(target.Path);
+            RequireUnreferencedScratch(target);
             var preview = BuildPreview(target, cancellationToken);
             var snapshot = new Dictionary<string, SetupDataResetEntrySnapshot>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in preview.Entries)
@@ -29,7 +30,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
 
             return Task.FromResult(preview with { Snapshot = snapshot.Values.ToArray() });
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             return Task.FromResult(new SetupDataResetCleanupPreview(
                 Directory.Exists(target.Path), [], SetupDataResetPreviewPathStatus.Rejected, ex.Message));
@@ -51,6 +52,16 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         var deleted = 0;
         try
         {
+            if (target.Kind == SetupDataResetTargetKind.WizardScratch)
+            {
+                RequireUnreferencedScratch(target);
+                foreach (var saved in approved.Snapshot)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (SystemFileSystem.InspectSetupEntry(saved.Entry) != saved.Identity)
+                        throw new IOException($"Review artifact changed after preview: {saved.Entry.Path}");
+                }
+            }
             foreach (var snapshot in approved.Snapshot.OrderByDescending(s => s.Entry.Path.Length))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -62,7 +73,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 deleted++;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or OperationCanceledException)
         {
             return Task.FromResult(new SetupDataResetCleanupResult(
                 approved.WasPresent, deleted, SetupDataResetPathStatus.Rejected, ex.Message));
@@ -72,6 +83,13 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
             ? SetupDataResetPathStatus.Missing
             : deleted > 0 ? SetupDataResetPathStatus.Cleared : SetupDataResetPathStatus.Skipped;
         return Task.FromResult(new SetupDataResetCleanupResult(approved.WasPresent, deleted, status, approved.Reason));
+    }
+
+    private void RequireUnreferencedScratch(SetupDataResetCleanupTarget target)
+    {
+        if (target.Kind != SetupDataResetTargetKind.WizardScratch || references is null) return;
+        if (references.ListReferencedPlanPaths().Any(plan => IsPathUnder(plan, target.Path)))
+            throw new IOException("A submission still references this Review workspace. Preserve its plans and inventories.");
     }
 
     private static void Capture(
@@ -371,17 +389,17 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         CancellationToken cancellationToken)
     {
         var entries = new List<SetupDataResetPreviewItem>();
-        entries.AddRange(PreviewFiles(path, "*.manifest.jsonl", cancellationToken));
-        entries.AddRange(PreviewFiles(path, "*.plan.json", cancellationToken));
+        entries.AddRange(FileReviewArtifacts.Preview(path, cancellationToken));
 
         var tasksRoot = Path.Combine(path, "Tasks");
         RequirePhysicalPath(tasksRoot);
         if (Directory.Exists(tasksRoot))
         {
-            foreach (var directory in Directory.EnumerateDirectories(tasksRoot))
+            foreach (var task in new FileSystemWizardTaskStore(tasksRoot).Inspect(cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (File.Exists(Path.Combine(directory, "task.json")))
+                var directory = Path.Combine(tasksRoot, task.TaskId);
+                if (Directory.EnumerateFileSystemEntries(directory).All(entry => entry == Path.Combine(directory, "task.json")))
                     entries.Add(DirectoryEntry(directory));
             }
         }

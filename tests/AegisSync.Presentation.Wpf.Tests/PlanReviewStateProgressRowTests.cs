@@ -297,6 +297,17 @@ public sealed class PlanReviewStateProgressRowTests
                 Assert.False(popup.IsOpen);
                 Assert.Equal(["first", "second"],
                     wizard.PlanReviewStep.Actions.Where(action => action.IsIncluded).Select(action => action.ActionId).ToArray());
+                PumpDispatcher();
+                var retained = grid.SelectedItems.OfType<FileSyncRowViewModel>().ToArray();
+                Assert.Equal(["first", "second"], retained.Select(row => row.Action.ActionId));
+                Assert.NotSame(first, retained[0]);
+
+                var dash = FindElement<ToggleButton>(GetGeneratedRow(grid, retained[0]), "SkipToggle");
+                dash.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                PumpDispatcher();
+                Assert.All(wizard.PlanReviewStep.Actions, action => Assert.True(action.IsSkipped));
+                Assert.Equal(["first", "second"],
+                    grid.SelectedItems.OfType<FileSyncRowViewModel>().Select(row => row.Action.ActionId));
             }
             finally
             {

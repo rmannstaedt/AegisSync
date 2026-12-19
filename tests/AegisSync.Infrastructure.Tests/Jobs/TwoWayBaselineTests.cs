@@ -45,7 +45,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var oldLeft = Document(pair, EndpointSide.Left, File("song", 'A'));
         var right = Document(pair, EndpointSide.Right, File("song", 'A'));
-        await store.PublishAsync(Snapshot(pair, oldLeft, right, CompareMode.Checksum, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, oldLeft, right, CompareMode.Checksum, null), ct);
         var left = Document(pair, EndpointSide.Left, File("song", 'B'));
         var initial = await review.PrepareAsync(pair, "definition", left, right, null, ct);
         var reversed = await review.ReviseAsync(initial, [new("song", false, nameof(TwoWayChoice.RightToLeft))], ct);
@@ -112,8 +112,22 @@ public sealed class TwoWayBaselineTests : IDisposable
         };
         await review.ValidateAsync(plan, ct);
 
+        // A later legacy version hid the matching content. Replaying that approval must not
+        // acquire a new overwrite simply because the current rules would show the row.
+        var v7 = Guid.CreateVersion7(Stamp).ToString("N");
+        await store.SaveReviewAsync(snapshot with
+        {
+            Metadata = snapshot.Metadata with { Id = v7, SelectiveComparison = true }
+        }, ct);
+        await review.ValidateAsync(plan with
+        {
+            RunIdCandidate = v7,
+            TwoWayReview = plan.TwoWayReview! with { SnapshotId = v7, Resolutions = [] },
+            Actions = []
+        }, ct);
+
         var refreshed = await review.PrepareAsync(pair, "job", left, right, plan, ct);
-        Assert.Empty(refreshed.Actions);
+        Assert.Equal(ActionReason.NewerLeft, Assert.Single(refreshed.Actions).Reason);
         await review.ValidateAsync(refreshed, ct);
         await Assert.ThrowsAsync<WizardEngineValidationException>(() =>
             review.ValidateAsync(refreshed with { Actions = plan.Actions }, ct));
@@ -124,23 +138,27 @@ public sealed class TwoWayBaselineTests : IDisposable
     [InlineData(CompareMode.Fast, SyncMode.OneWayLeftToRight)]
     [InlineData(CompareMode.Checksum, null)]
     [InlineData(CompareMode.Checksum, SyncMode.OneWayRightToLeft)]
-    public async Task ReviewOmitsProvenMatchesWhenAnotherFileIsReversed(CompareMode mode, SyncMode? defaultMode)
+    public async Task ReviewKeepsComparisonModeWhenAnotherFileIsReversed(CompareMode mode, SyncMode? defaultMode)
     {
         var (_, review, original) = Fixture();
         var pair = new FolderPair { Id = original.Id, LeftPath = original.LeftPath, RightPath = original.RightPath,
             SyncMode = SyncMode.TwoWay, CompareMode = mode };
         var ct = TestContext.Current.CancellationToken;
-        var left = Document(pair, EndpointSide.Left, File("times.txt", 'A'), File("reverse.txt", 'B'));
+        var left = Document(pair, EndpointSide.Left, File("times.txt", 'A'), File("reverse.txt", 'B'), File("hidden.txt", 'D'));
         var right = Document(pair, EndpointSide.Right, File("times.txt", 'A') with { LastModifiedUtc = Stamp.AddHours(-1) },
-            File("reverse.txt", 'C') with { LastModifiedUtc = Stamp.AddHours(1) });
+            File("reverse.txt", 'C') with { LastModifiedUtc = Stamp.AddHours(1) }, File("hidden.txt", 'E'));
         var defaults = defaultMode is { } direction ? new DirectionalReviewDefaults(direction, DeletePolicy.Ignore) : null;
         var plan = await review.PrepareAsync(pair, "definition", left, right, null, ct, defaults);
-        Assert.Equal("reverse.txt", Assert.Single(plan.Actions).RelativePath.Value);
+        var expected = mode == CompareMode.Fast ? "times.txt" : "hidden.txt";
+        Assert.Equal(2, plan.Actions.Count);
+        Assert.Contains(plan.Actions, item => item.RelativePath.Value == expected);
 
         var choice = defaultMode == SyncMode.OneWayRightToLeft ? TwoWayChoice.LeftToRight : TwoWayChoice.RightToLeft;
         var updated = await review.ReviseAsync(plan, [new("reverse.txt", false, choice.ToString())], ct);
-        var copy = Assert.Single(updated.Actions);
-        Assert.Equal("reverse.txt", copy.RelativePath.Value);
+        Assert.Equal(2, updated.Actions.Count);
+        Assert.Contains(updated.Actions, item => item.RelativePath.Value == expected);
+        var copy = Assert.Single(updated.Actions, item => item.RelativePath.Value == "reverse.txt");
+        Assert.Equal(mode == CompareMode.Fast ? ActionReason.NewerRight : ActionReason.HashDiffers, copy.Reason);
         Assert.Equal(SyncActionType.CopyOverwrite, copy.Type);
         Assert.Equal(choice, copy.TwoWayReview?.Choice);
         await review.ValidateAsync(updated, ct);
@@ -154,7 +172,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var baselineFiles = new[] { File("album/changed", 'A'), File("album/conflict", 'A'), File("album/other", 'A') };
         var baselineLeft = AddDirectory(Document(pair, EndpointSide.Left, baselineFiles), "album");
         var baselineRight = AddDirectory(Document(pair, EndpointSide.Right, baselineFiles), "album");
-        await store.PublishAsync(Snapshot(pair, baselineLeft, baselineRight, CompareMode.Checksum, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, baselineLeft, baselineRight, CompareMode.Checksum, null), ct);
         var left = AddDirectory(Document(pair, EndpointSide.Left,
             File("album/changed", 'B'), File("album/conflict", 'B'), File("album/other", 'B')), "album");
         var right = AddDirectory(Document(pair, EndpointSide.Right,
@@ -273,7 +291,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
         var left = Document(pair, EndpointSide.Left, File("shared", 'A'));
         var right = Document(pair, EndpointSide.Right, File("shared", 'A'));
-        await store.PublishAsync(Snapshot(pair, left, right, mode, null), ct);
+        await PublishVerifiedAsync(store, Snapshot(pair, left, right, mode, null), ct);
         var empty = Document(pair, side);
         var replacement = empty with { Header = empty.Header with
         {
@@ -285,13 +303,25 @@ public sealed class TwoWayBaselineTests : IDisposable
     }
 
     [Fact]
+    public async Task DeepComparisonCannotTreatTwoMissingDigestsAsMatchingContent()
+    {
+        var (_, review, pair) = Fixture();
+        var file = File("same-size", 'A') with { Checksum = null, ChecksumAlgorithm = null };
+        var left = Document(pair, EndpointSide.Left, file);
+        var right = Document(pair, EndpointSide.Right, file);
+        var failure = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            review.PrepareAsync(pair, "definition", left, right, null, TestContext.Current.CancellationToken));
+        Assert.Contains("SHA-256", failure.Message);
+    }
+
+    [Fact]
     public async Task UpgradeToChecksumRestartsComparisonAndReplacedVolumeBlocks()
     {
         var (store, review, pair) = Fixture();
         var left = Document(pair, EndpointSide.Left, File("shared", 'A'));
         var right = Document(pair, EndpointSide.Right, File("shared", 'A'));
         var fast = Snapshot(pair, left, right, CompareMode.Fast, null);
-        await store.PublishAsync(fast, TestContext.Current.CancellationToken);
+        await PublishVerifiedAsync(store, fast, TestContext.Current.CancellationToken);
         var plan = await review.PrepareAsync(pair, "definition", left, right, null, TestContext.Current.CancellationToken);
         Assert.True(plan.TwoWayReview!.IsInitialComparison);
         Assert.Equal(fast.Metadata.Id, plan.TwoWayReview.ExpectedGeneration);
@@ -319,7 +349,7 @@ public sealed class TwoWayBaselineTests : IDisposable
     {
         var (store, review, pair) = Fixture();
         var files = new[] { "left-edit", "right-edit", "both", "same-edit", "deleted", "rename-old", "removed", "delete-versus-edit" };
-        await store.PublishAsync(Snapshot(pair, Document(pair, EndpointSide.Left, files.Select(file => File(file, 'A')).ToArray()),
+        await PublishVerifiedAsync(store, Snapshot(pair, Document(pair, EndpointSide.Left, files.Select(file => File(file, 'A')).ToArray()),
             Document(pair, EndpointSide.Right, files.Select(file => File(file, 'A')).ToArray()), CompareMode.Checksum, null),
             TestContext.Current.CancellationToken);
         var left = Document(pair, EndpointSide.Left, File("left-edit", 'B'), File("right-edit", 'A'),
@@ -359,7 +389,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         var left = AddDirectory(Document(pair, EndpointSide.Left, files), "sub");
         var right = AddDirectory(Document(pair, EndpointSide.Right, files), "sub");
         var initial = Snapshot(pair, left, right, CompareMode.Checksum, null);
-        await store.PublishAsync(initial, TestContext.Current.CancellationToken);
+        await PublishVerifiedAsync(store, initial, TestContext.Current.CancellationToken);
         var absent = MarkAbsent(Document(pair, EndpointSide.Left));
         var plan = await review.PrepareAsync(pair, "definition", absent, right, null, TestContext.Current.CancellationToken);
         Assert.Collection(plan.Actions,
@@ -377,7 +407,7 @@ public sealed class TwoWayBaselineTests : IDisposable
         Assert.DoesNotContain(changed.Actions, action => action.Type == SyncActionType.RemoveEmptyDirectory);
 
         var absentRight = MarkAbsent(Document(pair, EndpointSide.Right));
-        await store.PublishAsync(Snapshot(pair, absent, absentRight, CompareMode.Checksum, initial.Metadata.Id),
+        await PublishVerifiedAsync(store, Snapshot(pair, absent, absentRight, CompareMode.Checksum, initial.Metadata.Id),
             TestContext.Current.CancellationToken);
         var reappeared = await review.PrepareAsync(pair, "definition", absent, Document(pair, EndpointSide.Right),
             null, TestContext.Current.CancellationToken);
@@ -424,11 +454,56 @@ public sealed class TwoWayBaselineTests : IDisposable
     private (FileTwoWayBaselineStore Store, TwoWayReviewService Review, FolderPair Pair) Fixture()
     {
         var store = new FileTwoWayBaselineStore(_dir.Root);
-        return (store, new(store, new SystemClock(), EndpointPathNamespaces.Shared), new()
+        return (store, new(store, new SystemClock(), EndpointPathNamespaces.Shared,
+            history: new(new FileSystemJobStore(_dir.Root, new SystemClock()), new SystemFileSystem())), new()
         {
             Id = "pair-id", LeftPath = Path.Combine(_dir.Root, "left"), RightPath = Path.Combine(_dir.Root, "right"),
             CompareMode = CompareMode.Checksum, SyncMode = SyncMode.TwoWay
         });
+    }
+
+    // The pointer can be visible before report publication. Successful Review fixtures
+    // also need the corresponding terminal run, just as the real Orchestrator does.
+    private async Task PublishVerifiedAsync(FileTwoWayBaselineStore store, TwoWaySnapshot snapshot, CancellationToken ct)
+    {
+        var clock = new SystemClock();
+        var jobs = new FileSystemJobStore(_dir.Root, clock);
+        var binding = snapshot.Metadata.Binding;
+        var plan = new SyncPlan
+        {
+            SchemaVersion = SyncPlan.TwoWaySchemaVersion,
+            TwoWayReview = new(Guid.NewGuid().ToString("N"), snapshot.Metadata.PreviousGeneration,
+                snapshot.Metadata.PreviousGeneration is null, "fixture", []),
+            RunIdCandidate = snapshot.Metadata.SettlementRunId!, JobDefinitionId = binding.JobDefinitionId,
+            ReviewedFolderPairId = binding.FolderPairId, SyncMode = SyncMode.TwoWay,
+            CompareMode = snapshot.Metadata.CompareMode, LeftRoot = binding.LeftPath, RightRoot = binding.RightPath,
+            GeneratedAt = clock.UtcNow, Actions = []
+        };
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = Guid.NewGuid().ToString("N"), CreatedAt = clock.UtcNow, PlanRevision = PlanRevision.Compute(plan),
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            PlanSafetyProofSatisfied = true, DestinationSpaceProofSatisfied = true
+        };
+        var job = await jobs.CreateJobAsync(plan, cancellationToken: ct, folderPairId: binding.FolderPairId,
+            dispatchProof: proof);
+        var report = (await new ReportBuilder(clock).BuildAsync(job, ct)) with
+        {
+            CompletionRevision = Guid.NewGuid(), TerminalStatus = JobStatus.Completed,
+            BaselineGeneration = snapshot.Metadata.Id
+        };
+        var intent = CompletionEvidence.SettlementDecision(job, report, ct);
+        await jobs.WriteCompletionAsync(job, intent, null, ct);
+        await store.PublishAsync(snapshot with
+        {
+            Metadata = snapshot.Metadata with
+            {
+                SnapshotRevision = intent.SnapshotRevision, SettlementEvidence = intent.EvidenceRevision,
+                CompletionRevision = intent.Revision, CompletionSummary = intent.Summary
+            }
+        }, ct);
+        await jobs.WriteReportAsync(job, "report.json", report, new JsonReportWriter(), ct);
+        await jobs.WriteCompletionAsync(job, intent, JobActionFailureSummary.None, ct);
     }
 
     private static TwoWaySnapshot Snapshot(FolderPair pair, ManifestDocument left, ManifestDocument right, CompareMode mode,

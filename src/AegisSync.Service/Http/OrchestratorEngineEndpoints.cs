@@ -21,14 +21,17 @@ public static class OrchestratorEngineEndpoints
             return Results.Ok(tasks.StartPlan(request));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
-        app.MapPost("/wizard/tasks/review-direction", (PlanApprovalRequestDto request, WizardTaskService tasks) =>
+        app.MapPost("/wizard/tasks/review-direction", async (PlanApprovalRequestDto request, WizardTaskService tasks,
+            ReviewLifetime reviews, HttpContext context, CancellationToken ct) =>
         {
             if (request.TwoWayChoices is not { Count: > 0 } || request.Actions.Count != 0 ||
                 string.IsNullOrWhiteSpace(request.PlanRevision))
                 return Results.BadRequest(new { error = "review-direction-required" });
             if (!File.Exists(request.PlanPath))
                 return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
-            return Results.Ok(tasks.StartReviewDirectionChange(request));
+            var desktop = ReviewCaller.Read(context);
+            var owner = (await reviews.RequireOwnerAsync(desktop, [request.PlanPath], ct)).SingleOrDefault();
+            return Results.Ok(tasks.StartReviewDirectionChange(request, owner?.TaskId, desktop) with { Review = null });
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/preflight", (
@@ -50,7 +53,7 @@ public static class OrchestratorEngineEndpoints
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/run-preparation", async (
-            RunPreparationRequestDto request,
+            RunPreparationRequestDto request, HttpContext context, JobAdmissionService admission,
             OrchestratorServiceOptions options,
             IProfileRepository profileRepo,
             WizardTaskService tasks,
@@ -80,7 +83,7 @@ public static class OrchestratorEngineEndpoints
 
             if (request.FolderPairs.Count == 0)
                 return Results.BadRequest(new { error = "folder-pairs-required" });
-            foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+            foreach (var pair in request.FolderPairs)
             {
                 if (string.IsNullOrWhiteSpace(pair.LeftPath))
                     return Results.BadRequest(new { error = "left-path-required", folderPairId = pair.Id });
@@ -88,23 +91,12 @@ public static class OrchestratorEngineEndpoints
                     return Results.BadRequest(new { error = "right-path-required", folderPairId = pair.Id });
             }
 
-            try
-            {
-                return Results.Ok(tasks.StartRunPreparation(request with { JobDefinitionId = profile.Id }));
-            }
-            catch (WizardTaskStartBlockedException ex)
-            {
-                return Results.Conflict(new
-                {
-                    error = ex.ErrorCode,
-                    status = ex.JobStatus,
-                    taskId = ex.TaskId,
-                    detail = ex.Message
-                });
-            }
+            await RequireIdleAsync(admission, tasks, ct);
+            return Results.Ok(tasks.StartRunPreparation(request with { JobDefinitionId = profile.Id }, ct, ReviewCaller.Read(context)) with { Review = null });
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/deep-verification", async (
+            JobAdmissionService admission,
             DeepVerificationRequestDto request,
             OrchestratorServiceOptions options,
             IProfileRepository profileRepo,
@@ -123,13 +115,14 @@ public static class OrchestratorEngineEndpoints
             if (request.JobDefinitionId is { } expected && !string.Equals(expected, profile.Id, StringComparison.Ordinal))
                 return ProfileChanged(request.ProfileName);
 
-            return Results.Ok(tasks.StartDeepVerification(request.ProfileName, profile));
+            await RequireIdleAsync(admission, tasks, ct);
+            return Results.Ok(tasks.StartDeepVerification(request.ProfileName, profile, ct));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapGet("/wizard/tasks", (
-            WizardTaskService tasks) =>
+            WizardTaskService tasks, CancellationToken ct) =>
         {
-            return Results.Ok(tasks.List());
+            return Results.Ok(tasks.List(ct).Select(t => t with { Review = null }));
         });
 
         app.MapGet("/wizard/tasks/{taskId}", (
@@ -139,7 +132,7 @@ public static class OrchestratorEngineEndpoints
             var task = tasks.Get(taskId);
             return task is null
                 ? Results.NotFound(new { error = "wizard-task-not-found", taskId })
-                : Results.Ok(task);
+                : Results.Ok(task with { Review = null });
         });
 
         app.MapGet("/wizard/tasks/{taskId}/report/markdown", (
@@ -155,26 +148,33 @@ public static class OrchestratorEngineEndpoints
                 : Results.File(report, "text/markdown; charset=utf-8");
         });
 
-        app.MapPost("/wizard/tasks/{taskId}/cancel", (
+        app.MapPost("/wizard/tasks/{taskId}/cancel", (HttpContext context,
             string taskId,
             WizardTaskService tasks) =>
         {
-            var task = tasks.Cancel(taskId);
+            var task = tasks.CancelOwned(taskId, ReviewCaller.Read(context));
             return task is null
                 ? Results.NotFound(new { error = "wizard-task-not-found", taskId })
-                : Results.Ok(task);
+                : Results.Ok(task with { Review = null });
         });
 
-        app.MapDelete("/wizard/tasks/completed", (
-            WizardTaskService tasks) =>
+        app.MapDelete("/wizard/review", async (WizardTaskService tasks, HttpContext context, CancellationToken ct) =>
         {
-            return Results.Ok(new { deleted = tasks.ClearTerminal() });
+            if (ReviewCaller.Read(context) is not { } desktop) return Results.BadRequest();
+            await tasks.ReconcileReviewsAsync(desktop, false, ct);
+            return Results.NoContent();
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
-        app.MapDelete("/wizard/tasks", (
-            WizardTaskService tasks) =>
+        app.MapDelete("/wizard/tasks/completed", (
+            WizardTaskService tasks, CancellationToken ct) =>
         {
-            return Results.Ok(new { deleted = tasks.ClearAll() });
+            return Results.Ok(new { deleted = tasks.ClearTerminal(ct) });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
+
+        app.MapDelete("/wizard/tasks", async (
+            WizardTaskService tasks, CancellationToken ct) =>
+        {
+            return Results.Ok(new { deleted = await tasks.ClearAllAsync(ct) });
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/plan", async (
@@ -209,7 +209,7 @@ public static class OrchestratorEngineEndpoints
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/plan/approvals", async (
-            PlanApprovalRequestDto request,
+            PlanApprovalRequestDto request, ReviewLifetime reviews, HttpContext context,
             WizardEngineService engine,
             WizardWorkspaceOptions workspace,
             CancellationToken ct) =>
@@ -229,7 +229,13 @@ public static class OrchestratorEngineEndpoints
 
             try
             {
-                return Results.Ok(await engine.SavePlanApprovalsAsync(request, workspace, ct));
+                var owner = (await reviews.RequireOwnerAsync(ReviewCaller.Read(context), [request.PlanPath], ct)).SingleOrDefault();
+                return Results.Ok(await engine.SavePlanApprovalsAsync(request,
+                    reviews.BindWorkspace(workspace, owner?.TaskId), ct));
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.Conflict(new { error = "plan-revision-changed", detail = ex.Message });
             }
             catch (WizardEngineValidationException ex)
             {
@@ -337,6 +343,7 @@ public static class OrchestratorEngineEndpoints
                 {
                     return Results.StatusCode(ClientClosedRequestStatusCode);
                 }
+                catch (FileBusyException) { throw; }
                 catch (Exception)
                 {
                     // Skip unreadable profiles; they show up via /profiles individually.
@@ -459,6 +466,15 @@ public static class OrchestratorEngineEndpoints
         }).AddEndpointFilter(WithSetupWorkGateAsync);
     }
 
+    private static async Task RequireIdleAsync(JobAdmissionService admission, WizardTaskService tasks, CancellationToken ct)
+    {
+        var active = await admission.FindIncumbentAsync(ct);
+        if (active is not null)
+            throw new WizardTaskStartBlockedException("job-active", "Running", null,
+                $"The Orchestrator is running job '{active}'. Wait for it to finish.");
+        await tasks.ReconcileReviewsAsync(null, false, ct);
+    }
+
     private static async ValueTask<object?> WithSetupWorkGateAsync(
         EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -471,13 +487,12 @@ public static class OrchestratorEngineEndpoints
         RunPreparationRequestDto request,
         SyncProfile profile)
     {
-        var enabledPairs = profile.FolderPairs
-            .Where(p => p.IsEnabled)
+        var savedPairs = profile.FolderPairs
             .ToDictionary(p => p.Id, StringComparer.Ordinal);
 
-        foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+        foreach (var pair in request.FolderPairs)
         {
-            if (!enabledPairs.TryGetValue(pair.Id, out var savedPair))
+            if (!savedPairs.TryGetValue(pair.Id, out var savedPair))
             {
                 return Results.BadRequest(new
                 {
@@ -501,6 +516,11 @@ public static class OrchestratorEngineEndpoints
                 });
             }
         }
+
+        if (request.FolderPairs.Count != savedPairs.Count ||
+            request.FolderPairs.Select(pair => pair.Id).Distinct(StringComparer.Ordinal).Count() != savedPairs.Count)
+            return Results.BadRequest(new { error = "folder-pair-scope-changed",
+                detail = "Prepare all listed pairs. Use Skip in Review to exclude a pair for this run." });
 
         return null;
     }
@@ -547,7 +567,7 @@ public static class OrchestratorEngineEndpoints
         FolderPairs: profile.FolderPairs.Select(p => new FolderPairDto(
             Id: p.Id,
             DisplayName: p.DisplayName,
-            IsEnabled: p.IsEnabled,
+            IsEnabled: true,
             LeftPath: p.LeftPath,
             RightPath: p.RightPath,
             LeftEndpointId: p.LeftEndpointId,
@@ -577,7 +597,7 @@ public static class OrchestratorEngineEndpoints
             {
                 Id = p.Id,
                 DisplayName = p.DisplayName,
-                IsEnabled = p.IsEnabled,
+                IsEnabled = true,
                 LeftPath = p.LeftPath,
                 RightPath = p.RightPath,
                 LeftEndpointId = p.LeftEndpointId,
@@ -592,7 +612,7 @@ public static class OrchestratorEngineEndpoints
 
         return new SyncProfile
         {
-            SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? "1" : dto.SchemaVersion,
+            SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? SyncProfile.CurrentSchemaVersion : dto.SchemaVersion,
             Id = definitionId,
             Name = dto.Name,
             FolderPairs = folderPairs,

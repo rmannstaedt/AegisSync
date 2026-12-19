@@ -20,6 +20,8 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
             using var pins = Pin(absolutePath, holdLeaf: false);
             return true;
         }
+        catch (FileBusyException) { throw; }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(absolutePath, ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return false;
@@ -83,7 +85,12 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         try
         {
             if (handle.IsInvalid)
-                throw new IOException($"Could not open payload '{path}'.", new Win32Exception(Marshal.GetLastWin32Error()));
+            {
+                var error = new Win32Exception(Marshal.GetLastWin32Error());
+                if (error.NativeErrorCode is 32 or 33)
+                    throw new FileBusyException(path, error);
+                throw new IOException($"Could not open payload '{path}'.", error);
+            }
             VerifyHandle(handle, path);
             if (!GetFileInformationByHandleEx(handle, 1, out var information, Marshal.SizeOf<StandardFileInfo>()) ||
                 information.NumberOfLinks != 1)
@@ -120,6 +127,8 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
                     handle.Dispose();
                     return null;
                 }
+                if (error is 32 or 33)
+                    throw new FileBusyException(path, new Win32Exception(error));
                 throw new IOException($"Could not establish the Windows identity of '{path}'.", new Win32Exception(error));
             }
             VerifyHandle(handle, path);

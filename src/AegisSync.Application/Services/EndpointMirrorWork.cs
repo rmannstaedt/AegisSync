@@ -2,7 +2,7 @@ namespace AegisSync.Application;
 
 // Checks source evidence or applies the exact reviewed changes on the receiving endpoint.
 internal sealed class EndpointMirrorWork(
-    IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts,
+    IFileSystem fileSystem, IHashCalculator hashes, IMirrorIntentStore artifacts,
     DestinationStagingRoots stagingRoots)
 {
     private IMirrorFileSystem MirrorFileSystem => fileSystem as IMirrorFileSystem
@@ -71,12 +71,13 @@ internal sealed class EndpointMirrorWork(
                 using var created = fs.PinMirrorDirectory(path);
                 await WriteIntentAsync(jobsRoot, request, item,
                     new(request.Authorization!.Signature, item.ActionId, path, fs.ReadMirrorDirectoryIdentity(path)), CancellationToken.None);
-                return new(path, null, "Created the reviewed destination directory.");
+                return new(path, null, "Created the reviewed destination directory.", Changed: true);
             }
             if (kind == MirrorPathKind.File)
                 throw new IOException($"Destination path '{path}' became a file after review.");
             fs.CreateMirrorDirectory(path);
-            return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.");
+            return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.",
+                Changed: kind == MirrorPathKind.Missing);
         }
 
         using var root = rootRemoval ? fileSystem.PinPayloadWritePath(path) : fs.PinMirrorDirectory(request.RootPath!);
@@ -127,13 +128,13 @@ internal sealed class EndpointMirrorWork(
         }
         cancellationToken.ThrowIfCancellationRequested();
         MirrorFileSystem.RemoveEmptyMirrorDirectory(path, intent.Identity);
-        return new(path, null, "Removed empty destination-only directory.");
+        return new(path, null, "Removed empty destination-only directory.", Changed: true);
     }
 
     private async Task<MirrorResult> RemoveFileAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
         string path, MirrorPathKind kind, EndpointMirrorIntent? intent, IPathAllowlist policy, CancellationToken cancellationToken)
     {
-        if (!MirrorActions.IsSha256(item.ExpectedChecksum, item.ExpectedChecksumAlgorithm))
+        if (!item.MetadataOnlyRemoval && !MirrorActions.IsSha256(item.ExpectedChecksum, item.ExpectedChecksumAlgorithm))
             throw new InvalidDataException("Mirror file removal requires SHA-256 evidence.");
         var fs = MirrorFileSystem;
         var expected = new FileMetadataSnapshot(item.ExpectedDestinationSizeBytes!.Value, item.ExpectedDestinationLastModifiedUtc!.Value);
@@ -195,9 +196,9 @@ internal sealed class EndpointMirrorWork(
             if (fs.InspectMirrorPath(heldPath) != MirrorPathKind.Missing)
                 throw new IOException("The held file remains after the removal request.");
             await WriteIntentAsync(jobsRoot, request, item, intent with { Disposition = disposition }, CancellationToken.None);
-            return new(path, heldPath, DisposalMessage(disposition, heldPath));
+            return new(path, heldPath, DisposalMessage(disposition, heldPath), Changed: true);
         }
-        catch (Exception ex) when (ex is not JournalUnavailableException &&
+        catch (Exception ex) when (ex is not (JournalUnavailableException or FileBusyException) &&
                                    ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new IOException($"{ex.Message} Mirror holding path '{heldPath}'.", ex);
@@ -211,6 +212,9 @@ internal sealed class EndpointMirrorWork(
                                   fileSystem.TryGetMetadata(path) == expected.Metadata;
         if (!MatchesMetadata())
             throw new IOException($"Destination file '{path}' changed after review.");
+        // Previously signed work still requires its original content check, including on recovery.
+        if (item.MetadataOnlyRemoval)
+            return;
         var hash = await hashes.ComputeAsync(path, cancellationToken);
         if (hash.Status != FileStatus.Ok || !MatchesMetadata() ||
             !string.Equals(hash.Hash, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase) ||
@@ -235,6 +239,7 @@ internal sealed class EndpointMirrorWork(
         EndpointMirrorIntent intent, CancellationToken cancellationToken)
     {
         try { await artifacts.WriteMirrorIntentAsync(intent, IntentPath(jobsRoot, request, item), cancellationToken); }
+        catch (FileBusyException) { throw; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new JournalUnavailableException(ex); }
     }
 
@@ -276,7 +281,7 @@ internal sealed class EndpointMirrorWork(
             : "Permanently deleted because the Recycle Bin could not accept this file.";
 
     // Describes a settled mutation and any retained holding location.
-    internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message);
+    internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message, bool Changed = false);
     // Preserves an interrupted journal update for recovery by the spool owner.
     internal sealed class JournalUnavailableException(Exception inner) : IOException(inner.Message, inner);
 }

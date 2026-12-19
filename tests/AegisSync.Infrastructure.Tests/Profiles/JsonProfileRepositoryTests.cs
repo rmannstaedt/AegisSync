@@ -8,6 +8,26 @@ public sealed class JsonProfileRepositoryTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
+    public async Task UnsupportedWritesPreserveLegacyProfileAndCurrentVersionRoundTrips()
+    {
+        var path = Path.Combine(_dir.Root, "legacy.profile.json");
+        var repo = new JsonProfileRepository();
+        var unknown = new SyncProfile { SchemaVersion = "5", Id = "unsupported" };
+        await Assert.ThrowsAsync<NotSupportedException>(() => repo.WriteAsync(unknown, path));
+        Assert.False(File.Exists(path));
+        var original = ProfileJson("Fast").Replace("\"schemaVersion\": \"1\",", "", StringComparison.Ordinal);
+        await File.WriteAllTextAsync(path, original);
+        var loaded = await repo.ReadAsync(path);
+        Assert.Equal("1", loaded.SchemaVersion);
+        await Assert.ThrowsAsync<NotSupportedException>(() => repo.WriteAsync(unknown, path));
+        Assert.Equal(original, await File.ReadAllTextAsync(path));
+        await repo.WriteAsync(loaded, path);
+        Assert.Equal("1", (await repo.ReadAsync(path)).SchemaVersion);
+        using var hold = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(path, (await Assert.ThrowsAsync<FileBusyException>(() => repo.ReadAsync(path))).FilePath);
+    }
+
+    [Fact]
     public async Task ReadAsync_InvalidEnumValue_ThrowsInsteadOfDefaulting()
     {
         var path = Path.Combine(_dir.Root, "bad.profile.json");

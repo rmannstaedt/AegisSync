@@ -33,8 +33,14 @@ public sealed class EndpointWorkRecoveryService
             cancellationToken.ThrowIfCancellationRequested();
 
             var operationId = OperationIdFromRequestPath(requestPath);
-            if (MoveRequestWithTerminalResultIfPresent(endpointJobsFolder, requestPath, operationId, items))
+            if (await EndpointCessationEvidence.ReadAsync(_artifacts, endpointJobsFolder, operationId,
+                    endpointId, cancellationToken, cessationOnly: true) is { } terminal)
+            {
+                MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, EndpointCessationEvidence.IsFailure(terminal));
+                items.Add(new RecoveredEndpointWorkItem(operationId.Value, EndpointWorkRecoveryOutcome.TerminalResultPreserved,
+                    $"Endpoint restarted with existing terminal result {terminal.Status}."));
                 continue;
+            }
 
             EndpointWorkRequest request;
             try
@@ -80,6 +86,13 @@ public sealed class EndpointWorkRecoveryService
                 continue;
             }
 
+            // If the process stops after the move, the incoming request must still be
+            // distinguishable from its first execution. The active journal takes precedence.
+            if (request.Authorization is { } authorization && request.OperationKind != EndpointOperationKind.CancelOperation)
+                await _artifacts.WriteRecoveredClaimAsync(new EndpointRecoveredClaim(operationId.Value,
+                    endpointId.Value, request.RunId ?? operationId.Value, authorization.Signature, request.RequestedAt),
+                    EndpointJobLayout.RecoveredClaimPath(endpointJobsFolder, operationId.Value), cancellationToken);
+
             var recoverMessage = TryMoveRequestToIncoming(endpointJobsFolder, requestPath, operationId);
             if (recoverMessage is not null)
             {
@@ -99,58 +112,13 @@ public sealed class EndpointWorkRecoveryService
             }
 
             const string recoveredMessage = "Endpoint restarted with a claimed request. Normal processing revalidates authorization and reconciles any finalization intent.";
-            var historyMessage = recoveredMessage;
-            if (request.Authorization is not null && request.OperationKind is
-                (EndpointOperationKind.SourceTransferBatch or EndpointOperationKind.DestinationVerifyFinalizeBatch))
-            {
-                try
-                {
-                    await _artifacts.WriteRecoveredClaimAsync(new EndpointRecoveredClaim(
-                            operationId.Value, endpointId.Value, request.RunId!),
-                        EndpointJobLayout.RecoveredClaimPath(endpointJobsFolder, operationId.Value), cancellationToken);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    historyMessage = $"{recoveredMessage} Recovery evidence could not be recorded: {ex.Message}";
-                }
-            }
-
             items.Add(new RecoveredEndpointWorkItem(
                 operationId.Value,
                 EndpointWorkRecoveryOutcome.RecoveredClaimedRequest,
-                historyMessage));
+                recoveredMessage));
         }
 
         return new EndpointWorkRecoveryReport(items);
-    }
-
-    private bool MoveRequestWithTerminalResultIfPresent(
-        string endpointJobsFolder,
-        string requestPath,
-        EndpointOperationId operationId,
-        List<RecoveredEndpointWorkItem> items)
-    {
-        if (_artifacts.ResultExists(EndpointJobLayout.CompletedEndpointWorkResultPath(endpointJobsFolder, operationId.Value)))
-        {
-            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: false);
-            items.Add(new RecoveredEndpointWorkItem(
-                operationId.Value,
-                EndpointWorkRecoveryOutcome.TerminalResultPreserved,
-                "Endpoint restarted with claimed endpoint-work request, but a completed result already exists."));
-            return true;
-        }
-
-        if (_artifacts.ResultExists(EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, operationId.Value)))
-        {
-            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: true);
-            items.Add(new RecoveredEndpointWorkItem(
-                operationId.Value,
-                EndpointWorkRecoveryOutcome.TerminalResultPreserved,
-                "Endpoint restarted with claimed endpoint-work request, but a failed result already exists."));
-            return true;
-        }
-
-        return false;
     }
 
     private async Task FailClaimedRequestAsync(

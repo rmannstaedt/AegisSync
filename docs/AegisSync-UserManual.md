@@ -1,6 +1,6 @@
 # AegisSync User Manual
 
-**0.98 beta** | Windows x64 | 16 December 2026
+**0.98 beta** | Windows x64 | 17 December 2026
 
 Use this manual at the control computer to set up a job, decide which files should change and check the result. For a first run, start with two empty practice folders and a copy of one small file.
 
@@ -66,32 +66,33 @@ Review lists the specific files proposed for removal. To preserve an extra file,
 
 ![Select the named job before choosing Edit, Copy or Delete. Add job creates a new definition.](screenshots/0.98-beta/named-jobs.png)
 
-- Choose **Edit** for the selected job, or edit the folder pairs directly in Jobs. Use **Add** for another pair and **Remove** to exclude one from future runs. Removing a definition row changes the job instructions only.
+- Choose **Edit** for the selected job, or edit the folder pairs directly in Jobs. Use **Add** for another pair. Every listed pair is active when you save the job.
+- To leave a pair out of one run, choose **Skip** for that pair in Review. The next run includes it again. To exclude it from future runs, use **Remove** in Jobs and save. This changes only the job instructions.
 - Use paths visible to the Orchestrator. For network storage, use the exact share names supplied by your administrator. Drag a row by its handle to reorder the display. Pairs can finish in a different order.
 - Use **OK** in the editor or **Save** for inline edits. **Reload** retrieves saved settings. If a colleague saved first, record your changes, reload and reconcile them.
 - **Copy** starts a separate definition. Check the name and roots before saving. **Delete** removes the selected job definition after confirmation and discards its unsaved edits.
 
-> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. Saving in the editor activates every listed pair, including a formerly disabled pair. Check the entire list before saving.
+> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. A new comparison includes every listed pair, even if an earlier version marked it as disabled. Check the entire list before you start. Use **Skip** in Review for a one-time exception.
 
 ## Choose a comparison
 
-Choose how to find differences when you start the job. The choice applies to every enabled pair and stays in effect when you select **Refresh** in Review. Both buttons take you to Review before anything changes.
+Choose how to find differences when you start the job. The choice applies to every listed pair and stays in effect when you select **Refresh** in Review. Both buttons take you to Review before anything changes.
 
 | Choice | How to use it |
 | --- | --- |
 | **Run** | Uses Fast comparison. A file with the same size and modification time can be skipped even if its contents changed. |
-| **Run with deep verify** | Uses Checksum comparison. One-way jobs hash same-size counterparts. Two-way jobs hash the full inventory. |
+| **Run with deep verify** | Compares SHA-256 checksums for files with the same relative path and size, even if the timestamps match. |
 
-Files with matching sizes and matching content hashes need no copy just because their times differ. Missing files and different sizes can establish a difference without reading both files in full.
+Fast shows files with different timestamps, even when their contents match. Changing direction in Review keeps this rule. Deep checks equal-size files at the same path and hides matching content. If one file is missing or the sizes differ, both modes can show the difference without reading the files.
 
 **Every transfer is verified with SHA-256.** The receiver checks the temporary file before putting it in place.
 
-**Removals get a separate check.** Even on a Fast run, AegisSync records a checksum for each file proposed for removal. If someone replaces it with different content after Review, AegisSync stops that removal and leaves the replacement in place.
+**Check removals carefully.** Both modes check the file’s path, size and modification time before removal. A change to the contents that preserves the size and time can go undetected. The file at that path can still be removed.
 
 ### Read the preparation result
 
 1. Check **Preflight checks** for a wrong path, unavailable storage or a configuration problem. A blocking error must be resolved before proceeding.
-2. During **Build plan**, the endpoints scan metadata and hash the content needed for Review. The preparation summary shows how many files and bytes they hashed.
+2. During **Build plan**, Fast reads only metadata. Deep also reads file contents for comparison. The preparation summary shows how many files and bytes the endpoints hashed.
 3. Expand **Details** to read warnings. Compare the number of prepared pairs with the number you expected. A failed pair can be omitted from an otherwise reviewable job. A two-way problem can block the whole run.
 4. If a pair is missing, restore access or correct the job, save and **Refresh**. Only proceed with a partial plan if you intend to run just the pairs shown.
 
@@ -120,6 +121,13 @@ Read across a row from **Left path** through **Action** to **Right path**. Befor
 
 Choose **Refresh**. Review keeps compatible choices for the same items. New differences receive the saved defaults, even inside a previously skipped folder. Recheck new rows, direction changes and removals. Repeat a choice if an outage prevented it from being applied.
 
+If Review says the copy history is incomplete, AegisSync cannot tell which version was last
+shared. This can happen when a folder was replaced or a report disagrees with the
+original job records. Check both sides before choosing a direction. To keep the only remaining copy,
+choose the direction from the side that has the file. To leave it alone, resolve the direction
+first and then choose **Skip** where available. If you restore missing job records, choose
+**Refresh** to compare again.
+
 ## Keep a file that would be removed
 
 After the practice copy, leave `hello.txt` alone. Put a small file called `extra.txt` in the right folder only. In Jobs, select **Practice copy** and choose **Run** to prepare a new plan.
@@ -146,7 +154,7 @@ A **baseline** records what the scan found on each side, updated with the change
 
 Select **Synchronise**, save the job and choose **Run**. Decide which side should supply each difference. If the trees match, approve the baseline run to record the starting point without copying files.
 
-After a Fast run, **Run with deep verify** starts a fresh comparison. The previous size and date alone cannot identify which version changed. Check both versions before choosing a direction.
+After a Fast run, **Run with deep verify** starts a fresh checksum comparison. If same-size copies differ, inspect both before choosing a direction. When one copy is missing or the sizes differ, both modes compare each remaining file’s size and modification time with its previous record. An edited survivor needs a decision.
 
 AegisSync checks both folder roots at completion without scanning the files again. If someone edits an unrelated file during Review or a transfer, the next comparison can pick up that edit.
 
@@ -179,16 +187,71 @@ Before pressing **Run** in Review, clear the filters. Check the receiving side f
 
 A safety warning may flag many overwrites, a large data volume or a wave of new files with the same extension. If you cannot explain the pattern, close Review, check the source and consult the administrator. Pressing **Run** approves the included work and the displayed safety findings.
 
+### If Run cannot reach the Orchestrator
+
+Keep Review open and read the message. Once the service is available, choose **Run**
+again in the same window. If the first request may have arrived, AegisSync checks that
+same request so it cannot start a second copy. If the service rejected the plan, correct
+the problem or choose **Refresh** before trying again.
+
+If an earlier job's status is unknown, the Orchestrator blocks preparation, **Refresh**
+and **Run**. Your current choices stay visible. Ask the administrator to restore access
+to the job records. Closing the desktop discards an unsubmitted Review. If you had
+already clicked **Run**, check Jobs for an accepted run before preparing another one.
+
 ### During execution
+
+Once the Orchestrator accepts **Run**, you can close AegisSync. The services continue working.
+Return to **Jobs** to see the result, even if the run finished days ago.
+
+Under **Settings → Configuration → Automatic recovery**, enter the number of whole hours a newly
+approved job can be interrupted and still resume automatically. The default is **24**. Set it
+to **0** to disable automatic recovery. Each interruption counts separately once work resumes.
+Operator pauses, time spent running and time away from the desktop do not count toward the limit.
+Existing jobs in progress keep the value they started with.
 
 | What you see | What is happening |
 | --- | --- |
 | Waiting or copying | A worker is waiting for resources or writing a temporary file on the receiving volume. |
+| Waiting for an endpoint | After the configured delay without an update (two minutes by default), Jobs shows the endpoint and how long the Orchestrator has waited. Check the endpoint service and its connection. A long transfer can also have a quiet period. |
+| Verifying... | The Orchestrator is checking incomplete or conflicting evidence. The job still holds its folders while a writer might have work left. |
+| Finished (unverified) | All writers have stopped. The report explains which transfer evidence was missing or inconsistent. The two-way baseline stays unchanged. Review the folders before approving a new run. |
 | Verifying | The receiver checks the temporary file against the expected checksum. A finished copy bar alone cannot establish success. |
 | Finalizing | The receiver checks that the target still matches the approved plan and puts the verified file into place. |
 | Skipped, failed or cancelled | Inspect the reason and the report. An intentional skip differs from a safety failure. |
 
 Expand progress details to see copying and verification separately. The time estimate can change as different drives and file sizes come into play. A completion sound can also signal failure or cancellation. Read the final status.
+
+Settings lets you turn completion sounds off for both Jobs and Review. The choice remains in effect when you restart the desktop or the Orchestrator.
+
+### When a file is temporarily locked
+
+AegisSync shows the waiting file while other files continue. If an application is listed,
+check whether you have the file open. Save your changes and close it normally if appropriate.
+A listed application was using the file when the wait began. It may have released it since.
+
+By default each endpoint waits at least ten minutes per file and can keep retrying while it works
+on other files in the same batch. If a lock expires, the old action can never touch that file
+again. A locked file during scanning can block the folder pair so that missing data cannot
+be mistaken for a deletion. After resolving the lock, start a fresh sync and review its plan.
+
+### Changing wait limits
+
+Open **Settings → Configuration → Wait limits**. Enter whole minutes and save. Changes apply
+to new work. A job already approved keeps its limits, even while the desktop is closed.
+
+| Setting | Default | What it controls |
+| --- | ---: | --- |
+| Locked file | 10 | Minimum time to retry a blocked file |
+| Transfer proof or rename record | 2 | Minimum time to regain access to the evidence of a transfer |
+| Job record | 2 | How long to retry access to a busy job record |
+| Preparation pickup | 5 | Time for an endpoint to pick up a preparation request |
+| Show stalled endpoint after | 2 | When Jobs starts showing an elapsed wait |
+
+Zero allows immediate failure once independent work is done. A zero notice delay shows
+the wait immediately. The notice never stops a job. If a transfer record stays locked,
+AegisSync reports that it cannot confirm the outcome. An earlier file deadline still applies.
+Automatic recovery after an interruption is configured separately in hours.
 
 ### If you need to stop
 
@@ -216,7 +279,7 @@ Pause new submissions while you identify the affected job. Note its **Run id**, 
 
 | Symptom | Next step |
 | --- | --- |
-| Connection lost after Run | Reconnect and look for the original run. Ask the administrator to check acceptance before submitting again. |
+| No reply after Run | Keep Review open. Restore the Orchestrator and click **Run** again in that window. If the desktop closed, check Jobs for the original run. |
 | Destination changed or checksum failed | Preserve both versions and the report. Have the administrator inspect the failed payload. Prepare a fresh plan only after the original run settles. |
 | A file was removed by mistake | Stop further runs. Give the administrator the original path, holding path, receiving side and run ID. A recycled file restores to the holding path first. A permanent removal needs a backup. |
 | No progress after a restart | Reopen the same run. Record the last State and time. A reachable exchange folder alone cannot prove a worker is running. |

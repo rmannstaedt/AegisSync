@@ -172,9 +172,7 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 if (!endpointExecution || string.IsNullOrWhiteSpace(plan.JobDefinitionId))
                     return Invalid("Mirror actions require a reviewed, saved one-way endpoint job.");
                 if (action.Type == SyncActionType.Delete &&
-                    (action.Reason != plan.SourceSide.MissingReason() || action.ExpectedDestinationSizeBytes is null or < 0 ||
-                     action.ExpectedDestinationLastModifiedUtc is null ||
-                     !MirrorActions.IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm)))
+                    (action.Reason != plan.SourceSide.MissingReason() || !MirrorActions.HasDestinationEvidence(plan, action)))
                     return Invalid($"Removal of '{action.RelativePath}' is missing verified destination evidence.");
                 continue;
             }
@@ -301,16 +299,24 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
                 return Invalid("A two-way action uses an invalid file or directory path.");
             if (!approvedWrite)
                 continue;
-            if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite &&
-                (action.ExpectedSizeBytes is null or < 0 || action.ExpectedLastModifiedUtc is null ||
-                 !MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm)))
+            if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite && !HasCopySourceEvidence(plan, action))
                 return Invalid($"Copy of '{action.RelativePath}' is missing verified source evidence.");
             if (action.Type is SyncActionType.Delete or SyncActionType.CopyOverwrite &&
-                (action.ExpectedDestinationSizeBytes is null or < 0 || action.ExpectedDestinationLastModifiedUtc is null ||
-                 !MirrorActions.IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm)))
+                !MirrorActions.HasDestinationEvidence(plan, action))
                 return Invalid($"Change at '{action.RelativePath}' is missing verified destination evidence.");
         }
         return CheckRootOverlap(plan);
+    }
+
+    private static bool HasCopySourceEvidence(SyncPlan plan, SyncAction action)
+    {
+        if (action.ExpectedSizeBytes is null or < 0 || action.ExpectedLastModifiedUtc is null)
+            return false;
+        if (action.ExpectedChecksum is not null || action.ExpectedChecksumAlgorithm is not null)
+            return MirrorActions.IsSha256(action.ExpectedChecksum, action.ExpectedChecksumAlgorithm);
+        // The source endpoint hashes these files while staging the approved copy.
+        return plan.CompareMode == CompareMode.Fast || action.Type == SyncActionType.CopyNew ||
+            action.ExpectedSizeBytes != action.ExpectedDestinationSizeBytes;
     }
 
     private static PlanAdmissionRejection? CheckTwoWayPhysicalPaths(

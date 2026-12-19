@@ -1,14 +1,17 @@
 namespace AegisSync.Presentation;
 
 // Minimal but functional profile editor.
-// Talks to the orchestrator through IOrchestratorControlClient (/profiles surface). The actual
+// Talks to the orchestrator through IProfileClient (/profiles surface). The actual
 // JsonProfileRepository implementation is on the server; this VM only manipulates DTOs.
 public partial class ProfileEditorViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IProfileClient _client;
     private readonly IFolderPicker? _folderPicker;
     private bool _generateIdentityOnSave;
     private string? _profileRevision;
+    private IReadOnlyList<EndpointDefinitionDto> _endpoints = [];
+    private long _generation;
+    private long _editVersion;
     private bool _suppressDirtyTracking;
 
     [ObservableProperty]
@@ -44,7 +47,7 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(SyncMode.TwoWay), SyncDirectionLabels.Synchronise)
     ];
 
-    public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
+    public ProfileEditorViewModel(IProfileClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
         _folderPicker = folderPicker;
@@ -52,30 +55,8 @@ public partial class ProfileEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task LoadAsync(string name, CancellationToken ct = default)
-    {
-        IsBusy = true;
-        ErrorMessage = null;
-        StatusMessage = null;
-        try
-        {
-            var profile = await _client.GetProfileAsync(name, ct);
-            if (profile is null)
-            {
-                ErrorMessage = $"Job definition '{name}' not found.";
-                return;
-            }
-            LoadProfile(name, profile);
-        }
-        catch (Exception ex)
-        {
-            ErrorMessage = ex.Message;
-        }
-        finally
-        {
-            IsBusy = false;
-        }
-    }
+    public async Task LoadAsync(string name, CancellationToken ct = default) =>
+        await LoadDraftAsync(name, null, copy: false, ct);
 
     public void LoadProfile(string storageName, ProfileDto profile, string? statusMessage = null)
     {
@@ -85,6 +66,9 @@ public partial class ProfileEditorViewModel : ObservableObject
             _generateIdentityOnSave = false;
             ProfileName = storageName;
             _profileRevision = profile.Revision;
+            _generation++;
+            IsBusy = false;
+            _endpoints = profile.Endpoints.ToArray();
             ProfileId = profile.Id;
             ProfileDisplayName = profile.Name;
             FolderPairs.Clear();
@@ -109,6 +93,10 @@ public partial class ProfileEditorViewModel : ObservableObject
         try
         {
             _generateIdentityOnSave = false;
+            _generation++;
+            IsBusy = false;
+            _endpoints = [];
+            _profileRevision = null;
             ProfileName = null;
             ProfileId = null;
             ProfileDisplayName = null;
@@ -133,6 +121,10 @@ public partial class ProfileEditorViewModel : ObservableObject
         try
         {
             _generateIdentityOnSave = true;
+            _generation++;
+            IsBusy = false;
+            _endpoints = [];
+            _profileRevision = null;
             ProfileName = null;
             ProfileId = null;
             ProfileDisplayName = null;
@@ -152,27 +144,43 @@ public partial class ProfileEditorViewModel : ObservableObject
         NotifyCanSaveChanged();
     }
 
-    public async Task<bool> LoadCopyAsync(string sourceName, CancellationToken ct = default)
+    public Task<bool> LoadCopyAsync(string sourceName, CancellationToken ct = default) =>
+        LoadDraftAsync(sourceName, null, copy: true, ct);
+
+    internal async Task<bool> LoadDraftAsync(string sourceName, string? definitionId, bool copy, CancellationToken ct)
     {
+        var generation = ++_generation;
         IsBusy = true;
         ErrorMessage = null;
         StatusMessage = null;
         try
         {
             var profile = await _client.GetProfileAsync(sourceName, ct);
-            if (profile is null)
+            if (generation != _generation)
+                return false;
+            if (profile is null || definitionId is not null && definitionId != profile.Id)
             {
-                ErrorMessage = $"Job definition '{sourceName}' not found.";
+                ErrorMessage = $"Job definition '{sourceName}' was not found or was replaced. Refresh Jobs.";
                 return false;
             }
+            if (!copy)
+            {
+                LoadProfile(sourceName, profile);
+                return true;
+            }
 
+            var copyName = await CreateUniqueCopyDisplayNameAsync(profile.Name, ct);
+            if (generation != _generation)
+                return false;
             _suppressDirtyTracking = true;
             try
             {
                 _generateIdentityOnSave = true;
                 ProfileName = null;
                 ProfileId = null;
-                ProfileDisplayName = await CreateUniqueCopyDisplayNameAsync(profile.Name, ct);
+                _endpoints = profile.Endpoints.ToArray();
+                _profileRevision = null;
+                ProfileDisplayName = copyName;
                 FolderPairs.Clear();
                 foreach (var p in profile.FolderPairs)
                     FolderPairs.Add(EditableFolderPair.From(p));
@@ -191,12 +199,14 @@ public partial class ProfileEditorViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (generation == _generation)
+                ErrorMessage = ex.Message;
             return false;
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _generation)
+                IsBusy = false;
         }
     }
 
@@ -265,40 +275,62 @@ public partial class ProfileEditorViewModel : ObservableObject
     public async Task SaveAsync(CancellationToken ct = default)
     {
         var displayName = CleanJobName(ProfileDisplayName);
-        if (displayName is null) return;
+        if (displayName is null || IsBusy) return;
+        var generation = _generation;
         IsBusy = true;
         ErrorMessage = null;
         StatusMessage = null;
         try
         {
             ProfileDisplayName = displayName;
+            var version = _editVersion;
+            var pairs = FolderPairs.Select(p => p.ToDto()).ToArray();
             var profileName = await ResolveProfileNameForSaveAsync(displayName, ct);
-            if (profileName is null) return;
+            if (profileName is null || generation != _generation) return;
             var profileId = string.IsNullOrWhiteSpace(ProfileId) ? profileName : ProfileId.Trim();
 
             var dto = new ProfileDto(
                 SchemaVersion: "1",
                 Id: profileId,
                 Name: displayName,
-                FolderPairs: FolderPairs.Select(p => p.ToDto()).ToArray(),
-                Endpoints: []);
+                FolderPairs: pairs,
+                Endpoints: _endpoints);
             var expectedRevision = ProfileName is null ? null : _profileRevision;
             var saved = await _client.SaveProfileAsync(new SaveProfileRequestDto(profileName, dto, expectedRevision), ct);
-            ProfileName = profileName;
-            _profileRevision = saved.Revision;
-            ProfileId = saved.DefinitionId ?? profileId;
-            _generateIdentityOnSave = false;
-            IsDirty = false;
+            if (generation != _generation)
+                return;
+            if (saved.Name != profileName || string.IsNullOrWhiteSpace(saved.Revision) ||
+                expectedRevision is not null && saved.DefinitionId is not null && saved.DefinitionId != profileId)
+                throw new InvalidOperationException("The saved definition does not match this draft. Reload before continuing.");
+
+            // Keep the new revision even when the user made another edit in flight.
+            _suppressDirtyTracking = true;
+            try
+            {
+                ProfileName = profileName;
+                _profileRevision = saved.Revision;
+                ProfileId = saved.DefinitionId ?? profileId;
+                _generateIdentityOnSave = false;
+            }
+            finally { _suppressDirtyTracking = false; }
+            IsDirty = _editVersion != version;
+            if (IsDirty)
+            {
+                StatusMessage = "The submitted changes were saved. Later edits are still unsaved.";
+                return;
+            }
             StatusMessage = $"Saved job definition '{displayName}'.";
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            ErrorMessage = $"Save failed: {ex.Message}";
+            if (generation == _generation)
+                ErrorMessage = $"Save failed: {ex.Message}";
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _generation)
+                IsBusy = false;
         }
     }
 
@@ -387,6 +419,8 @@ public partial class ProfileEditorViewModel : ObservableObject
 
     private void OnEditablePairPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (sender is EditableFolderPair pair && !FolderPairs.Contains(pair))
+            return;
         MarkDirty();
         NotifyCanSaveChanged();
     }
@@ -395,6 +429,7 @@ public partial class ProfileEditorViewModel : ObservableObject
     {
         if (pair is null || _folderPicker is null || IsBusy)
             return;
+        var generation = _generation;
 
         IsBusy = true;
         ErrorMessage = null;
@@ -403,7 +438,7 @@ public partial class ProfileEditorViewModel : ObservableObject
             var title = pickLeft ? "Pick LEFT path for pair" : "Pick RIGHT path for pair";
             var initialPath = pickLeft ? pair.LeftPath : pair.RightPath;
             var picked = await _folderPicker.PickFolderAsync(title, initialPath);
-            if (picked is null)
+            if (picked is null || generation != _generation || !FolderPairs.Contains(pair))
                 return;
 
             if (pickLeft)
@@ -414,18 +449,23 @@ public partial class ProfileEditorViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            ErrorMessage = $"Folder pick failed: {ex.Message}";
+            if (generation == _generation)
+                ErrorMessage = $"Folder pick failed: {ex.Message}";
         }
         finally
         {
-            IsBusy = false;
+            if (generation == _generation)
+                IsBusy = false;
         }
     }
 
     private void MarkDirty()
     {
         if (!_suppressDirtyTracking)
+        {
+            _editVersion++;
             IsDirty = true;
+        }
     }
 
     private EditableFolderPair CreateDefaultPair()

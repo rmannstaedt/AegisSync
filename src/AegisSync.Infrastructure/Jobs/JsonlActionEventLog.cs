@@ -8,7 +8,10 @@ public sealed class JsonlActionEventLog : IActionEventLog
 
     private readonly string _path;
 
-    public JsonlActionEventLog(string path) => _path = path;
+    private readonly bool _requireExisting;
+
+    public JsonlActionEventLog(string path, bool requireExisting = false) =>
+        (_path, _requireExisting) = (path, requireExisting);
 
     public Task FlushAsync(CancellationToken cancellationToken = default)
     {
@@ -101,7 +104,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
     public async IAsyncEnumerable<ActionEvent> ReadAllAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(_path)) yield break;
+        if (!_requireExisting && !File.Exists(_path)) yield break;
 
         await using var stream = new FileStream(
             _path,
@@ -120,7 +123,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
             using var doc = TryParseEventLine(line);
             if (doc is null)
             {
-                if (IsTrailingPartialLine(reader))
+                if (!_requireExisting && IsTrailingPartialLine(reader))
                     yield break;
 
                 throw new InvalidDataException(
@@ -137,7 +140,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
         {
             return new ActionEvent
             {
-                ActionId = root.GetProperty("actionId").GetString()!,
+                ActionId = root.GetProperty("actionId").GetString() ?? throw new InvalidDataException("Action ID is missing."),
                 RelativePath = root.TryGetProperty("relativePath", out var path) && path.ValueKind == JsonValueKind.String
                     ? path.GetString() : null,
                 Timestamp = root.GetProperty("timestamp").GetDateTimeOffset(),

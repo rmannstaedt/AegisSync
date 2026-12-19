@@ -5,7 +5,7 @@ namespace AegisSync.Presentation;
 // fetch each report. Open-file / Open-folder are handled through IFileOpener.
 public partial class ReportsListViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IReportsClient _client;
     private readonly IFileOpener? _fileOpener;
 
     public ObservableCollection<ReportRowViewModel> Reports { get; } = [];
@@ -19,7 +19,7 @@ public partial class ReportsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public ReportsListViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
+    public ReportsListViewModel(IReportsClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;
@@ -107,6 +107,7 @@ public sealed class ReportRowViewModel
     public string Outcome => (Report.TerminalStatus ?? Summary.Status) switch
     {
         JobStatus.Cancelled => "Cancelled",
+        JobStatus.Unverified => JobEvidenceText.Unverified,
         JobStatus.Failed => "Failed",
         _ when Report.Summary.Failed > 0 || Report.Summary.VerificationFailed > 0 => "Failed",
         _ when Report.Summary.Skipped > 0 => "Succeeded (with warnings)",

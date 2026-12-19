@@ -13,12 +13,19 @@ public sealed class ReportBuilder
     internal async Task<(IReadOnlyList<ActionCurrentState> States, RunReport Report)> BuildSnapshotAsync(
         JobHandle job, CancellationToken cancellationToken, PerformanceObservationBuilder.Accumulator? timing = null)
     {
-        var rows = new Dictionary<string, Row>(job.Plan.Actions.Count, StringComparer.Ordinal);
-        foreach (var action in job.Plan.Actions)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            rows.Add(action.ActionId, new Row());
-        }
+        var rows = await ReadRowsAsync(job, cancellationToken, timing);
+        return Project(job, rows, _clock.UtcNow, cancellationToken);
+    }
+
+    // Older one-way jobs did not retain the completion evidence. Recreate their
+    // projection from the journal without publishing anything or sampling a new clock.
+    internal static async Task<RunReport> ReplayPublishedAsync(JobHandle job, DateTimeOffset publishedAt, CancellationToken ct) =>
+        Project(job, await ReadRowsAsync(job, ct, null), publishedAt, ct).Report;
+
+    private static async Task<Dictionary<string, Row>> ReadRowsAsync(
+        JobHandle job, CancellationToken cancellationToken, PerformanceObservationBuilder.Accumulator? timing)
+    {
+        var rows = EmptyRows(job, cancellationToken);
 
         // The current-state file and both reports must describe the same prefix of the journal.
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
@@ -29,6 +36,26 @@ public sealed class ReportBuilder
             row.Observe(ev);
         }
 
+        return rows;
+    }
+
+    internal (IReadOnlyList<ActionCurrentState> States, RunReport Report) WithoutJournal(JobHandle job, CancellationToken ct) =>
+        Project(job, EmptyRows(job, ct), _clock.UtcNow, ct);
+
+    private static Dictionary<string, Row> EmptyRows(JobHandle job, CancellationToken ct)
+    {
+        var rows = new Dictionary<string, Row>(job.Plan.Actions.Count, StringComparer.Ordinal);
+        foreach (var action in job.Plan.Actions)
+        {
+            ct.ThrowIfCancellationRequested();
+            rows.Add(action.ActionId, new Row());
+        }
+        return rows;
+    }
+
+    private static (IReadOnlyList<ActionCurrentState> States, RunReport Report) Project(
+        JobHandle job, Dictionary<string, Row> rows, DateTimeOffset generatedAt, CancellationToken cancellationToken)
+    {
         var states = new List<ActionCurrentState>(rows.Count);
         var entries = new List<ActionReportEntry>(rows.Count);
         foreach (var action in job.Plan.Actions)
@@ -38,7 +65,8 @@ public sealed class ReportBuilder
             var current = new ActionCurrentState
             {
                 ActionId = action.ActionId, State = row.State,
-                LastMessage = row.Message, LastTransitionAt = row.Timestamp
+                LastMessage = row.Message, LastTransitionAt = row.Timestamp,
+                TransferProof = row.State == ActionState.Finalized ? row.TransferProof : null
             };
             states.Add(current);
             entries.Add(new ActionReportEntry
@@ -55,6 +83,7 @@ public sealed class ReportBuilder
                 ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum :
                     action.ExpectedChecksum ?? row.Expected,
                 ActualChecksum = row.Actual,
+                TransferProof = current.TransferProof,
                 VerifiedCopyRoots = current.State == ActionState.Finalized ? row.CopyRoots : null,
                 FailedPayloadPath = row.FailedPath,
                 MirrorHoldingPath = row.HoldingPath,
@@ -74,7 +103,7 @@ public sealed class ReportBuilder
         return (states, new RunReport
         {
             RunId = job.Metadata.RunId,
-            GeneratedAt = _clock.UtcNow,
+            GeneratedAt = generatedAt,
             SyncMode = job.Plan.SyncMode,
             CompareMode = job.Plan.CompareMode,
             LeftRoot = job.Plan.LeftRoot,
@@ -108,6 +137,7 @@ public sealed class ReportBuilder
         public string? Source { get; private set; }
         public string? Destination { get; private set; }
         public VerifiedCopyRoots? CopyRoots { get; private set; }
+        public TransferProof? TransferProof { get; private set; }
 
         public void Observe(ActionEvent ev)
         {
@@ -115,7 +145,10 @@ public sealed class ReportBuilder
             Timestamp = ev.Timestamp;
             Message = ev.Message;
             if (State == ActionState.Finalized)
+            {
                 CopyRoots = ev.Details is { } finalized ? VerifiedCopyRootDetails.Read(finalized) : null;
+                TransferProof = EndpointCompletionEvidence.ReadFinalization(ev);
+            }
             if (ev.Details is not { } details)
                 return;
             foreach (var (key, value) in details)

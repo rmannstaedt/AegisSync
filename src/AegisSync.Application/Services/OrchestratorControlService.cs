@@ -7,7 +7,7 @@ public sealed class JobControlTerminalException(JobStatus? status = null) : Inva
 }
 
 // Applies operator intent to a run or its committed nonterminal children.
-public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore groups, IJobPauseController control)
+public sealed class OrchestratorControlService(IJobReader jobs, IJobGroupStore groups, IJobPauseController control)
 {
     public async Task<JobControlResult> RequestAsync(string runId, JobControlMode mode, CancellationToken ct)
     {

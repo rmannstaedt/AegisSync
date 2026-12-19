@@ -8,6 +8,10 @@ public static class ProfileValidator
     {
         var results = new List<PreflightCheckResult>();
 
+        if (profile.SchemaVersion != SyncProfile.CurrentSchemaVersion)
+            results.Add(new PreflightCheckResult(PreflightSeverity.Error, "PROFILE_SCHEMA_UNSUPPORTED",
+                $"Unsupported profile schema version '{profile.SchemaVersion}'.", "profile.schemaVersion"));
+
         if (string.IsNullOrWhiteSpace(profile.Id))
         {
             results.Add(new PreflightCheckResult(
@@ -36,7 +40,7 @@ public static class ProfileValidator
         // Per-pair checks.
         foreach (var pair in profile.FolderPairs)
         {
-            if (pair.IsEnabled && !ManagedEndpointRoles.MatchesConfiguredPair(pair))
+            if (!ManagedEndpointRoles.MatchesConfiguredPair(pair))
             {
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Error, "PROFILE_PAIR_ENDPOINTS_UNSUPPORTED",

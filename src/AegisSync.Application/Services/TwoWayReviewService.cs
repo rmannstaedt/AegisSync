@@ -17,30 +17,28 @@ public sealed class TwoWayReviewService(
             !PathEquals(pair.LeftPath, left.Header.RootPath) || !PathEquals(pair.RightPath, right.Header.RootPath))
             throw new InvalidDataException("The inventories do not bind the managed endpoints to the configured pair.");
 
-        var leftRoot = new TwoWayInventory(left, pair.CompareMode).Root;
-        var rightRoot = new TwoWayInventory(right, pair.CompareMode).Root;
+        var leftRoot = new TwoWayInventory(left).Root;
+        var rightRoot = new TwoWayInventory(right).Root;
         var binding = new TwoWayPairBinding(
             definitionId, pair.Id, endpointPaths.Revision ?? "", left.Header.RootPath, right.Header.RootPath,
             leftRoot.PhysicalPath, rightRoot.PhysicalPath, leftRoot.VolumeIdentity, rightRoot.VolumeIdentity);
         var head = await store.ReadCurrentAsync(binding, ct);
         var capturedAt = clock.UtcNow;
-        // Version 7 identifies reviews prepared with the current comparison rules. Version 4
-        // reviews still reconstruct their original actions, including after an upgrade.
+        // Record the comparison rules independently of the snapshot identifier.
         var snapshot = new TwoWaySnapshot(
             new(TwoWaySnapshotMetadata.CurrentVersion, Guid.CreateVersion7(capturedAt).ToString("N"), head?.Metadata.Id,
                 SettlementRunId: null, binding, pair.CompareMode, capturedAt, defaults,
-                selectionStartedAt ?? (left.Header.ScannedAt < right.Header.ScannedAt ? left.Header.ScannedAt : right.Header.ScannedAt)),
+                selectionStartedAt ?? (left.Header.ScannedAt < right.Header.ScannedAt ? left.Header.ScannedAt : right.Header.ScannedAt))
+                { SelectiveComparison = true, ComparisonRules = ReviewComparisonRules.ModeSpecific },
             left, right);
         var usable = UsableBaseline(snapshot, head);
-        if (history is not null)
-        {
-            var priorCopies = await history.ReadAsync(snapshot, head, ct);
-            if (priorCopies.Length > 0)
-                snapshot = snapshot with { PriorOneWayCopies = priorCopies };
-        }
+        snapshot = await ResolveHistoryAsync(snapshot, head, includeCopies: true, ct);
+        if (snapshot.Metadata.RequiresFreshChoices)
+            usable = null;
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
-        if (previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
+        if (!snapshot.Metadata.RequiresFreshChoices &&
+            previousReview?.TwoWayReview is { } earlier && plan.TwoWayReview is { } current &&
             previousReview.JobDefinitionId == definitionId && earlier.ExpectedGeneration == head?.Metadata.Id &&
             previousReview.CompareMode == pair.CompareMode && earlier.RootRevision == current.RootRevision &&
             await SameBindingAsync(earlier.SnapshotId, binding, ct))
@@ -59,7 +57,7 @@ public sealed class TwoWayReviewService(
 
     public async Task<SyncPlan> ReviseAsync(SyncPlan plan, IReadOnlyList<TwoWayChoiceDto> changes, CancellationToken ct)
     {
-        var (_, planner) = await OpenAsync(plan, ct);
+        var (_, planner) = await OpenAsync(plan, validateHistory: false, ct);
         return planner.Generate(MergeChoices(plan, changes));
     }
 
@@ -120,8 +118,16 @@ public sealed class TwoWayReviewService(
 
     public async Task<TwoWaySnapshot> ValidateAsync(SyncPlan plan, CancellationToken ct)
     {
-        var (snapshot, _) = await OpenAsync(plan, ct);
+        var (snapshot, _) = await OpenAsync(plan, validateHistory: true, ct);
         return snapshot;
+    }
+
+    // Outside the admission gate, check the saved definition without consulting a live writer's history.
+    internal async Task CheckReviewDefinitionAsync(
+        SyncPlan plan, string? definitionName, string? folderPairId, CancellationToken ct)
+    {
+        var snapshot = await store.ReadReviewAsync(RequireReview(plan).SnapshotId, ct);
+        await CheckDefinitionAsync(snapshot, definitionName, folderPairId, ct);
     }
 
     // Checks saved configuration again at submission and under the dispatch gate before any work is signed.
@@ -129,9 +135,16 @@ public sealed class TwoWayReviewService(
         SyncPlan plan, string? definitionName, string? folderPairId, CancellationToken ct)
     {
         var snapshot = await ValidateAsync(plan, ct);
+        await CheckDefinitionAsync(snapshot, definitionName, folderPairId, ct);
+        return snapshot;
+    }
+
+    private async Task CheckDefinitionAsync(
+        TwoWaySnapshot snapshot, string? definitionName, string? folderPairId, CancellationToken ct)
+    {
         var binding = snapshot.Metadata.Binding;
         var profile = await ReadDefinitionAsync(definitionName, ct);
-        var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId && pair.IsEnabled);
+        var pair = profile.FolderPairs.SingleOrDefault(pair => pair.Id == binding.FolderPairId);
         var defaults = snapshot.Metadata.Defaults;
         if (profile.Id != binding.JobDefinitionId || folderPairId != binding.FolderPairId ||
             pair is null || pair.SyncMode != (defaults?.Mode ?? SyncMode.TwoWay) ||
@@ -139,7 +152,6 @@ public sealed class TwoWayReviewService(
             !ManagedEndpointRoles.MatchesConfiguredPair(pair) ||
             !PathEquals(pair.LeftPath, binding.LeftPath) || !PathEquals(pair.RightPath, binding.RightPath))
             throw new WizardEngineValidationException("two-way-definition-changed", "The saved job or folder pair changed. Select Refresh in Review.");
-        return snapshot;
     }
 
     public async Task<SyncProfile> ReadDefinitionAsync(string? definitionName, CancellationToken ct)
@@ -150,16 +162,50 @@ public sealed class TwoWayReviewService(
         return await profiles.ReadAsync(Path.Combine(workspace.ProfilesFolder, definitionName + ".profile.json"), ct);
     }
 
-    private async Task<(TwoWaySnapshot Snapshot, TwoWayPlanner Planner)> OpenAsync(SyncPlan plan, CancellationToken ct)
+    // Preparation, submission and dispatch derive evidence from the same
+    // captured observations. Row edits can reuse the comparison until Run.
+    private async Task<TwoWaySnapshot> ResolveHistoryAsync(TwoWaySnapshot snapshot, TwoWaySnapshot? head,
+        bool includeCopies, CancellationToken ct)
     {
-        var review = plan.TwoWayReview ?? throw new WizardEngineValidationException("two-way-review-required", "Prepare the two-way pair for Review again.");
+        var settlement = head is not null && history is not null ? await history.ReadVerifiedSettlementAsync(head, ct) : null;
+        if (head is not null && settlement is null)
+            return snapshot with { Metadata = snapshot.Metadata with { RequiresFreshChoices = true } };
+        if (!includeCopies) return snapshot;
+
+        var inventories = snapshot with { PriorOneWayCopies = null, IncompleteHistoryPaths = null };
+        return history is null ? inventories : await history.WithEvidenceAsync(inventories, settlement, endpointPaths, ct);
+    }
+
+    private static TwoWayReview RequireReview(SyncPlan plan) => plan.TwoWayReview ??
+        throw new WizardEngineValidationException("two-way-review-required", "Prepare the two-way pair for Review again.");
+
+    private async Task<(TwoWaySnapshot Snapshot, TwoWayPlanner Planner)> OpenAsync(
+        SyncPlan plan, bool validateHistory, CancellationToken ct)
+    {
+        var review = RequireReview(plan);
         var snapshot = await store.ReadReviewAsync(review.SnapshotId, ct);
         var head = await store.ReadCurrentAsync(snapshot.Metadata.Binding, ct);
         if (review.ExpectedGeneration != head?.Metadata.Id || review.ExpectedGeneration != snapshot.Metadata.PreviousGeneration ||
             snapshot.Metadata.Binding.EndpointPathRevision != (endpointPaths.Revision ?? ""))
             throw new WizardEngineValidationException("two-way-review-stale", "The baseline or endpoint path configuration changed. Select Refresh in Review.");
 
-        var planner = new TwoWayPlanner(snapshot, UsableBaseline(snapshot, head));
+        var usable = UsableBaseline(snapshot, head);
+        if (snapshot.Metadata.RequiresFreshChoices)
+            usable = null;
+        else
+        {
+            var current = await ResolveHistoryAsync(snapshot, head, validateHistory, ct);
+            if (current.Metadata.RequiresFreshChoices)
+                throw new WizardEngineValidationException("two-way-review-stale",
+                    "The prior run cannot be verified. Select Refresh and review the affected files again.");
+
+            if (validateHistory && (!(snapshot.PriorOneWayCopies ?? []).SequenceEqual(current.PriorOneWayCopies ?? []) ||
+                !(snapshot.IncompleteHistoryPaths ?? []).SequenceEqual(current.IncompleteHistoryPaths ?? [])))
+                throw new WizardEngineValidationException("two-way-review-stale",
+                    "The copy history changed after Review. Select Refresh and review the affected files again.");
+            snapshot = current;
+        }
+        var planner = new TwoWayPlanner(snapshot, usable);
         var original = planner.Generate(review.Resolutions);
         if (PlanRevision.Compute(original) != PlanRevision.Compute(plan))
             throw new WizardEngineValidationException("two-way-review-changed", "The plan differs from its stored comparison and choices. Select Refresh in Review.");
@@ -191,7 +237,8 @@ public sealed class TwoWayReviewService(
         // Only a confirmed absence can enter deletion comparison without a continuing directory ID.
         RequireContinuity(snapshot.Left.Header.ObservedRoot, head.Left.Header.ObservedRoot);
         RequireContinuity(snapshot.Right.Header.ObservedRoot, head.Right.Header.ObservedRoot);
-        if (snapshot.Metadata.CompareMode == CompareMode.Checksum && head.Metadata.CompareMode != CompareMode.Checksum)
+        if (!snapshot.Metadata.SelectiveComparison &&
+            snapshot.Metadata.CompareMode == CompareMode.Checksum && head.Metadata.CompareMode != CompareMode.Checksum)
             return null;
 
         return head;

@@ -11,6 +11,7 @@ public sealed record RunReport
     public JobStatus? TerminalStatus { get; init; }
     public string? BaselineGeneration { get; init; }
     public string? BaselineFailure { get; init; }
+    public string? UnverifiedReason { get; init; }
     public required SyncMode SyncMode { get; init; }
     public required CompareMode CompareMode { get; init; }
     public required string LeftRoot { get; init; }
@@ -66,6 +67,10 @@ public sealed record RunReportPerformanceHistoricalComparison
     public double? FinalizationOverheadDeltaPercent { get; init; }
 }
 
+// The accepted source digest and receiver identity from the finalization event.
+public sealed record TransferProof(string ReceiverOperation, string ActionId, long SizeBytes,
+    string Algorithm, string SourceChecksum);
+
 // Carries one action report record for comparison or reporting.
 public sealed record ActionReportEntry
 {
@@ -81,6 +86,7 @@ public sealed record ActionReportEntry
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }
     public VerifiedCopyRoots? VerifiedCopyRoots { get; init; }
+    public TransferProof? TransferProof { get; init; }
     // Reports v2 (Phase 5): populated when the staged executor recorded a failed-payload
     // location in the action's event detail (typically when FinalState is
     // DestinationVerificationFailed).

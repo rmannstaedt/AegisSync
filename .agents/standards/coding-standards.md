@@ -48,6 +48,10 @@ to justify a deviation.
 
 ## Code Shape
 
+Apply the repository's [automated review criteria](automated-review.md#review-criteria) to new and modified code.
+Keep regression tests with fixes and characterize behavior before structural changes. Review growth in
+complexity and repeated logic in context. Do not split a class solely to silence a metric.
+
 * Prefer classes, methods, and modules with one clear reason to change.
 * Prefer cohesive design over both god-classes and excessive micro-class fragmentation.
 * Keep interfaces narrow, meaningful, and use-case focused.

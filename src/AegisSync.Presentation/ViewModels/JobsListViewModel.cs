@@ -17,7 +17,7 @@ public sealed class DeepVerificationDetailsRequestedEventArgs : EventArgs
 // shown as history for the selected definition.
 public partial class JobsListViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IJobsClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Action<string>? _diagnosticsLog;
     private int _selectionLoadVersion;
@@ -31,7 +31,7 @@ public partial class JobsListViewModel : ObservableObject
 
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
-    public ProfileEditorViewModel? DefinitionEditor { get; }
+    private readonly IFolderPicker? _folderPicker;
     public ProfileEditorViewModel InlineDefinitionEditor { get; }
     public ObservableCollection<JobDefinitionRowViewModel> JobDefinitions { get; } = [];
 
@@ -65,10 +65,9 @@ public partial class JobsListViewModel : ObservableObject
     public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
 
     public JobsListViewModel(
-        IOrchestratorControlClient client,
+        IJobsClient client,
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
-        ProfileEditorViewModel? definitionEditor = null,
         IFolderPicker? folderPicker = null,
         IFileOpener? fileOpener = null,
         Action<string>? diagnosticsLog = null)
@@ -78,7 +77,7 @@ public partial class JobsListViewModel : ObservableObject
         _diagnosticsLog = diagnosticsLog;
         Details = details;
         WizardTasks = wizardTasks;
-        DefinitionEditor = definitionEditor;
+        _folderPicker = folderPicker;
         InlineDefinitionEditor = new ProfileEditorViewModel(client, folderPicker);
         InlineDefinitionEditor.PropertyChanged += OnInlineDefinitionEditorPropertyChanged;
         if (Details is not null)
@@ -202,8 +201,8 @@ public partial class JobsListViewModel : ObservableObject
     }
 
     public bool CanRun => SelectedDefinition?.IsReadyToRun == true;
-    public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
-    public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
+    public bool CanEditDefinition => SelectedDefinition is not null;
+    public bool CanCopyDefinition => SelectedDefinition is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanRunWithDeepVerify => SelectedDefinition?.IsReadyToRun == true;
     public bool CanOpenSelectedRun => SelectedRun is not null;
@@ -242,30 +241,26 @@ public partial class JobsListViewModel : ObservableObject
         }
     }
 
-    public async Task<bool> LoadSelectedDefinitionForEditingAsync(CancellationToken ct = default)
+    public ProfileEditorViewModel CreateDefinitionDraft()
     {
-        if (SelectedDefinition is null || DefinitionEditor is null)
-            return false;
-
-        await DefinitionEditor.LoadAsync(SelectedDefinition.Key, ct);
-        return true;
+        var draft = new ProfileEditorViewModel(_client, _folderPicker);
+        draft.NewProfile();
+        return draft;
     }
 
-    public Task<bool> PrepareEmptyDefinitionForEditingAsync(CancellationToken ct = default)
+    // Capture the selection before loading. Each window owns its editor, including
+    // pending replies, the stable definition identity and the revision it may replace.
+    public async Task<ProfileEditorViewModel?> OpenDefinitionDraftAsync(bool copy, CancellationToken ct = default)
     {
-        if (DefinitionEditor is null)
-            return Task.FromResult(false);
+        if (SelectedDefinition?.ToProfileSummary() is not { } selected)
+            return null;
 
-        DefinitionEditor.NewProfile();
-        return Task.FromResult(true);
-    }
-
-    public async Task<bool> PrepareSelectedDefinitionCopyForEditingAsync(CancellationToken ct = default)
-    {
-        if (SelectedDefinition is null || DefinitionEditor is null)
-            return false;
-
-        return await DefinitionEditor.LoadCopyAsync(SelectedDefinition.Key, ct);
+        var draft = new ProfileEditorViewModel(_client, _folderPicker);
+        var id = selected.DefinitionId ?? selected.Id;
+        if (await draft.LoadDraftAsync(selected.Name, id, copy, ct))
+            return draft;
+        ErrorMessage = draft.ErrorMessage;
+        return null;
     }
 
     [RelayCommand(CanExecute = nameof(CanEditInlineDefinition))]
@@ -307,6 +302,11 @@ public partial class JobsListViewModel : ObservableObject
         ErrorMessage = null;
         CurrentJobActionErrorMessage = null;
         await InlineDefinitionEditor.SaveAsync(ct);
+        if (InlineDefinitionEditor.IsDirty && string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
+        {
+            CurrentJobActionErrorMessage = "New edits are still unsaved. Save them before continuing.";
+            return false;
+        }
         if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
         {
             ErrorMessage = InlineDefinitionEditor.ErrorMessage;
@@ -1064,7 +1064,14 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         }
     }
 
-    public string StatusText => Status.ToString();
+    public string StatusText => Status switch
+    {
+        NamedJobStatus.Unverified => JobEvidenceText.Unverified,
+        NamedJobStatus.Verifying or NamedJobStatus.Running => Runs
+            .Where(run => !JobStatuses.IsTerminal(run.Status))
+            .OrderByDescending(run => run.CreatedAt).FirstOrDefault()?.EvidenceText ?? Status.ToString(),
+        _ => Status.ToString()
+    };
 
     public int TotalRuns
     {
@@ -1074,6 +1081,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
 
     public bool IsReadyToRun => Status is not NamedJobStatus.Preparing
         and not NamedJobStatus.Running
+        and not NamedJobStatus.Verifying
         and not NamedJobStatus.Paused;
 
     public ObservableCollection<JobFolderPairRowViewModel> FolderPairs { get; }
@@ -1100,6 +1108,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
 
         ApplyFolderPairs(detail?.FolderPairs ?? []);
         ApplyRuns(runs);
+        OnPropertyChanged(nameof(StatusText));
     }
 
     private void ApplyFolderPairs(IReadOnlyList<FolderPairDto> pairs)
@@ -1209,11 +1218,13 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             if (active.IsPaused)
                 return NamedJobStatus.Paused;
 
-            return NamedJobStatus.Running;
+            return active.Observation?.Verifying == true ? NamedJobStatus.Verifying : NamedJobStatus.Running;
         }
 
         var latest = runs.OrderByDescending(r => r.CreatedAt).First();
 
+        if (latest.Status == JobStatus.Unverified)
+            return NamedJobStatus.Unverified;
         if (latest.HasFailures)
             return NamedJobStatus.Failed;
 
@@ -1296,7 +1307,7 @@ public sealed class JobFolderPairRowViewModel : ObservableObject
     {
         Id = pair.Id;
         DisplayName = pair.DisplayName;
-        IsEnabled = pair.IsEnabled;
+        IsEnabled = true;
         LeftPath = pair.LeftPath;
         RightPath = pair.RightPath;
         SyncMode = pair.SyncMode;
@@ -1412,7 +1423,9 @@ public sealed class JobRunRowViewModel : ObservableObject
         private set => SetProperty(ref _isPaused, value);
     }
 
-    public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
+    internal EndpointObservationDto? Observation { get; private set; }
+    internal string? EvidenceText => JobEvidenceText.Describe(Status, Observation);
+    public string StatusText => _statusTextOverride ?? EvidenceText ?? (HasFailures ? "Failed" : Status.ToString());
 
     public void Update(JobRunRowViewModel source)
     {
@@ -1428,6 +1441,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = source.IsDeepVerification;
         HasFailures = source.HasFailures;
         IsPaused = source.IsPaused;
+        Observation = source.Observation;
         _statusTextOverride = source._statusTextOverride;
         OnPropertyChanged(nameof(StatusText));
     }
@@ -1446,6 +1460,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = false;
         HasFailures = HasFailureCounts(summary.FailedActions, summary.VerificationFailedActions);
         IsPaused = summary.IsPaused;
+        Observation = summary.EndpointObservation;
         _statusTextOverride = null;
     }
 
@@ -1466,6 +1481,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         HasFailures = summary.Children.Any(c =>
             HasFailureCounts(c.FailedActions, c.VerificationFailedActions));
         IsPaused = summary.IsPaused || summary.Children.Any(c => c.IsPaused);
+        Observation = summary.EndpointObservation;
         _statusTextOverride = null;
     }
 

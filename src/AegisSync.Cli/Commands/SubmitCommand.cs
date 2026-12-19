@@ -3,7 +3,8 @@ namespace AegisSync.Cli.Commands;
 // Binds CLI arguments for submit and translates the result to console output and an exit code.
 public static class SubmitCommand
 {
-    public static Command Build(ISyncPlanReader planReader, IPlanSafetyGuard planSafetyGuard)
+    public static Command Build(ISyncPlanReader planReader, IPlanSafetyGuard planSafetyGuard,
+        Func<string, HttpOrchestratorControlClient>? connect = null)
     {
         var planOption = new Option<FileInfo>("--plan", [])
         {
@@ -83,17 +84,26 @@ public static class SubmitCommand
                 var requestId = pr.GetValue(requestIdOption) ?? Guid.NewGuid();
                 try
                 {
-                    using var client = new HttpOrchestratorControlClient(WindowsLocalControlChannel.LocalAddress(address));
+                    var selector = WindowsLocalControlChannel.LocalAddress(address);
+                    using var client = connect?.Invoke(selector) ?? new HttpOrchestratorControlClient(selector);
                     var result = await client.SubmitAsync(new SubmitDto(planFile.FullName,
                         PlanRevision: PlanRevision.Compute(plan), RequestId: requestId), ct);
                     Console.WriteLine($"Run id:        {result.RunId}");
                     Console.WriteLine($"Plan:          {planFile.FullName}");
                     return 0;
                 }
-                catch (Exception ex) when (ex is HttpRequestException or ArgumentException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (ex is HttpRequestException or ArgumentException or IOException or
+                    InvalidDataException or TimeoutException or OperationCanceledException or System.Text.Json.JsonException)
                 {
-                    Console.Error.WriteLine($"Could not submit to the Orchestrator: {ex.Message}");
-                    Console.Error.WriteLine($"Submission request ID: {requestId:D}");
+                    ct.ThrowIfCancellationRequested();
+                    if (SubmissionRejection.Confirmed(ex, new(requestId, false)))
+                    {
+                        Console.Error.WriteLine($"Submission rejected. {ex.Message}");
+                        return 1;
+                    }
+                    Console.Error.WriteLine($"Could not confirm submission. {ex.Message}");
+                    Console.Error.WriteLine($"Retry with the same plan and --request-id {requestId:D}.");
                     return 1;
                 }
             }

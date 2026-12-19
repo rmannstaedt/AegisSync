@@ -9,7 +9,13 @@ public sealed class JsonProfileRepository : IProfileRepository
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    public async Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+    // Reads can run under the setup gate. Report contention immediately so admission
+    // and dispatch can release the gate before retrying the complete approval check.
+    public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
+        FileContention.RetryAsync(sourcePath, () => ReadOnceAsync(sourcePath, cancellationToken),
+            cancellationToken, underAdmissionGate: true);
+
+    private static async Task<SyncProfile> ReadOnceAsync(string sourcePath, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(
             sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
@@ -17,8 +23,9 @@ public sealed class JsonProfileRepository : IProfileRepository
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var root = doc.RootElement;
 
-        var schemaVersion = root.TryGetProperty("schemaVersion", out var sv) ? sv.GetString() ?? "1" : "1";
-        if (schemaVersion != "1")
+        var schemaVersion = root.TryGetProperty("schemaVersion", out var sv) ? sv.GetString() ?? SyncProfile.CurrentSchemaVersion
+            : SyncProfile.CurrentSchemaVersion;
+        if (schemaVersion != SyncProfile.CurrentSchemaVersion)
             throw new NotSupportedException($"Profile schemaVersion '{schemaVersion}' not supported.");
 
         var pairs = new List<FolderPair>();
@@ -72,6 +79,9 @@ public sealed class JsonProfileRepository : IProfileRepository
 
     public async Task WriteAsync(SyncProfile profile, string outputPath, CancellationToken cancellationToken = default)
     {
+        if (profile.SchemaVersion != SyncProfile.CurrentSchemaVersion)
+            throw new NotSupportedException($"Profile schemaVersion '{profile.SchemaVersion}' not supported.");
+
         var dto = new
         {
             schemaVersion = profile.SchemaVersion,
@@ -81,7 +91,7 @@ public sealed class JsonProfileRepository : IProfileRepository
             {
                 id = p.Id,
                 displayName = p.DisplayName,
-                isEnabled = p.IsEnabled,
+                isEnabled = true,
                 leftPath = p.LeftPath,
                 rightPath = p.RightPath,
                 leftEndpointId = p.LeftEndpointId,
@@ -107,10 +117,11 @@ public sealed class JsonProfileRepository : IProfileRepository
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(outputPath))
-                File.Replace(tempPath, outputPath, destinationBackupFileName: null);
-            else
-                File.Move(tempPath, outputPath);
+            await FileContention.RetryAsync(outputPath, () =>
+            {
+                FileContention.Publish(tempPath, outputPath);
+                return Task.FromResult(true);
+            }, cancellationToken, underAdmissionGate: true);
         }
         finally
         {

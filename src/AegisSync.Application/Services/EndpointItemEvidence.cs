@@ -1,18 +1,33 @@
 namespace AegisSync.Application;
 
 // Validates durable rows against the authorized batch before any retry, cancellation or projection.
-internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts, IFileSystem files)
+internal sealed class EndpointItemEvidence(IEndpointItemEvidenceStore artifacts, IFileSystem files, EndpointPayloadPaths paths, IClock clock)
 {
+    internal sealed class ProofUnavailable(EndpointWorkItemState success, FileBusyException error)
+        : IOException(error.Message, error)
+    {
+        internal EndpointWorkItemState Success => success;
+        internal FileBusyException Error => error;
+    }
+
     internal const int MaxItemAttempts = 3;
 
+    public static bool HasSettledDisposition(EndpointWorkItemState state) =>
+        (state.Status != EndpointWorkItemStatus.Succeeded || state.RecordWait is null) &&
+        (state.Status != EndpointWorkItemStatus.DestinationVerificationFailed || state.FailedPayloadSettled);
+
+    internal static bool IsSettledFailure(EndpointWorkItemState state) =>
+        state.Status == EndpointWorkItemStatus.Failed &&
+        (state.AttemptCount >= MaxItemAttempts || state.LastFailureKind == EndpointFailureKind.FileLocked);
+
     public static EndpointWorkResultItem? Terminal(EndpointWorkItem item, EndpointWorkItemState? state) =>
-        state is not null && EndpointWorkItemStatusRules.IsTerminal(state.Status) &&
-        (state.Status != EndpointWorkItemStatus.Failed || state.AttemptCount >= MaxItemAttempts)
+        state is not null && HasSettledDisposition(state) && EndpointWorkItemStatusRules.IsTerminal(state.Status) &&
+        (state.Status != EndpointWorkItemStatus.Failed || IsSettledFailure(state))
             ? ItemFromState(item, state)
             : null;
 
     public async Task<EndpointWorkItemState?> ReadAsync(string root, EndpointWorkRequest request,
-        EndpointWorkItem item, CancellationToken ct)
+        EndpointWorkItem item, CancellationToken ct, IPathAllowlist? recoveryPolicy = null, bool duringWork = false)
     {
         var path = EndpointJobLayout.EndpointWorkItemStatePath(root, request.OperationId.Value, item.ActionId);
         var state = await artifacts.TryReadItemStateAsync(path, ct);
@@ -23,12 +38,18 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
                 request.RunId!, item.ActionId, item.RelativePath, item.SourceSide!.Value))
             throw InvalidRow(item);
 
+        if (request.OperationKind == EndpointOperationKind.MirrorSourceCheck)
+        {
+            if (state.Status != EndpointWorkItemStatus.Queued && state.LockedSinceUtc is null)
+                throw InvalidRow(item);
+            return state;
+        }
+
         if (request.OperationKind == EndpointOperationKind.MirrorDestinationApply)
         {
             if (state.Status == EndpointWorkItemStatus.Succeeded &&
                 (!SamePath(state.FinalDestinationPath, Path.GetFullPath(Path.Combine(request.RootPath!, item.RelativePath))) ||
-                 item.MirrorAction == SyncActionType.Delete &&
-                 !EndpointCompletionEvidence.MatchesChecksum(item.ExpectedChecksum, state.ExpectedChecksum, state.ActualChecksum)))
+                 item.MirrorAction == SyncActionType.Delete && !MatchesRemoval(item, state)))
                 throw InvalidRow(item);
             return state;
         }
@@ -47,45 +68,79 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
         if (state.Status == EndpointWorkItemStatus.DestinationVerificationFailed)
         {
             var failed = FailedPath(root, request.OperationId, item.ActionId);
-            if (source)
+            if (source || state.FailedPayloadPath is not null &&
+                !SamePath(state.FailedPayloadPath, item.StagedPayloadPath) && !SamePath(state.FailedPayloadPath, failed))
                 throw InvalidRow(item);
-            // The archive may have committed between the two failure state writes.
-            if (SamePath(state.FailedPayloadPath, item.StagedPayloadPath) && files.FileExists(failed))
-                return state with { FailedPayloadPath = failed };
+            if (!state.FailedPayloadSettled)
+            {
+                // Recheck local policy after restart. Expired requests have no authority to probe payload paths.
+                var location = recoveryPolicy is not null && state.LockedSinceUtc is null &&
+                    paths.DestinationProblem(request, item, recoveryPolicy) is null
+                        ? RetainedLocation(files, item.StagedPayloadPath!, failed) : null;
+                state = state with
+                {
+                    FailedPayloadSettled = true,
+                    FailedPayloadPath = location,
+                    LastFailureMessage = location is null
+                        ? $"{state.LastFailureMessage} Could not confirm a unique retained payload location."
+                        : state.LastFailureMessage
+                };
+                await artifacts.WriteItemStateAsync(state, path, ct);
+            }
         }
 
         if (state.Status != EndpointWorkItemStatus.Succeeded)
             return state;
-        if (state.AttemptCount >= MaxItemAttempts || state.FinalSizeBytes != item.ExpectedSizeBytes ||
-            !SamePath(proofPath, state.SourceProofPath))
+        if (!SamePath(proofPath, state.SourceProofPath))
             throw InvalidRow(item);
 
-        if (source)
+        // A prior success may still be awaiting proof validation. Expiry forbids even a
+        // read-only probe of that record. Preserve its recorded checksum for diagnosis.
+        if (!duringWork && state.RecordWait is not null && EndpointLockDeadline.Expired(state, clock.UtcNow, request.Waits))
         {
-            var proof = await artifacts.TryReadSourceProofAsync(proofPath!, ct);
-            if (proof is null || !SourceProofMatches(request, item, proof) ||
-                state.ActualChecksum is not null && !string.Equals(state.ActualChecksum, proof.Checksum, StringComparison.OrdinalIgnoreCase))
-                throw InvalidRow(item);
-            return state with { ExpectedChecksum = proof.Checksum, ActualChecksum = proof.Checksum, ChecksumAlgorithm = proof.ChecksumAlgorithm };
+            state = state with
+            {
+                Status = EndpointWorkItemStatus.Failed, LastFailureKind = EndpointFailureKind.FileLocked,
+                LastFailureMessage = $"Proof lock timed out. Outcome unconfirmed. {state.LastFailureMessage}",
+                RecordWait = null, RetryAfterUtc = null, UpdatedAt = clock.UtcNow
+            };
+            await artifacts.WriteItemStateAsync(state, path, ct);
+            return state;
         }
 
-        if (!EndpointCompletionEvidence.MatchesDestination(item.DestinationPath!, item.ExpectedSizeBytes!.Value,
-                item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, state.FinalDestinationPath, state.FinalSizeBytes,
-                state.ExpectedChecksum, state.ActualChecksum, state.ChecksumAlgorithm))
-            throw InvalidRow(item);
-        // Fast comparison binds the actual digest only when the source publishes its proof.
-        if (item.ExpectedChecksum is null)
+        EndpointSourceProof? proof;
+        try
         {
-            var proof = await artifacts.TryReadSourceProofAsync(proofPath!, ct);
-            if (proof is null || !SourceProofMatches(request, item, proof) ||
-                !string.Equals(proof.Checksum, state.ActualChecksum, StringComparison.OrdinalIgnoreCase))
-                throw InvalidRow(item);
+            proof = source || item.ExpectedChecksum is null
+                ? await artifacts.TryReadSourceProofAsync(proofPath!, ct) : null;
         }
-        return state;
+        catch (FileBusyException ex) { throw new ProofUnavailable(state, ex); }
+        if (source && proof is null ||
+            !EndpointCompletionEvidence.MatchesTransfer(request, item, RecordedSuccess(state), proof))
+            throw InvalidRow(item);
+        if (state.RecordWait is not null)
+        {
+            state = state with
+            {
+                LockedSinceUtc = null, RecordWait = null, RetryAfterUtc = null, StorageRetryCount = 0,
+                LastFailureMessage = null, UpdatedAt = clock.UtcNow
+            };
+            await artifacts.WriteItemStateAsync(state, path, ct);
+        }
+        return source
+            ? state with { ExpectedChecksum = proof!.Checksum, ActualChecksum = proof.Checksum, ChecksumAlgorithm = proof.ChecksumAlgorithm }
+            : state;
     }
 
     internal static string FailedPath(string root, EndpointOperationId operation, string actionId) =>
         Path.Combine(root, EndpointJobLayout.FailedDir, operation.Value, actionId + ".payload.aegissync-failed");
+
+    internal static string? RetainedLocation(IFileSystem files, string stage, string archive)
+    {
+        var staged = files.FileExists(stage);
+        var archived = files.FileExists(archive);
+        return staged == archived ? null : staged ? stage : archive;
+    }
 
     private static bool SamePath(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
@@ -105,6 +160,7 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
                 _ => EndpointOperationStatus.Failed
             },
             AttemptCount = state.AttemptCount,
+            PerformedAt = state.PerformedAt,
             FailureKind = state.LastFailureKind,
             Message = state.LastFailureMessage ?? state.CompletionMessage ?? state.Status switch
             {
@@ -118,39 +174,23 @@ internal sealed class EndpointItemEvidence(IEndpointWorkArtifactStore artifacts,
             DestinationPath = state.FinalDestinationPath ?? item.DestinationPath,
             ExpectedChecksum = state.ExpectedChecksum ?? item.ExpectedChecksum,
             ActualChecksum = state.ActualChecksum,
-            ChecksumAlgorithm = state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
+            ChecksumAlgorithm = item.MetadataOnlyRemoval ? null : state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
             FinalSizeBytes = state.FinalSizeBytes,
             VerifiedCopyRoots = state.VerifiedCopyRoots
         };
 
-    public static bool SourceProofMatches(
-        EndpointWorkRequest request,
-        EndpointWorkItem item,
-        EndpointSourceProof proof) =>
-        proof.ActionId == item.ActionId &&
-        (request.ExpectedSyncRoot is null ||
-         proof.OperationId == TwoWayOperations.Copy(request.RunId!, item.SourceSide!.Value, onSource: true)) &&
-        (item.SourceProofPath is null
-            ? proof.OperationId == request.OperationId
-            : EndpointJobLayout.IsSafeSegment(proof.OperationId.Value) &&
-              string.Equals(Path.GetFileName(item.SourceProofPath),
-                  EndpointJobLayout.EndpointSourceProofFileName(proof.OperationId.Value, item.ActionId),
-                  StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.RunId, request.RunId, StringComparison.Ordinal) &&
-        string.Equals(proof.RelativePath, item.RelativePath, StringComparison.Ordinal) &&
-        proof.SourceSide == item.SourceSide &&
-        proof.DestinationSide == item.DestinationSide &&
-        Equals(proof.SourceEndpointId, request.SourceEndpointId) &&
-        Equals(proof.DestinationEndpointId, request.DestinationEndpointId) &&
-        string.Equals(proof.StagedPayloadPath, item.SourcePathView?.StagedPayloadPath ?? item.StagedPayloadPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(proof.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
-            StringComparison.OrdinalIgnoreCase) &&
-        proof.FinalSizeBytes == item.ExpectedSizeBytes &&
-        (string.IsNullOrWhiteSpace(item.ExpectedChecksum) ||
-         string.Equals(proof.Checksum, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase)) &&
-        string.Equals(proof.ChecksumAlgorithm, item.ExpectedChecksumAlgorithm, StringComparison.OrdinalIgnoreCase) &&
-        proof.ExpectedSourceSizeBytes == item.ExpectedSizeBytes &&
-        proof.ExpectedSourceLastModifiedUtc == item.ExpectedLastModifiedUtc &&
-        proof.FinalizationMode == item.FinalizationMode;
+    private static bool MatchesRemoval(EndpointWorkItem item, EndpointWorkItemState state) =>
+        item.MetadataOnlyRemoval
+            ? state.ExpectedChecksum is null && state.ActualChecksum is null && !string.IsNullOrWhiteSpace(state.StagedPayloadPath)
+            : EndpointCompletionEvidence.MatchesChecksum(item.ExpectedChecksum, state.ExpectedChecksum, state.ActualChecksum);
+
+    internal static EndpointWorkResultItem RecordedSuccess(EndpointWorkItemState state) => new()
+    {
+        ActionId = state.ActionId, RelativePath = state.RelativePath, AttemptCount = state.AttemptCount,
+        Status = EndpointOperationStatus.Succeeded, PerformedAt = state.PerformedAt, Message = state.CompletionMessage,
+        StagedPayloadPath = state.StagedPayloadPath, DestinationPath = state.FinalDestinationPath,
+        ExpectedChecksum = state.ExpectedChecksum, ActualChecksum = state.ActualChecksum,
+        ChecksumAlgorithm = state.ChecksumAlgorithm, FinalSizeBytes = state.FinalSizeBytes,
+        VerifiedCopyRoots = state.VerifiedCopyRoots, FailureKind = state.LastFailureKind
+    };
 }

@@ -3,8 +3,9 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-The current application version is **0.98 beta**. Package and assembly metadata are maintained in
-`Directory.Build.props`.
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
+are maintained in `Directory.Build.props`. Live two-machine and installed-service
+acceptance are pending.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
 verifiable synchronization jobs so copied files can be trusted after transfer.
@@ -23,13 +24,13 @@ large multi-terabyte file sets where ordinary network-based verification is too 
 The guides use the same practice exercise. The [screenshots](docs/screenshots/0.98-beta)
 show the 0.98 beta desktop. Some examples use local folders on H: to demonstrate a run.
 Use your own paths, disposable files and the same complete acceptance kit on both computers.
-Every installer selection includes the three illustrated PDFs, including endpoint-only installs.
+The RC1 acceptance installer includes these 0.98 beta guides in every selection, including endpoint-only installs.
 Open them under **Start → AegisSync Acceptance** or in the installation's `docs` folder.
 
 ## Licensing
 
-AegisSync is source-available. The Community and Professional terms apply to this **0.98 beta**
-distribution and its three guides. [Read both licenses](LICENSE).
+AegisSync is source-available under the Community and Professional licenses. Both licenses
+also apply to the 0.98 beta distribution and its three guides. [Read both licenses](LICENSE).
 
 - **Community License 1.0** covers personal use, nonprofit operations, education, evaluation
   and development at no charge. Prospective employers can inspect, build and test the software.
@@ -102,10 +103,10 @@ terminal completed or failed result artifact.
 - Destructive operations require explicit planned actions and approval before execution.
 - Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another
   machine or backup set.
-- Fast compare uses file size and modified time when it has metadata alone. Matching content hashes
-  and sizes establish a match regardless of timestamps.
+- Fast compares each relative path by size and modification time only. Different timestamps
+  keep a file in Review, even if an earlier transfer recorded identical checksums.
 - Default verification is checksum verification of modified and new files.
-- Deep verification can checksum all files when needed.
+- Run with deep verify compares SHA-256 for matching paths of equal size in either direction.
 - Endpoint work requires a signed trusted-orchestrator request and terminal endpoint-work result
   evidence.
 - Receiver-side finalization requires successful destination-local checksum verification.
@@ -138,6 +139,7 @@ src/
   AegisSync.Presentation.Wpf/    (WPF executable and composition root)
 
 tests/
+  AegisSync.Architecture.Tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
@@ -244,6 +246,8 @@ dotnet build AegisSync.slnx -nodeReuse:false
 ```
 
 The solution's tests use xUnit v3 with the Visual Studio test adapter.
+Production builds run architectural checks. See [automated engineering checks](docs/PROJECT-GUIDE.md#automated-engineering-checks)
+for local hook setup, independent review and CI.
 
 ```powershell
 dotnet test AegisSync.slnx -nodeReuse:false

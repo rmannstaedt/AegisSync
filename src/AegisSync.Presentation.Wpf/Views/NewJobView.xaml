@@ -1276,6 +1276,7 @@
                                          Height="7"
                                          Minimum="0"
                                          Maximum="100"
+                                         IsIndeterminate="{Binding IsRunProgressIndeterminate}"
                                          Value="{Binding RunExecutionProgressPercent, Mode=OneWay}"
                                          behaviors:AnimatedProgressBar.TargetValue="{Binding RunExecutionProgressPercent, Mode=OneWay}"
                                          behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="900"
@@ -2330,6 +2331,7 @@
                 </StackPanel>
 
                 <TextBlock Grid.Row="1"
+                           x:Name="SubmitMessageText"
                            Grid.Column="0"
                            Grid.ColumnSpan="3"
                            AutomationProperties.AutomationId="NewJob.SubmitMessage"
@@ -2350,7 +2352,7 @@
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding IsSubmitMessageProminent}" Value="True">
                                     <Setter Property="FontWeight" Value="Bold" />
-                                    <Setter Property="FontSize" Value="14" />
+                                    <Setter Property="FontSize" Value="18" />
                                     <Setter Property="HorizontalAlignment" Value="Stretch" />
                                     <Setter Property="TextAlignment" Value="Center" />
                                 </DataTrigger>
@@ -2488,6 +2490,7 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            Margin="24,6,24,0"
+                           FontSize="18"
                            FontWeight="SemiBold">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">

@@ -107,7 +107,7 @@ public static class ProfileCommand
             Console.WriteLine($"FolderPairs ({profile.FolderPairs.Count}):");
             foreach (var p in profile.FolderPairs)
             {
-                Console.WriteLine($"  - {p.Id} ({(p.IsEnabled ? "enabled" : "disabled")})");
+                Console.WriteLine($"  - {p.Id} (active)");
                 Console.WriteLine($"      Left:  {p.LeftPath}");
                 Console.WriteLine($"      Right: {p.RightPath}");
                 Console.WriteLine($"      Mode:  {p.SyncMode} | Compare={p.CompareMode}");

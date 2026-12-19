@@ -5,6 +5,23 @@ public sealed class JobDetailsViewModelTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
+    [Fact]
+    public async Task DesktopJournalUsesOpaqueBytePositionsAndResetsAfterTruncation()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.EventsByRun["run-1"] = Enumerable.Range(0, 7).Select(i =>
+            new ActionEventDto(i, "act-0001", Now, ActionState.Approved, ActionState.Approved, $"sidecar æøå {i}")).ToList();
+        await AegisSync.Tests.JournalPageContract.VerifyAsync(async (position, limit) =>
+        {
+            var page = await ((IOrchestratorControlClient)client).GetEventPageAsync("run-1", position, limit);
+            return new(page.Events.Select(e => e.Message).ToArray(), page.NextPosition, page.HasMore, page.ResetRequired);
+        }, () =>
+        {
+            client.EventsByRun["run-1"].Clear();
+            return Task.CompletedTask;
+        });
+    }
+
     private static JobStatusDto Status(JobStatus s, bool paused = false, bool cancelRequested = false) =>
         new("run-1", s, Now, Now, 1, 0, 0, 0, 1, 0, 0, 0, paused, cancelRequested);
 
@@ -624,6 +641,53 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(25, vm.ProgressPercent, precision: 3);
         Assert.False(vm.IsProgressIndeterminate);
         Assert.Contains("0 of 2", vm.ProgressText);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnavailableProgressDoesNotInventPendingWork(bool writing)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var notice = new JobExecutionProgressDto(0, 0, 0, null, null, null, null,
+            IsWritingFinalReports: writing, FileWait: writing ? null : "Waiting for locked.dat", IsTelemetryUnavailable: true);
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Running, Now, Now, 5, 0, 0, 0, 0, 0, 0, 0, false, false, ExecutionProgress: notice);
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.IsProgressIndeterminate);
+        Assert.Equal(writing ? "Writing final reports" : "Waiting for locked.dat", vm.ProgressText);
+        Assert.DoesNotContain("Pending=", vm.PipelineText);
+        Assert.Contains("unavailable", vm.PipelineText);
+        Assert.Empty(vm.TransferProgressText);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Waiting for locked.dat")]
+    [InlineData("Writing final reports")]
+    public async Task GroupWithOneMissingSampleNeverShowsTheOtherChildAsGroupProgress(string? notice)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var writing = notice == "Writing final reports";
+        var unavailable = notice is null ? null : new JobExecutionProgressDto(0, 0, 0, null, null, null, null,
+            FileWait: writing ? null : notice, IsWritingFinalReports: writing, IsTelemetryUnavailable: true);
+        client.JobGroups.Add(new JobGroupSummaryDto("group", Now, Now, JobStatus.Running, @"C:\Jobs\group",
+            [new("a", "a.json", "one", "One", JobStatus.Running, null, Now),
+             new("b", "b.json", "two", "Two", JobStatus.Running, null, Now)], ExecutionProgress: unavailable));
+        client.JobStatuses["a"] = new JobStatusDto(
+            "a", JobStatus.Running, Now, Now, 3, 0, 1, 0, 2, 0, 0, 0, false, false,
+            ExecutionProgress: new(100, 75, 25, 1, 1, 1, Now));
+        client.JobStatuses["b"] = new JobStatusDto(
+            "b", JobStatus.Running, Now, Now, 2, 0, 0, 0, 0, 0, 0, 0, false, false, ExecutionProgress: unavailable);
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group");
+
+        Assert.False(vm.HasTransferProgress);
+        Assert.True(vm.IsProgressIndeterminate);
+        Assert.Equal(notice ?? "Progress temporarily unavailable", vm.ProgressText);
+        Assert.DoesNotContain("Pending=", vm.PipelineText);
     }
 
     [Fact]

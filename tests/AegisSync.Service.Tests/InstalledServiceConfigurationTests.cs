@@ -2,6 +2,7 @@ using AegisSync.Service.Configuration;
 
 namespace AegisSync.Service.Tests;
 
+// Validates service identity and mandatory pairing before a role opens its directories.
 public sealed class InstalledServiceConfigurationTests
 {
     [Theory]
@@ -22,6 +23,27 @@ public sealed class InstalledServiceConfigurationTests
     {
         Assert.Throws<InstalledServiceConfigurationException>(() =>
             InstalledServiceConfiguration.Validate("AegisSync.Endpoint.Firebird", EndpointConfiguration("firebird", jobs, key)));
+    }
+
+    [Theory]
+    [InlineData("AegisSync.Orchestrator", null)]
+    [InlineData("AegisSync.Endpoint.Firebird", "firebird")]
+    [InlineData("AegisSync.Endpoint.Aegis", "aegis")]
+    public void EveryInstalledRoleRequiresPairing(string service, string? endpoint)
+    {
+        ServiceHostConfig Role(string key) => endpoint is not null ? EndpointConfiguration(endpoint, key: key) : new()
+        {
+            Role = "orchestrator", OrchestratorId = "acceptance", KeyId = "acceptance", PairingKey = key,
+            SubmitFolder = @"C:\Test\submit", JobsRoot = @"C:\Test\jobs", ProfilesFolder = @"C:\Test\profiles",
+            ScratchFolder = @"C:\Test\scratch", HttpPort = 12345, OperatorGroup = "Operators",
+            EndpointWriterPrincipals = new() { ["firebird"] = "Left", ["aegis"] = "Right" },
+            EndpointJobRoots = new() { ["firebird"] = @"C:\Test\left", ["aegis"] = @"C:\Test\right" },
+            DestinationStagingRoots = EndpointConfiguration("firebird").DestinationStagingRoots
+        };
+
+        Assert.Throws<InstalledServiceConfigurationException>(() => InstalledServiceConfiguration.Validate(service, null));
+        Assert.Throws<InstalledServiceConfigurationException>(() => InstalledServiceConfiguration.Validate(service, Role("")));
+        InstalledServiceConfiguration.Validate(service, Role("valid acceptance key for testing purposes"));
     }
 
     private static ServiceHostConfig EndpointConfiguration(
