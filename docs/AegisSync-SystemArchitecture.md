@@ -354,6 +354,9 @@ refusal returns HTTP 400 or 409 with `error`, `detail` and `rejectedAdmission` m
 `single-{requestId:N}` or `group-{requestId:N}`. The server shares one result across matching attempts
 in flight and rechecks the durable receipt before issuing this refusal. A status code alone, a reused
 ID with changed content, a failed write or a malformed response cannot prove rejection.
+On either submission route a Review ownership refusal retains `job-not-ready`, `status`
+and `taskId`. It includes the rejected admission ID only after the receipt check.
+The owning desktop keeps its Review and can still submit the same request.
 After uncertainty the caller retries the same request. Admission checks existing receipts
 before reading temporary plans. The queue releases a durable terminal job even when its
 report records failure. Only requests that failed to become jobs go to failed submissions.

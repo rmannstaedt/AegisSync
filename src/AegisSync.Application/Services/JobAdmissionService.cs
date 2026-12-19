@@ -6,7 +6,8 @@ public sealed class JobAdmissionException(
     string message,
     string? planPath = null,
     object? findings = null,
-    bool isConflict = false) : Exception(message)
+    bool isConflict = false,
+    Exception? innerException = null) : Exception(message, innerException)
 {
     public string Code { get; } = code;
     public string? PlanPath { get; } = planPath;
@@ -136,8 +137,7 @@ public sealed class JobAdmissionService(
             throw new JobAdmissionException("job-active",
                 $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
         await RequireCompleteTwoWayReviewAsync(plans, items, preflight: false, ct);
-        IReadOnlyList<WizardTaskDto> reviewed = reviews is null ? [] :
-            await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct, includeEarlierRevisions: true);
+        var reviewed = await RequireReviewOwnerAsync(desktop, items, ct);
         // All pairs share the setting captured at approval. Retrying an existing receipt
         // must not change its policy when Settings has since been edited.
         var saved = previous?.Group.Children[0];
@@ -177,6 +177,23 @@ public sealed class JobAdmissionService(
         reviews?.BindAdmission(reviewed, groupId);
         await groups.CommitAdmissionAsync(groupId, ct);
         return Receipt(group);
+    }
+
+    private async Task<IReadOnlyList<WizardTaskDto>> RequireReviewOwnerAsync(
+        ReviewDesktop? desktop, IReadOnlyList<SubmitGroupPlanDto> items, CancellationToken ct)
+    {
+        if (reviews is null) return [];
+        try
+        {
+            return await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct,
+                includeEarlierRevisions: true);
+        }
+        catch (WizardTaskStartBlockedException blocked)
+        {
+            // This check precedes staging. AdmitOnceAsync must still reconcile the receipt
+            // before identifying the refused request to the caller.
+            throw new JobAdmissionException(blocked.ErrorCode, blocked.Message, isConflict: true, innerException: blocked);
+        }
     }
 
     private static JobGroupChildRecord IgnoreHistoryKey(JobGroupChildRecord child) =>

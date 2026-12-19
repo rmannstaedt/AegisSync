@@ -58,7 +58,7 @@ public sealed class OrchestratorEngineHttpContractTests
             run = new(plans.Select(p => new SubmitGroupPlanDto(p.Plan!.PlanPath, p.FolderPairId,
                 p.DisplayName, false, "both", "Both", p.Plan.PlanRevision)).ToArray(), Guid.NewGuid());
             await Blocked(() => second.StartRunPreparationTaskAsync(request, ct));
-            await Blocked(() => second.SubmitGroupAsync(run, ct));
+            await AssertOwnerRefusalAsync(host, () => second.SubmitGroupAsync(run, ct), new(run.RequestId, true), ct);
             Assert.Equal(0, await second.ClearCompletedWizardTasksAsync(ct));
             await second.DiscardReviewAsync(ct);
             Assert.All(run.Plans, p => Assert.True(File.Exists(p.PlanPath)));
@@ -95,6 +95,49 @@ public sealed class OrchestratorEngineHttpContractTests
             var ex = await Assert.ThrowsAsync<HttpRequestException>(action);
             Assert.Equal(System.Net.HttpStatusCode.Conflict, ex.StatusCode);
         }
+    }
+
+    [Fact]
+    public async Task SingleReviewRefusalIdentifiesTheRequestAndLeavesItAvailableToTheOwner()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var root = new TempDirectory();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        var selector = Random.Shared.Next(20000, 64000);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            localControlSelector: selector, enablePreparationControls: true, retainedState: root);
+        using var owner = new HttpOrchestratorControlClient($"aegissync://localhost:{selector}");
+        using var other = new HttpOrchestratorControlClient($"aegissync://localhost:{selector}");
+        var left = Directory.CreateDirectory(Path.Combine(root.Root, "left")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(root.Root, "right")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(left, "data.txt"), "review", ct);
+        await SaveProfileAsync(owner, "saved", "Saved", left, right, compareMode: "Fast");
+        var task = await owner.StartRunPreparationTaskAsync(new("Saved",
+            [new("pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Fast")],
+            JobDefinitionName: "saved"), ct);
+        var completed = await WaitForWizardTaskAsync(owner, task.TaskId);
+        Assert.True(completed.Status == "Succeeded", completed.ErrorMessage);
+        var plan = Assert.Single(completed.RunPreparationResult!.PairResults).Plan!;
+        var run = new SubmitDto(plan.PlanPath, false, "saved", "Saved", "pair-1", plan.PlanRevision, null, Guid.NewGuid());
+        var identity = new SubmissionIdentity(run.RequestId, false);
+        await AssertOwnerRefusalAsync(host, () => other.SubmitAsync(run, ct), identity, ct);
+        var accepted = await owner.SubmitAsync(run, ct);
+        Assert.Equal(identity.ChildRunId(0), accepted.RunId);
+        Assert.Equal(accepted.RunId, (await owner.SubmitAsync(run, ct)).RunId);
+    }
+
+    private static async Task AssertOwnerRefusalAsync(OrchestratorHttpHostFixture host, Func<Task> submit,
+        SubmissionIdentity identity, CancellationToken ct)
+    {
+        var error = await Assert.ThrowsAsync<HttpRequestException>(submit);
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, error.StatusCode);
+        Assert.True(SubmissionRejection.Confirmed(error, identity), error.Message);
+        Assert.Equal("job-not-ready", Assert.IsType<SubmissionRejection>(error.InnerException).Code);
+        Assert.False(SubmissionRejection.Confirmed(error, new(identity.RequestId, !identity.IsGroup)));
+        Assert.Null(await new FileSystemJobGroupStore(host.JobsRoot, new SystemClock())
+            .FindAdmissionAsync(identity.AdmissionId, ct));
     }
 
     [Theory]
@@ -1373,6 +1416,12 @@ public sealed class OrchestratorEngineHttpContractTests
         await File.WriteAllTextAsync(reportPath, original, ct);
         var reviewed = await ReviewAsync();
         Assert.Equal("Delete", Assert.Single(reviewed.Actions).Type);
+        var plan = await new JsonSyncPlanReader().ReadAsync(reviewed.PlanPath, ct);
+        var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
+        var jobCount = (await host.JobStore.ListJobsAsync(ct)).Count;
+        // After Review only the report's folder identity changes. The real roots stay put.
+        await AssertStaleAsync(report.ToJsonString());
+
         // Keep the observed roots and transfer digests intact. Changing just the
         // finalization time inside the original interval must invalidate the open Review.
         var changed = System.Text.Json.Nodes.JsonNode.Parse(original)!;
@@ -1380,14 +1429,7 @@ public sealed class OrchestratorEngineHttpContractTests
         var time = row["timestamp"]!.GetValue<DateTimeOffset>();
         Assert.True(time > copied.Metadata.CreatedAt);
         row["timestamp"] = time.AddTicks(-1);
-        await File.WriteAllTextAsync(reportPath, changed.ToJsonString(), ct);
-        var plan = await new JsonSyncPlanReader().ReadAsync(reviewed.PlanPath, ct);
-        var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
-        var stale = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(new SubmitDto(
-            reviewed.PlanPath, safety.IsBlocked, "saved", "Saved", pair.Id, reviewed.PlanRevision,
-            safety.IsBlocked ? PlanRevision.ComputeSafetyAssessment(safety) : null, Guid.NewGuid()), ct));
-        Assert.Contains("two-way-review-stale", stale.Message);
-        Assert.Equal("verified", await File.ReadAllTextAsync(survivor, ct));
+        await AssertStaleAsync(changed.ToJsonString());
 
         // A bad stored revision cannot fall back to a good journal. An older
         // job without a revision needs its entire journal, including the tail.
@@ -1400,6 +1442,17 @@ public sealed class OrchestratorEngineHttpContractTests
             await File.WriteAllTextAsync(metadataPath, metadata.ToJsonString(), ct);
         }
         Assert.True(Assert.Single((await ReviewAsync()).Actions).NeedsResolution);
+
+        async Task AssertStaleAsync(string editedReport)
+        {
+            await File.WriteAllTextAsync(reportPath, editedReport, ct);
+            var stale = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(new SubmitDto(
+                reviewed.PlanPath, safety.IsBlocked, "saved", "Saved", pair.Id, reviewed.PlanRevision,
+                safety.IsBlocked ? PlanRevision.ComputeSafetyAssessment(safety) : null, Guid.NewGuid()), ct));
+            Assert.Contains("two-way-review-stale", stale.Message);
+            Assert.Equal(jobCount, (await host.JobStore.ListJobsAsync(ct)).Count);
+            Assert.Equal("verified", await File.ReadAllTextAsync(survivor, ct));
+        }
 
         async Task<PlanResultDto> ReviewAsync(PlanResultDto? previous = null)
         {

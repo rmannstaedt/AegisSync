@@ -246,7 +246,8 @@ A pipe submission with a missing, unreadable or mismatched receipt returns `1`. 
 includes the exact `--request-id` to retry with the same plan, even when the CLI generated it.
 A confirmed rejection also returns `1` and explains why the plan needs attention. A timeout
 after sending the request leaves its outcome unknown. Retrying under a new ID can start a
-second job.
+second job. If another desktop owns the Review, a confirmed refusal leaves that Review
+with its owner. Submit from the owning desktop or close its Review before preparing again.
 
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint

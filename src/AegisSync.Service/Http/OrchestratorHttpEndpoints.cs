@@ -469,6 +469,13 @@ public static class OrchestratorHttpEndpoints
         }
         catch (JobAdmissionException ex)
         {
+            if (ex.InnerException is WizardTaskStartBlockedException blocked)
+                return Results.Conflict(new
+                {
+                    error = ex.Code, status = blocked.JobStatus, taskId = blocked.TaskId,
+                    detail = ex.Message, rejectedAdmission = ex.RejectedAdmission
+                });
+
             var error = new
             {
                 error = ex.Code,

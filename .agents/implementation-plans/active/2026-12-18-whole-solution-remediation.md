@@ -1,6 +1,6 @@
 # Implementation Plan · Whole-solution remediation
 
-- **Status** Active · Stages 1 and 4 awaiting joint acceptance
+- **Status** Active · Stage 11 reopened for H7 and H9
 - **Created** 2026-12-18
 - **Last updated** 2026-12-19
 - **Owner and context** AegisSync engineering · Ruben sets product and safety policy · Codex implements and verifies
@@ -9,8 +9,8 @@
 ## Goal
 
 The completion entries in this document apply only to the tree accepted by the closing
-gate. H10 and Stage 14 stay open until the eight Release suites and independent
-whole-solution review pass for that exact tree. See the [completion log](#completion-log)
+gate. Closure requires the eight Release suites and independent
+whole-solution review to pass for that exact tree. See the [completion log](#completion-log)
 for the receipt check and the separate interactive results.
 
 Resolve **all 26** findings from the 18 December whole-solution review of `5f295f70` and both reproduced Service failures. A finding closes only when its specific failure is covered by a regression, the implementation passes the applicable gates and its downstream reader observes the correct result. Severity determines order only.
@@ -69,17 +69,17 @@ The ledger covers all 26 review findings and both additional service regressions
 
 | Stage | Original findings | Additional regression | Scope |
 | --- | --- | --- | --- |
-| 1 | H1 reopened | R2 closed | Active writers and failure disposition |
+| 1 | H1 closed | R2 closed | Active writers and failure disposition |
 | 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 closed | | Stable completion and replay |
-| 4 | H10 reopened | | History safe for deletion decisions |
+| 4 | H10 closed | | History safe for deletion decisions |
 | 5 | M3, M4 closed | R1 closed | Waits and truthful status |
 | 6 | H4, M1, M2 closed | | Endpoint attempts, path policy and record contention |
 | 7 | H6, M8 closed | | Parked scans and bounded retry work |
 | 8 | M9, M14 closed | | Profile contention and schema validation |
 | 9 | H5, M13 closed | | Independent editors and lossless saves |
-| 10 | H7, H8, M6 closed | | Preparation ownership, recovery and inventory lifetime |
-| 11 | H9, M10, L1 closed | | Submission identity, rejection and claim handling |
+| 10 | H7 reopened, H8 and M6 closed | | Preparation ownership, recovery and inventory lifetime |
+| 11 | H9 reopened, M10 and L1 closed | | Submission identity, rejection and claim handling |
 | 12 | M5, M7 closed | | Restart settings and diagnostic scan outcomes |
 | 13 | M11, M12, L2 closed | | Required capabilities, trust and contract documentation |
 | 14 | Final verification pending | Both closed | Integrated proof, documentation and closeout |
@@ -94,7 +94,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stages 1 and 4 reopened for H1 and H10, Stage 14 pending** as of 2026-12-19. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stage 11 reopened for H7 and H9. Stage 14 pending.** See the [completion log](#completion-log).
 
 ## Review Stop Points
 
@@ -104,7 +104,7 @@ The implementing agent collects outstanding material decisions before implementa
 
 ### Stage 1 — Protect live work and preserve the true failure location
 
-**In progress · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
+**Accepted · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
 
 * Separate pre-publication rejection from uncertain dispatch in `EndpointCoordinatedStagedExecutor`, `FileEndpointExecutionWorkClient`, `OrchestratorPlanSubmissionService` and recovery. Preserve run ownership, action identity, diagnostic and reservation until validated evidence or acknowledged cessation covers every possible writer. Keep healthy file operations within the active job moving. Do not mask failures with a success terminal state.
 * Enforce the single-job rule at Orchestrator admission and dispatch and at endpoint claim and recovery, including after process restart. Exercise two clients racing to start, disjoint paths on the same endpoint, disjoint endpoints on one Orchestrator, and competing jobs arriving at one endpoint. A second job must not start. Do not treat retries, same-job pair work or status and cancellation requests as new jobs. Test a multi-pair launch and preserve independent file progress. Maintain path reservations as an additional safeguard.
@@ -130,7 +130,7 @@ Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry
 
 ### Stage 4 — Keep incomplete history from strengthening a deletion
 
-**In progress · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
+**Accepted · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
 
 Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
 
@@ -181,7 +181,7 @@ Correction to M13. `JsonProfileRepository` already derives the removal policy fr
 
 ### Stage 10 — Give preparation records an explicit lifetime
 
-**Accepted · Lifecycle and cleanup · H7, H8, M6 · Decision D2.** Separate startup UI reset in `MainWindowViewModel` and `NewJobWizardViewModel` from global operator cleanup. Use a complete cancellable inventory for `WizardTaskService`, `FileSystemWizardTaskStore`, startup recovery and competing-work checks. Reconcile IDs against `PreparationControlLedger`. Distinguish busy, malformed, missing and incomplete display lists. Prevent duplicate ownership without holding a global lock through waits.
+**Ownership verified, admission pending · Lifecycle and cleanup · H7, H8, M6 · Decision D2.** Separate startup UI reset in `MainWindowViewModel` and `NewJobWizardViewModel` from global operator cleanup. Use a complete cancellable inventory for `WizardTaskService`, `FileSystemWizardTaskStore`, startup recovery and competing-work checks. Reconcile IDs against `PreparationControlLedger`. Distinguish busy, malformed, missing and incomplete display lists. Prevent duplicate ownership without holding a global lock through waits.
 
 
 
@@ -189,7 +189,9 @@ Track `RunPreparationDirector` and `FileReviewInventoryStore` references through
 
 ### Stage 11 — Preserve submission identity and separate claim outcomes
 
-**Accepted · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
+**In progress · Service, clients and CLI · H9, M10, L1.** Carry committed, definitely rejected before commit, and unknown outcomes through `JobAdmissionService`, HTTP endpoints, `HttpOrchestratorControlClient`, `NewJobWizardViewModel` and `SubmitCommand`. HTTP 409 alone is ambiguous. Permit Refresh and corrections after definite rejection. Keep the exact pending request and durable receipt lookup on uncertainty. Retain the editable Review and inventory binding across changed approvals. Make the request ID recoverable after timeout or unreadable success without corrupting machine output. Preserve caller cancellation.
+
+Service regressions: OrchestratorHttpContractTests OrchestratorEngineHttpContractTests.WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart OrchestratorEngineHttpContractTests.SingleReviewRefusalIdentifiesTheRequestAndLeavesItAvailableToTheOwner OrchestratorEngineHttpContractTests.WizardTask_CommittedReviewCannotBeReusedBeforeReconciliation OrchestratorEngineHttpContractTests.WizardTask_BusyAtRestartCannotBeOmittedOrSuperseded OrchestratorEngineHttpContractTests.ReplacedRootCannotAcquireCopyProofFromAnEditedReport OrchestratorEngineHttpContractTests.QueuedMirrorPreservesReceiptAndDistinguishesBusyFromChangedDefinition OrchestratorDeferredCompletionTests.CompetingLaunchesCannotBothCommitEvenForDisjointPaths TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest
 
 
 
@@ -280,7 +282,7 @@ These decisions are implemented. The operator acceptance scenarios above remain 
 * **D3 · Folder pairs in named jobs, stage 9.** Every pair listed in a job is active. The job editor has no enable/disable setting. Choose **Skip** for the pair in Review to exclude it from that run only. Remove the pair from the job to exclude it from future runs. Preserve unrelated settings, including endpoint definitions, when editing or copying a job.
 * **D4 · Partial scans, stage 12.** Decision A. Explicitly report incompleteness and counts and return `2`. Preserve the separate cancellation outcome.
 
-## Open Questions
+## Resolved review and commit decisions
 
 Ruben authorized local commits through the hook. Focus independent review on the fix, its tests
 and affected behavior, with the entire repository and Git diff available for inspection.
@@ -288,7 +290,16 @@ Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
 
-* 2026-12-19 · Stages 1 and 4. Stage 1 review `de5e67efbe6c434face0d5e1beb9b5f2` confirmed both H1 fixes after 1,932 passes and 16 desktop skips, but required H10 in the same correction. Preflight `d91d4f66466a4531a6eb7748a3271832`. Kept both stages open for full coverage. The cancellation test now also checks the surviving rename intent.
+* 2026-12-19 · H7 and H9 correction. Both single and group tests reproduced HTTP 409 without a confirmed refusal. JobAdmissionService now translates only a blocked ownership check before staging. Admission still reconciles committed receipts first. The HTTP handler keeps the task, status and detail, adding the matching admission identity. No desktop, CLI, queue, retry or storage policy changed. Build clean in 6.46 seconds. Both HTTP cases passed in six seconds. They assert the route-specific refusal, no staged receipt, successful owner submission with the original ID and exact retry. The group case spans a restart. Keep the two additional report-only admission assertions from the closing proposal in the same fixture. Verify both Review routes, record locks, busy or stale plans and lost responses with the Stage 11 selection. Stage 14 requires another integrated pass.
+
+* 2026-12-19 · Closing review `e022a51a005949b78659bd0d696a6c21` withheld acceptance after all eight suites passed (1,919 passes, 16 desktop opt-ins). Preflight `ff68975053254290a55af44933363e54`. The Stage 10 ownership check blocks another desktop, but Stage 11 did not identify this refusal before queue commitment. Reopen H7 and H9 together. Preserve the refusal code, task identity and receipt precedence for both routes. A disputed or unknown write must keep its original pending request.
+
+* 2026-12-19 · Stages 1 and 4 accepted together in `7aec1200`. Gate `0b662c060b9145ef9bdea8ace0f07e3c` matched parent `c43d7b19` and tree `f5aa58d54bd3990de3fc643360ffc00df411b975`. All 1,935 discovered cases were selected with no reused coverage. The eight Release suites passed 1,919 cases with 16 desktop opt-ins. The 376 Service cases took 4 min 44 s. Independent review confirmed the recovery and copy evidence fixes.
+* 2026-12-19 · Stage 14 preflight `48d353859b80482286971e238d1e72a2`. Checked matching reviews, suite results and Git receipts for all 22 remediation commits through `7aec1200`. Matched the regression table to passing cases. Extended the report test with a separate admission check for directory identity alone. Neither a changed root ID nor a changed action time can create a job. Both current and legacy variants passed in five seconds. The solution built without warnings in 14 seconds. All 349 Presentation cases passed, including the distinction between changing direction and approving a plan.
+* Desktop run `artifacts/architecture/desktop/88cde80ea9164ce7bd2e370720912e59/desktop.trx` passed 43 of 43 in 59 seconds, including all 16 cases excluded from noninteractive verification. The subsequent changes affect only tests, guidance and the solution's documentation entries. The closing hook runs all suites and the independent whole-solution review. Match its receipt as described below. Keep installed-service, physical interruption and two-machine acceptance pending. The installer remains on hold.
+* Review coverage included the nine production project references, both endpoint hosts and Orchestrator wiring, CLI and desktop composition, and the eight suites. Traced the endpoint journal through cancellation and retry, and the published report through Review, Refresh, admission and dispatch. The desktop displays unresolved choices and blocks Run. The Orchestrator owns the history decision. Reviewed the plan-runner guidance on scope, stage checks and final verification. No gate exceptions or baseline changes were needed.
+
+* 2026-12-19 · Stages 1 and 4. Stage 1 review `de5e67efbe6c434face0d5e1beb9b5f2` confirmed both H1 fixes after 1,916 passes and 16 desktop skips, but required H10 in the same correction. Preflight `d91d4f66466a4531a6eb7748a3271832`. Kept both stages open for full coverage. The cancellation test now also checks the surviving rename intent.
 * Both current and legacy variants of `ReplacedRootCannotAcquireCopyProofFromAnEditedReport` failed before the change. FileSystemJobStore retains the one-way completion binding. OneWayReviewHistory uses CompletionEvidence and HistoricalWriteScope to validate the report against the approved plan and publication. Only older jobs missing that binding may use ReportBuilder to replay a strict journal. Checked replaced folders, Refresh, original evidence restored, changed finalization time at admission, invalid binding, incomplete journal, dispatch, restart and Mirror queue ordering. Build clean in six seconds, two focused endpoint cases and 16 Service cases passed in 24 seconds. No file content reads for Fast comparison and no rewriting old jobs. Stage 14 and live tests remain pending.
 
 * 2026-12-19 · Stage 1 follow-up to rejection `2f87d0a8c3d446ff8d2371ca038e0290`. Preflight `1b636a8ee23243f4988c25196401d2e2`. Reproduced both remaining H1 failures. Cancellation while queued accessed a displaced file and an interleaved retry hashed a locked entry twice. EndpointLaunchCoordinator still owns the durable interruption clock. EndpointWorkService uses journal-only settlement and acknowledges cancellation on expiry. EndpointPreparationWork supplies the check to ScanFileWaits through ScanRequest for every known retry, including retries without a slot change. No new persistence or dependency. Clean solution build in 12 seconds and 267 endpoint, scan, scheduling and recovery cases passed in three seconds. Stage 1 requires all suites and independent acceptance. H10 stays open for Stage 4. Live acceptance and packaging remain separate.
@@ -382,7 +393,7 @@ Perform a whole-solution review at closure. Do not push.
 
 | ID | Test methods |
 | --- | --- |
-| H1 | `LostPublicationReplyKeepsReservationAcrossHostRestart`, `InconsistentTerminalResultsCannotReleaseAnObservedWriter` |
+| H1 | `LostPublicationReplyKeepsReservationAcrossHostRestart`, `InconsistentTerminalResultsCannotReleaseAnObservedWriter`, `CancellationWhileWaitingForVolumeCannotRestoreAFileAfterExpiry`, `InterleavedScanRetryCannotOutlastTheRecoveryWindow` |
 | H2 | `DigestMustMatchTheOriginalApprovalOrSourceProof`, `ReceiverSuccessRequiresBoundProofAcrossPathNamespaces`, `QueuedWorkWaitsButStoppedWritersWithBadProofFinishUnverified` |
 | H3 | `PublicationRetryRequiresTheSameEvidence`, `PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart` |
 | H4 | `OnlyPayloadFaultsConsumeTheFailingRowsAttempts`, `SingleTransferRetriesOnlyPrecommitPayloadAccess` |
@@ -390,8 +401,8 @@ Perform a whole-solution review at closure. Do not push.
 | H6 | `FourParkedScansAllowFifthInSameLaunchButNoOtherLaunch` |
 | H7 | `WizardTask_SecondDesktopCannotDisruptScanOrSubmitOpenReviewAcrossServiceRestart`, `Submit_WhenServiceIsDownCanRetryRunWithoutLosingReview` |
 | H8 | `WizardTask_BusyAtRestartCannotBeOmittedOrSuperseded`, `Inspection_StopsOnLockedMissingOrMalformedRecordsAndHonorsCancellation` |
-| H9 | `Submit_OnlyConfirmedRefusalReleasesTheReviewedRequest`, `SubmitGroup_StaleReviewRejectsTheWholeRequest`, `UncertainResponsesNeverAuthorizeANewRequest` |
-| H10 | `IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles`, `DisputedCopyCannotAuthorizeDeletionAfterRestart` |
+| H9 | `Submit_OnlyConfirmedRefusalReleasesTheReviewedRequest`, `SubmitGroup_StaleReviewRejectsTheWholeRequest`, `UncertainResponsesNeverAuthorizeANewRequest`, `SingleReviewRefusalIdentifiesTheRequestAndLeavesItAvailableToTheOwner` |
+| H10 | `IncompleteCopyHistoryRequiresChoicesOnlyForAffectedFiles`, `DisputedCopyCannotAuthorizeDeletionAfterRestart`, `ReplacedRootCannotAcquireCopyProofFromAnEditedReport` |
 | M1 | `RestrictedIdentityAndTransferRecordsExposeTheActualLockedPath` |
 | M2 | `RecordAndPayloadWaitsAreIndependentAndPreserveEarlierDeadlines` |
 | M3 | `PreparationPublishesDeepWaitsUntilTheLastLockedCounterpartIsReleased` |
