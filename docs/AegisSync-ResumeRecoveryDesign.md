@@ -446,6 +446,13 @@ Before returning a signed working request to the queue, persist its operation, e
 run, request signature and signed request time in the recovered claim. If the active
 checkpoint is missing, use that conservative timestamp for the interruption. A parked
 request retains that deadline. Zero hours prevents recovery of an interrupted request.
+Recheck the retained interruption before each new attempt and after acquiring or
+reacquiring a volume slot. Time in the queue, a failed attempt and replay of earlier
+evidence do not resume work. If the window closed, settle from records without opening
+the payload. The limit does not interrupt an attempt already doing authorized work.
+Apply the same check to a locked entry retried during enumeration and to cancellation
+while waiting for a slot. Acknowledge cancellation after expiry using the journal alone.
+Leave displaced files and pending rename records intact for inspection.
 On expiry a matching, already published source proof can settle the source from records
 alone. Preserve the proof time. Never recreate the payload or count replay as progress.
 Dispute a successful Mirror destination action if its source check failed.

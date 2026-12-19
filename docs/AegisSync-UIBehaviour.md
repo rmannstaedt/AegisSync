@@ -199,7 +199,12 @@ If both files are present and exactly one version matches the verified copy, Rev
 copying from the changed side. If one file is missing, Review can propose removing the surviving
 copy when both folder IDs still match and the survivor's size and modification time match the verified copy.
 Choose the direction from the surviving side to copy it back.
-The Jobs list may omit unreadable records. Review checks for gaps separately. If a later
+Review requires the published copy to agree with the original completion evidence
+or, for older jobs, the action journal. Changed evidence can require a fresh Review
+before Run even if the files themselves have not changed.
+The Jobs list may omit unreadable records. Review checks each historical run's job and
+pair IDs against the plan in that run's folder before excluding unrelated work.
+If the records disagree, either pair can be affected. If a later
 write cannot be ruled out, the affected difference requires a choice and explains that
 the copy history is incomplete. Keep an unaffected file's own evidence when the gap can
 be narrowed to other paths or another pair. Refresh reevaluates history. Compatible explicit
@@ -329,7 +334,7 @@ or ambiguous definition stops preparation. The operator must review a new plan b
 receiving volumes. Jobs without destination changes have no receiver to display.
 
 On the Jobs page, `Run` selects Fast comparison and `Run with deep verify` selects Checksum
-comparison for every enabled pair. Button tooltips explain both choices and the mandatory SHA-256
+comparison for every listed pair. Button tooltips explain both choices and the mandatory SHA-256
 transfer check. Refresh keeps the selected mode. Neither button saves that choice to the job.
 Both start preflight, comparison and mandatory Review. Only Run in Review authorizes changes.
 Fast keeps files with different timestamps in Review even if verified hashes exist. Changing

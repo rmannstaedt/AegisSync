@@ -11,7 +11,7 @@ internal sealed class EndpointPreparationWork(
             : EndpointVolumeWorkLaneKind.MetadataEnumeration;
 
     public async Task<PreparationResult?> ExecuteAsync(string jobsRoot, EndpointWorkRequest request, CancellationToken ct,
-        Func<TimeSpan, Task> yieldLane)
+        Func<TimeSpan, Task> yieldLane, Action requireRecoveryWindow)
     {
         var mirror = request.TrackSyncRoot
             ? fs as IMirrorFileSystem ?? throw new NotSupportedException("Verified root tracking is unavailable.")
@@ -40,6 +40,7 @@ internal sealed class EndpointPreparationWork(
         {
             Waits = request.Waits,
             YieldLane = yieldLane,
+            BeforeLockRetry = requireRecoveryWindow,
             LockJournal = artifacts.OpenScanLocks(
                 Path.Combine(EndpointJobLayout.Working(jobsRoot), request.OperationId.Value + ".scan-locks.json"),
                 request.Authorization?.Signature)

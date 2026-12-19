@@ -17,6 +17,7 @@ public sealed partial class EndpointWorkService
             : sourceCheck ? EndpointMirrorOperations.SourceFor(request.RunId!) : EndpointMirrorOperations.DestinationFor(request.RunId!);
         if (operation != request.OperationId)
             throw new InvalidDataException("Mirror operation identity does not match the authorized run.");
+        _launch.RequireRecoveryWindow(request);
         using var sourceRoot = sourceCheck ? _mirror.PinSourceRoot(request, policy) : null;
         var locks = new LockPass(_clock, request.Waits);
         var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
@@ -46,6 +47,7 @@ public sealed partial class EndpointWorkService
                 continue;
 
             EndpointWorkResultItem row;
+            _launch.RequireRecoveryWindow(request);
             try
             {
                 row = await RunMirrorRowAsync(jobsRoot, request, item, policy, sourceCheck, cancellationToken);

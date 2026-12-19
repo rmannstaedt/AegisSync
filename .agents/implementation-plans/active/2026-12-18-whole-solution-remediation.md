@@ -1,6 +1,6 @@
 # Implementation Plan · Whole-solution remediation
 
-- **Status** Active · Stage 4 reopened
+- **Status** Active · Stages 1 and 4 awaiting joint acceptance
 - **Created** 2026-12-18
 - **Last updated** 2026-12-19
 - **Owner and context** AegisSync engineering · Ruben sets product and safety policy · Codex implements and verifies
@@ -69,7 +69,7 @@ The ledger covers all 26 review findings and both additional service regressions
 
 | Stage | Original findings | Additional regression | Scope |
 | --- | --- | --- | --- |
-| 1 | H1 closed | R2 closed | Active writers and failure disposition |
+| 1 | H1 reopened | R2 closed | Active writers and failure disposition |
 | 2 | H2 closed | | Consistent transfer evidence |
 | 3 | H3 closed | | Stable completion and replay |
 | 4 | H10 reopened | | History safe for deletion decisions |
@@ -94,7 +94,7 @@ Use a separate, buildable change for each coherent correction within a stage. St
 
 ## Runner State
 
-**Stage 4 reopened for H10, Stage 14 pending** as of 2026-12-19. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
+**Stages 1 and 4 reopened for H1 and H10, Stage 14 pending** as of 2026-12-19. See the [completion log](#completion-log) for the exact accepted tree. Carry forward the [recorded decisions](#recorded-decisions).
 
 ## Review Stop Points
 
@@ -104,7 +104,7 @@ The implementing agent collects outstanding material decisions before implementa
 
 ### Stage 1 — Protect live work and preserve the true failure location
 
-**Accepted · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
+**In progress · Safety and regression · H1, R2.** First add barriers to the real endpoint/host fixtures. Stop after publishing each request, at the first unreadable progress artifact and on each side of the failed-payload move. Keep one two-way direction active. Restart the Orchestrator and attempt an overlapping submission. Test unreachable spools and a definitely rejected request before publication separately.
 
 * Separate pre-publication rejection from uncertain dispatch in `EndpointCoordinatedStagedExecutor`, `FileEndpointExecutionWorkClient`, `OrchestratorPlanSubmissionService` and recovery. Preserve run ownership, action identity, diagnostic and reservation until validated evidence or acknowledged cessation covers every possible writer. Keep healthy file operations within the active job moving. Do not mask failures with a success terminal state.
 * Enforce the single-job rule at Orchestrator admission and dispatch and at endpoint claim and recovery, including after process restart. Exercise two clients racing to start, disjoint paths on the same endpoint, disjoint endpoints on one Orchestrator, and competing jobs arriving at one endpoint. A second job must not start. Do not treat retries, same-job pair work or status and cancellation requests as new jobs. Test a multi-pair launch and preserve independent file progress. Maintain path reservations as an additional safeguard.
@@ -132,11 +132,7 @@ Interrupt every publication step in `OrchestratorJobRecoveryServiceTests`. Retry
 
 **In progress · Policy and integration · H10.** Separate display listing from authoritative history in `FileSystemJobStore`, `OneWayReviewHistory` and `TwoWayPlanner`. Record completeness per provable lineage. When a newer write cannot be ruled out, explain the uncertainty and require a decision for affected items. A genuinely unrelated job must not invalidate known history. Preserve explicit choices, approval and Fast's zero content reads.
 
-
-
 Store A then B for the same pair. Hide or damage B's summary, remove one side and restore the survivor to A's metadata. Compare Review and Refresh with intact, incomplete, repaired and unrelated histories. Repeat for two edited sides. Stop on any new automatic deletion or silent loss of prior approval. Update Review behavior and the manual.
-
-Service regressions: TwoWayServiceTests.UnreadableTwoWayProgressKeepsBothRootsReservedUntilLastWriterFinishes TwoWayServiceTests.RecoveryPublishesVerifiedGenerationWithoutReplayingWritesAndBlocksAnOverlappingRun TwoWayServiceTests.DispatchRechecksOneWayProofAfterQueueAdmission TwoWayServiceTests.SettlementIntervalCannotHideALaterWriter TwoWayServiceTests.CombinedPlanCannotOmitAPairWithUnresolvedConflicts TwoWayServiceTests.LockedDefinitionReleasesGateAndRetainsAdmissionIdentity TwoWayServiceTests.SequentialMirrorLocksRenewOnlyThePendingGroupRequest TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsAndRejectsAnEditAcrossTheGate TwoWayServiceTests.ScanEfficiency_AdmissionMeasuresProfileReadsForAcceptedReviews TwoWayServiceTests.OneRunVerifiesBothDirectionsAndRejectsAStaleBaseline TwoWayServiceTests.PublishedBaselineNeedsMatchingCompletionEvidenceAfterRestart TwoWayServiceTests.DriftAfterReviewCannotAuthorizeADifferentWrite OrchestratorEngineHttpContractTests.OpenReviewCannotUseARevokedOneWayProof OrchestratorEngineHttpContractTests.ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile OrchestratorDeferredCompletionTests.CompetingLaunchesCannotBothCommitEvenForDisjointPaths OrchestratorEngineHttpContractTests.Mirror_RequiresReviewedRemovalsAndPreservesADestinationWithChangedMetadata OrchestratorEngineHttpContractTests.MirrorDirectionOverridePreservesOtherDefaultsAndSkippedParents OrchestratorEngineHttpContractTests.Mirror_RetainedItemKeepsItsParents OrchestratorEngineHttpContractTests.Setup_Clear_SerializesAdmissionBehindTheConfirmedDeletion OrchestratorHttpContractTests.SubmitGroup_LostResponseCanRetryFromTheReceiptAndRejectsChangedContent OrchestratorHttpContractTests.AdmissionDoesNotHoldTheSetupGateDuringPlanAccessAndRejectsAnInterveningClear OrchestratorHttpContractTests.SubmitGroup_StaleReviewRejectsTheWholeRequest OrchestratorHttpContractTests.Submit_OverlappingIdenticalRequestsShareTheFirstRefusal OrchestratorHttpContractTests.SingleSubmission_CanRetryAfterTheReviewedFileIsGone OrchestratorHttpContractTests.SubmitGroup_RejectsCrossPairConflictBeforeStaging
 
 ### Stage 5 — Keep waits visible and terminal counts authoritative
 
@@ -291,6 +287,17 @@ and affected behavior, with the entire repository and Git diff available for ins
 Perform a whole-solution review at closure. Do not push.
 
 ## Completion Log
+
+* 2026-12-19 · Stages 1 and 4. Stage 1 review `de5e67efbe6c434face0d5e1beb9b5f2` confirmed both H1 fixes after 1,932 passes and 16 desktop skips, but required H10 in the same correction. Preflight `d91d4f66466a4531a6eb7748a3271832`. Kept both stages open for full coverage. The cancellation test now also checks the surviving rename intent.
+* Both current and legacy variants of `ReplacedRootCannotAcquireCopyProofFromAnEditedReport` failed before the change. FileSystemJobStore retains the one-way completion binding. OneWayReviewHistory uses CompletionEvidence and HistoricalWriteScope to validate the report against the approved plan and publication. Only older jobs missing that binding may use ReportBuilder to replay a strict journal. Checked replaced folders, Refresh, original evidence restored, changed finalization time at admission, invalid binding, incomplete journal, dispatch, restart and Mirror queue ordering. Build clean in six seconds, two focused endpoint cases and 16 Service cases passed in 24 seconds. No file content reads for Fast comparison and no rewriting old jobs. Stage 14 and live tests remain pending.
+
+* 2026-12-19 · Stage 1 follow-up to rejection `2f87d0a8c3d446ff8d2371ca038e0290`. Preflight `1b636a8ee23243f4988c25196401d2e2`. Reproduced both remaining H1 failures. Cancellation while queued accessed a displaced file and an interleaved retry hashed a locked entry twice. EndpointLaunchCoordinator still owns the durable interruption clock. EndpointWorkService uses journal-only settlement and acknowledges cancellation on expiry. EndpointPreparationWork supplies the check to ScanFileWaits through ScanRequest for every known retry, including retries without a slot change. No new persistence or dependency. Clean solution build in 12 seconds and 267 endpoint, scan, scheduling and recovery cases passed in three seconds. Stage 1 requires all suites and independent acceptance. H10 stays open for Stage 4. Live acceptance and packaging remain separate.
+
+* 2026-12-19 · Stage 1 H1/D1 recovery window. All five recovered requests queued behind a held volume slot touched payloads when released exactly at the deadline. Four interrupted transfers made three attempts despite expiry on the first failure. The endpoint now checks its latest immutable launch checkpoint before further attempts, after slot acquisition and after a scan yields. Expiry returns to the journal-only settlement path. No new durable state, retry budget or dependency was introduced. All 227 focused endpoint, scheduler and recovery tests passed in three seconds after a clean solution build. These include the nine failing cases, completed proof replay, independent interruptions, park and restart, deliberate pause and continuous execution beyond the recovery window. Stage 1 requires full test selection under the local gate. The independent review covers this correction. Stage 4 remains pending.
+
+* 2026-12-19 · Reopened Stage 1 for H1 and Stage 4 for H10 after closing review `ead51720fad9448aa7cd64051d36dc45`. All 1,906 Release cases passed and 16 desktop cases matched the interactive run. The reviewer identified a recovered request waiting past its deadline in the volume queue and a one-way report substituting the current directory identity after a root replacement. Preflight `c21e6eeda1214a1b94ebd26c369e86fb`. The endpoint must check the retained interruption before payload access after a wait or unsuccessful attempt. Only genuine progress clears the interruption. Historical assertions must agree with the original published actions before they can support a deletion.
+
+* 2026-12-19 · Stage 14 verification proposal after cross-mode acceptance. Preflight `bed8114420f94f4088fe4ea7f7291b3c`. Commit `c43d7b19` passed independent review `453664f5ac1b4586bb41d22ed36d204d` with 1,586 passes and 16 desktop opt-ins from 1,602 selected cases. The 54 Service cases took 64 seconds. The new `QueuedMirrorPreservesReceiptAndDistinguishesBusyFromChangedDefinition` keeps the queue worker stopped throughout the test. It checks a successful retry and both refusal codes while the same job holds the queue. It passed alongside all six original Mirror cases in nine seconds. The solution built without warnings. The plan-runner skill now calls for searching assertions across modes whenever the order of checks changes. Require all discovered tests and whole-solution review of this final proposal. The receipt matching procedure and separate desktop results are recorded below.
 
 * 2026-12-19 · Stage 4 cross-mode correction. Restored the existing Mirror binding check between receipt recovery and active-job exclusion. Two-way history is still validated under the gate after exclusion and again by dispatch. The solution built in six seconds without warnings. All 31 focused cases passed in 25 seconds, including the six Mirror failures, both active-writer cases, sequential locks, changed settings, duplicate requests and rejection at dispatch. The additional dispatch assertion directly checks that the rejected request has no job folder, including immediate rejection. No existing expectations changed.
 

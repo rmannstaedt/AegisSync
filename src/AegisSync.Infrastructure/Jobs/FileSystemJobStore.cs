@@ -127,7 +127,10 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
         };
     }
 
-    public async Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default)
+    public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+        LoadJobAsync(runId, forHistory: false, cancellationToken);
+
+    private async Task<JobHandle> LoadJobAsync(string runId, bool forHistory, CancellationToken cancellationToken)
     {
         var jobFolder = JobFolder(runId);
         if (!MaintenanceRecords.Exists(jobFolder, directory: true))
@@ -142,7 +145,10 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
             JobFolder = jobFolder,
             Metadata = metadata,
             Plan = plan,
-            EventLog = CreateJournal(jobFolder, plan, metadata)
+            // A historical journal used as proof cannot omit a damaged final line.
+            EventLog = forHistory
+                ? new JsonlActionEventLog(Path.Combine(jobFolder, "action-events.jsonl"), requireExisting: true)
+                : CreateJournal(jobFolder, plan, metadata)
         };
     }
 
@@ -302,7 +308,7 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
         ReadHistoryRecordAsync(() => ReadMetadataAsync(runId, cancellationToken));
 
     Task<JobHandle> IReviewHistoryStore.LoadJobAsync(string runId, CancellationToken cancellationToken) =>
-        ReadHistoryRecordAsync(() => LoadJobAsync(runId, cancellationToken));
+        ReadHistoryRecordAsync(() => LoadJobAsync(runId, forHistory: true, cancellationToken));
 
     private static async Task<T> ReadHistoryRecordAsync<T>(Func<Task<T>> read)
     {
@@ -449,7 +455,8 @@ public sealed class FileSystemJobStore : IJobStore, IReservationInventory, IRevi
                 LastUpdatedAt = _clock.UtcNow,
                 PendingCompletion = null,
                 CompletionRevision = completion.Revision,
-                SettlementEvidence = completion.BaselineGeneration is null ? null : completion.EvidenceRevision,
+                SettlementEvidence = job.Plan.SyncMode.IsOneWay() || completion.BaselineGeneration is not null
+                    ? completion.EvidenceRevision : null,
                 CompletionSummary = completion.Summary,
                 FailedActions = publishedOutcome.FailedActions,
                 VerificationFailedActions = publishedOutcome.VerificationFailedActions

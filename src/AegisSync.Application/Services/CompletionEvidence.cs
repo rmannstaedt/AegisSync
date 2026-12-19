@@ -61,6 +61,30 @@ internal static class CompletionEvidence
             }
         });
 
+    internal static async Task<bool> MatchesOneWayAsync(JobHandle job, RunReport report, CancellationToken ct)
+    {
+        var metadata = job.Metadata;
+        if (!report.SyncMode.IsOneWay() || report.BaselineGeneration is not null ||
+            metadata.PendingCompletion is not null || metadata.DisputedCompletion is not null ||
+            metadata.RejectedBeforeDispatch || metadata.CompletionRevision is not { } revision ||
+            report.CompletionRevision != revision || report.TerminalStatus != metadata.Status ||
+            report.RunId != job.RunId || !HistoricalWriteScope.RowsMatch(report, job.Plan, ct))
+            return false;
+
+        var snapshot = Snapshot(job, report, ct);
+        if (metadata.SettlementEvidence is { } stored)
+        {
+            var intent = new JobCompletion(revision, metadata.Status, report.GeneratedAt,
+                null, report.BaselineFailure, report.UnverifiedReason, Summary: report.Summary);
+            return metadata.CompletionSummary == report.Summary && Bind(intent, snapshot) == stored;
+        }
+
+        // Only legacy publications can rely on journal replay. Never downgrade a
+        // mismatched revision to a different source of evidence.
+        var replay = await ReportBuilder.ReplayPublishedAsync(job, report.GeneratedAt, ct);
+        return Snapshot(job, replay, ct) == snapshot;
+    }
+
     // The publication time is part of the original decision, independently
     // of the mutable job interval. Rebuild that decision from the published report.
     internal static bool MatchesSettlement(TwoWaySnapshotMetadata head, JobHandle job, RunReport report, CancellationToken ct)

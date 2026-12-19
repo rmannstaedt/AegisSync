@@ -95,7 +95,7 @@ internal static class HistoricalWriteScope
             stored == requested || claimed == requested || (claim is not null && claimed is null);
     }
 
-    private static bool RowsMatch(RunReport? scopeReport, SyncPlan plan, CancellationToken ct)
+    internal static bool RowsMatch(RunReport? scopeReport, SyncPlan plan, CancellationToken ct)
     {
         // If job.json is unavailable, the surviving report may corroborate scope
         // for an already open Review. Admission stays blocked until status is known.

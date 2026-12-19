@@ -255,7 +255,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         }
 
         if (admission == EndpointAdmission.Expired)
-            return await SettleExpiredRunAsync(endpointJobsFolder, request, workingPath, cancellationToken);
+            return await SettleExpiredRunAsync(endpointJobsFolder, request, workingPath, cancellationToken, control);
 
         using var heartbeat = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var tracking = _launch.TrackAsync(endpointJobsFolder, operationId, heartbeat.Token);
@@ -283,6 +283,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 
         try
         {
+            _launch.RequireRecoveryWindow(request);
             if ((request.TrackSyncRoot || request.ExpectedSyncRoot is not null ||
                  request.OperationKind is EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply) &&
                 (!pathPolicy.IsAllowed(request.RootPath!) || OverlapsWorkSpool(request.RootPath!, endpointJobsFolder)))
@@ -323,6 +324,11 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                     await ProcessCancelAsync(endpointJobsFolder, request, workingPath, cancellationToken),
                 _ => await RejectUnsupportedAsync(endpointJobsFolder, request, workingPath, cancellationToken)
             };
+        }
+        catch (EndpointLaunchCoordinator.RecoveryExpiredException)
+        {
+            return await SettleExpiredRunAsync(endpointJobsFolder, request, workingPath, cancellationToken,
+                Volatile.Read(ref observedStop));
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
                                                  Volatile.Read(ref observedStop) is not null)
@@ -422,8 +428,15 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 continue;
             try
             {
+                // Cancellation can interrupt a volume wait before the scheduled callback runs.
+                _launch.RequireRecoveryWindow(request);
                 var state = await _evidence.ReadAsync(root, request, item, ct, policy);
                 rows.Add(await SettleCancelledRowAsync(root, request, item, state, policy, ct));
+            }
+            catch (EndpointLaunchCoordinator.RecoveryExpiredException)
+            {
+                // Return through the caller so an operator ticket is still acknowledged.
+                return await SettleExpiredRunAsync(root, request, workingPath, ct);
             }
             catch (Exception ex) when (ex is FileBusyException or EndpointItemEvidence.ProofUnavailable)
             {
@@ -455,6 +468,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 
         if (request.OperationKind == EndpointOperationKind.MirrorDestinationApply)
         {
+            _launch.RequireRecoveryWindow(request);
             try
             {
                 if (await _mirror.ObserveInterruptedAsync(jobsRoot, request, item, pathPolicy, cancellationToken) is { } mirrorResult)
@@ -472,6 +486,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             var intent = await _finalization.ReadAsync(jobsRoot, work, item.ActionId, cancellationToken);
             if (intent is not null)
             {
+                _launch.RequireRecoveryWindow(request);
                 if (_payloadPaths.DestinationProblem(request, item, pathPolicy) is { } problem)
                     return RejectedItem(item, problem, EndpointFailureKind.PathPolicyRejected);
 
@@ -499,6 +514,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
                 }
 
                 var attempt = state?.AttemptCount ?? 0;
+                _launch.RequireRecoveryWindow(request);
                 var recovered = await _finalization.RecoverAsync(intent, work, item.ActionId, attempt, cancellationToken);
                 if (recovered is not null)
                 {
@@ -546,10 +562,12 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         };
         return await _volumeScheduler.RunYieldingAsync(work, async (scheduledToken, yieldLane) =>
         {
+            _launch.RequireRecoveryWindow(request);
             EndpointPreparationWork.PreparationResult? result;
             try
             {
-                result = await _preparation.ExecuteAsync(jobsRoot, request, scheduledToken, yieldLane);
+                result = await _preparation.ExecuteAsync(jobsRoot, request, scheduledToken, yieldLane,
+                    () => _launch.RequireRecoveryWindow(request));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -581,11 +599,18 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         string localPath,
         EndpointVolumeWorkLaneKind laneKind,
         Func<CancellationToken, Task<T>> work,
-        CancellationToken cancellationToken) =>
-        _volumeScheduler.RunAsync(
+        CancellationToken cancellationToken)
+    {
+        _launch.RequireRecoveryWindow(request);
+        return _volumeScheduler.RunAsync(
             new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath, laneKind),
-            work,
+            token =>
+            {
+                _launch.RequireRecoveryWindow(request);
+                return work(token);
+            },
             cancellationToken);
+    }
 
     private async Task<ProcessOutcome> ProcessSourceTransferAsync(
         string endpointJobsFolder,
@@ -746,6 +771,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
             async scheduledToken =>
             {
                 var intent = await _finalization.ReadAsync(endpointJobsFolder, request, null, scheduledToken);
+                _launch.RequireRecoveryWindow(request);
                 var recovered = await _finalization.RecoverAsync(intent, request, null, 0, scheduledToken);
                 if (recovered is not null)
                 {
@@ -1208,6 +1234,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         EndpointWorkItemState? previous,
         CancellationToken cancellationToken)
     {
+        _launch.RequireRecoveryWindow(request);
         ThrowIfLockExpired(previous, item, request.Waits);
         if (!pathPolicy.IsAllowed(item.SourcePath!))
             return RejectedItem(item, "Source path is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
@@ -1492,6 +1519,7 @@ public sealed partial class EndpointWorkService : IEndpointWorkProcessor
         EndpointWorkItemState? previous,
         CancellationToken cancellationToken)
     {
+        _launch.RequireRecoveryWindow(request);
         ThrowIfLockExpired(previous, item, request.Waits);
         if (_payloadPaths.DestinationProblem(request, item, pathPolicy) is { } pathProblem)
             return RejectedItem(item, pathProblem, EndpointFailureKind.PathPolicyRejected);

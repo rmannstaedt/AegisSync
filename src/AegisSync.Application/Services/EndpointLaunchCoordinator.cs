@@ -5,7 +5,7 @@ namespace AegisSync.Application;
 internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artifacts, IClock clock, TimeProvider time)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private EndpointRunCheckpoint? _current;
+    private volatile EndpointRunCheckpoint? _current;
 
     public async Task<EndpointAdmission> EnterAsync(string root, EndpointWorkRequest work,
         EndpointWorkRequest? control, CancellationToken ct)
@@ -128,6 +128,18 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    // Unwind to journal-only settlement. Expiry is never a retryable payload failure.
+    internal sealed class RecoveryExpiredException : Exception;
+
+    // Admission may precede a long lane wait or a failed attempt. Read the latest
+    // immutable checkpoint so a genuinely resumed operation can run without a time limit.
+    public void RequireRecoveryWindow(EndpointWorkRequest request)
+    {
+        var claim = _current?.Claims.FirstOrDefault(c => c.OperationId == request.OperationId.Value);
+        if (claim?.InterruptedAt is { } since && RecoveryWindow.Closed(since, clock.UtcNow, request.RecoveryHours))
+            throw new RecoveryExpiredException();
     }
 
     public async Task RecordResumptionAsync(string root, EndpointOperationId operation, CancellationToken ct)

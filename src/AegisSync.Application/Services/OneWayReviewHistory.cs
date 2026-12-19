@@ -168,14 +168,11 @@ public sealed class OneWayReviewHistory(IReviewHistoryStore jobs, IFileSystem fi
                 return null;
             var report = await jobs.ReadPublishedReportAsync(job, ct);
             if (report is not { Actions: not null } || !HistoricalWriteOrder.Corroborates(job.Metadata, report, ct) ||
-                report.SyncMode != plan.SyncMode || report.CompareMode != plan.CompareMode ||
-                string.IsNullOrWhiteSpace(report.LeftRoot) || string.IsNullOrWhiteSpace(report.RightRoot) ||
-                !TwoWayReviewService.PathEquals(report.LeftRoot, plan.LeftRoot) ||
-                !TwoWayReviewService.PathEquals(report.RightRoot, plan.RightRoot))
+                !await CompletionEvidence.MatchesOneWayAsync(job, report, ct))
                 return null;
             return report.Actions.ToLookup(action => action.ActionId, StringComparer.Ordinal);
         }
-        catch (Exception ex) when (IsUnavailable(ex)) { return null; }
+        catch (Exception ex) when (IsUnavailable(ex) || ex is ArgumentException or NotSupportedException) { return null; }
     }
 
     private static bool MatchesPhysicalRoots(JobHandle job, string leftRoot, string rightRoot)

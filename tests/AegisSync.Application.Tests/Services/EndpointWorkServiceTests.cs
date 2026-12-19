@@ -2085,6 +2085,221 @@ public sealed class EndpointWorkServiceTests
         Assert.False(fs.HasFile(item.DestinationPath!));
     }
 
+    [Theory]
+    [InlineData("source")]
+    [InlineData("destination")]
+    [InlineData("single-source")]
+    [InlineData("single-destination")]
+    [InlineData("scan")]
+    public async Task RecoveredRequestCannotStartAfterWaitingPastDeadlineForVolume(string kind)
+    {
+        const string id = "op-lane";
+        var draft = kind switch
+        {
+            "source" => SourceBatchRequest(id),
+            "destination" => DestinationBatchRequest(id),
+            "single-source" => SourceRequest(id),
+            "single-destination" => DestinationRequest(id),
+            _ => PreparationRequest(id) with { ComputeHash = true }
+        };
+        var first = draft.Items?.FirstOrDefault();
+        var request = Sign(first is null ? draft : draft with { Items = [first] });
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var working = WorkingPath(id);
+        fs.AddFile(working, "{}"u8.ToArray(), Now);
+        artifacts.Requests[working] = request;
+        var local = request.RootPath ?? first?.SourcePath ?? request.SourcePath ??
+            first?.DestinationPath ?? request.DestinationPath!;
+        fs.AddDirectory(@"H:\Right");
+        fs.AddFile(first?.SourcePath ?? request.SourcePath ?? first?.StagedPayloadPath ??
+            request.StagedPayloadPath ?? @"H:\Right\a.bin", first is null ? "payload"u8.ToArray() : "alpha"u8.ToArray(), Now);
+        var clock = new BatchClock { UtcNow = Now.AddHours(24).AddTicks(-1) };
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var lanes = new EndpointVolumeWorkScheduler(new TestVolumes());
+        var hash = new FakeHashCalculator(DigestA);
+        var scan = new ScanService(new FakeFileSystemReader([
+            new FileSystemEntry(RelativeFilePath.Parse("a.bin"), @"H:\Right\a.bin", 7, Now)
+        ]), hash, new FakeManifestWriter(), clock);
+        var service = BuildService(fs, artifacts, hash, scan, lanes, clock: clock);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = lanes.RunAsync(new EndpointVolumeWorkItem(EndpointOperationId.Parse("op-holder"),
+            request.OperationKind, local, EndpointVolumeWorkLaneKind.ContentHash), _ => release.Task, limit.Token);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lanes.OnScheduled += change =>
+        {
+            if (change.OperationId == request.OperationId && change.State == EndpointVolumeWorkScheduleState.Queued)
+                queued.TrySetResult();
+        };
+        var pending = service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance, limit.Token);
+        var probes = new List<string>();
+        try
+        {
+            await queued.Task.WaitAsync(limit.Token);
+            Assert.False(pending.IsCompleted);
+            clock.UtcNow = Now.AddHours(24);
+            fs.BeforeMetadata = fs.BeforeIdentity = probes.Add;
+        }
+        finally
+        {
+            release.TrySetResult(true);
+            await holder;
+        }
+
+        var outcome = await pending;
+        Assert.Empty(probes);
+        Assert.Empty(hash.RequestedPaths);
+        Assert.Equal(0, fs.CopyWithHashCallCount);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        if ((first?.DestinationPath ?? request.DestinationPath) is { } destination)
+            Assert.False(fs.HasFile(destination));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task FailedPayloadAttemptCannotRenewInterruptedRequest(bool source, bool batch)
+    {
+        const string id = "op-expiring-retry";
+        var draft = (source, batch) switch
+        {
+            (true, true) => SourceBatchRequest(id),
+            (false, true) => DestinationBatchRequest(id),
+            (true, false) => SourceRequest(id),
+            _ => DestinationRequest(id)
+        };
+        var first = draft.Items?.FirstOrDefault();
+        var request = Sign(first is null ? draft : draft with { Items = [first] });
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var working = WorkingPath(id);
+        fs.AddFile(working, "{}"u8.ToArray(), Now);
+        artifacts.Requests[working] = request;
+        var payload = source ? first?.SourcePath ?? request.SourcePath! : first?.StagedPayloadPath ?? request.StagedPayloadPath!;
+        fs.AddFile(payload, batch ? "alpha"u8.ToArray() : "payload"u8.ToArray(), Now);
+        var clock = new BatchClock { UtcNow = Now.AddHours(23) };
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var hash = new FakeHashCalculator(DigestA);
+        var calls = 0;
+        void Fail()
+        {
+            calls++;
+            clock.UtcNow = Now.AddHours(24);
+            throw new IOException("Payload stream failed before resumption.");
+        }
+        fs.BeforeCopyAsync = _ => { Fail(); return Task.CompletedTask; };
+        hash.OnCompute = (_, _) => Fail();
+        var scheduler = new RecordingEndpointVolumeWorkScheduler();
+        var outcome = await BuildService(fs, artifacts, hash, volumeScheduler: scheduler, clock: clock)
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Equal(1, calls);
+        Assert.Single(scheduler.Items);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+    }
+
+    [Fact]
+    public async Task CancellationWhileWaitingForVolumeCannotRestoreAFileAfterExpiry()
+    {
+        const string id = "op-expiring-cancel";
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var draft = DestinationBatchRequest(id);
+        var item = draft.Items![0] with
+        {
+            FinalizationMode = FinalizationMode.Overwrite, ExpectedDestinationSizeBytes = 5,
+            ExpectedDestinationLastModifiedUtc = Now
+        };
+        var request = Sign(draft with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(item.DestinationPath!, "prior"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        var policy = UnrestrictedEndpointPathPolicy.Instance;
+        fs.AfterDisplacingDestination = _ => throw new OperationCanceledException();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BuildService(fs, artifacts, new FakeHashCalculator(DigestA))
+            .ProcessOneAsync(JobsRoot, request.EndpointId, policy));
+        fs.AfterDisplacingDestination = null;
+        Assert.Single(artifacts.FinalizationIntents);
+        Assert.False(fs.HasFile(item.DestinationPath!));
+
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var clock = new BatchClock { UtcNow = Now.AddHours(23) };
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var lanes = new EndpointVolumeWorkScheduler(new TestVolumes());
+        var service = BuildService(fs, artifacts, volumeScheduler: lanes, clock: clock);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = lanes.RunAsync(new EndpointVolumeWorkItem(EndpointOperationId.Parse("op-held"),
+            request.OperationKind, item.DestinationPath!, EndpointVolumeWorkLaneKind.ContentHash), _ => release.Task, limit.Token);
+        var queued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lanes.OnScheduled += change =>
+        {
+            if (change.OperationId == request.OperationId && change.State == EndpointVolumeWorkScheduleState.Queued)
+                queued.TrySetResult();
+        };
+        try
+        {
+            var pending = service.ProcessOneAsync(JobsRoot, request.EndpointId, policy, limit.Token);
+            await queued.Task.WaitAsync(limit.Token);
+            clock.UtcNow = Now.AddHours(24);
+            var probes = new List<string>();
+            fs.BeforeMetadata = fs.BeforeIdentity = probes.Add;
+            fs.BeforeRename = (_, destination) => probes.Add(destination);
+            var path = EndpointJobLayout.ControlRequestPath(JobsRoot, id);
+            var ticket = EndpointJobLayout.ControlTicket(request.OperationId, 1);
+            artifacts.Requests[path] = Sign(new EndpointWorkRequest
+            {
+                OperationId = ticket, EndpointId = request.EndpointId, OrchestratorId = request.OrchestratorId,
+                RunId = request.RunId, RootPath = id, OperationKind = EndpointOperationKind.CancelOperation,
+                ControlMode = JobControlMode.Cancel, ControlRevision = 1, RequestedAt = clock.UtcNow
+            });
+            fs.AddFile(path, [], clock.UtcNow);
+            var outcome = await pending;
+            Assert.Empty(probes);
+            Assert.False(fs.HasFile(item.DestinationPath!));
+            Assert.True(fs.HasFile(item.StagedPayloadPath!));
+            Assert.Single(artifacts.FinalizationIntents);
+            Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+            Assert.Contains(artifacts.Results.Values, result => result.OperationId == ticket &&
+                result.Status == EndpointOperationStatus.Succeeded);
+        }
+        finally
+        {
+            release.TrySetResult(true);
+            await holder;
+        }
+    }
+
+    [Fact]
+    public async Task InterleavedScanRetryCannotOutlastTheRecoveryWindow()
+    {
+        const string id = "op-expiring-scan";
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(PreparationRequest(id) with { ComputeHash = true });
+        fs.AddFile(WorkingPath(id), "{}"u8.ToArray(), Now);
+        artifacts.Requests[WorkingPath(id)] = request;
+        var clock = new BatchClock { UtcNow = Now.AddHours(24).AddSeconds(-6) };
+        await new EndpointWorkRecoveryService(fs, artifacts, clock).RecoverAsync(JobsRoot, request.EndpointId);
+        var calls = 0;
+        var hash = new FakeHashCalculator(path =>
+        {
+            if (++calls == 1)
+                throw new FileBusyException(path, new IOException("Sharing violation"));
+            clock.UtcNow = Now.AddHours(24);
+            return new HashOutcome("SHA-256", DigestA, FileStatus.Ok);
+        });
+        var scan = new ScanService(new FakeFileSystemReader(new[] { "a", "b", "c" }.Select(name =>
+            new FileSystemEntry(RelativeFilePath.Parse(name), Path.Combine(request.RootPath!, name), 5, Now)).ToArray()),
+            hash, new FakeManifestWriter(), clock);
+        var outcome = await BuildService(fs, artifacts, hash, scan, clock: clock)
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+        Assert.Single(hash.RequestedPaths, path => path == @"H:\Right\a");
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+    }
+
     [Fact]
     public async Task ReplayedSourceProofCannotExtendAnInterruption()
     {

@@ -70,6 +70,9 @@ internal sealed class ScanFileWaits(ScanRequest request, IClock clock, IHashCalc
                     continue;
                 }
 
+                // A due retry can be interleaved with enumeration without yielding the lane.
+                if (known)
+                    request.BeforeLockRetry?.Invoke();
                 var entry = original;
                 if (entry.Locked)
                 {

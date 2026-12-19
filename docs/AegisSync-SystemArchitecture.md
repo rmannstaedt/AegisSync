@@ -182,6 +182,13 @@ comparison. At submission and again before dispatch, recheck prior copies and in
 history against the same captured inventories. A change to this evidence requires Refresh,
 even if the pair has no two-way baseline. These checks read job artifacts without scanning
 or hashing the user's files again.
+For one-way runs the Orchestrator retains the existing completion evidence in
+`job.json` as `settlementEvidence`. Review checks the approved action list and
+reconstructs the completion decision from the published report. This binds the
+observed roots, action times and transfer proofs to the original publication.
+Only when the field is absent or null does Review replay the older job's action
+journal. It reads the journal strictly, including the final line, and requires
+the same terminal projection. A mismatch leaves the affected paths unresolved.
 The plan and dispatch must predate or coincide with job creation. A positive copy
 requires finalization and publication within the recorded job interval. Compare
 overlapping runs that may affect the same paths together before attributing a file to its latest

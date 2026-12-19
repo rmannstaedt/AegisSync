@@ -61,6 +61,9 @@ explicitly proposes a deletion. Changing a deletion to a copy back preserves its
 For a deletion inferred from a verified one-way copy, Review requires both configured folders
 to retain the volume and directory IDs observed during that verified copy. It compares the
 survivor's size and modification time with the recorded version. A mismatch requires a decision.
+The original completion evidence must corroborate the published actions, including both
+folder identities. For legacy jobs without that evidence, require a matching replay of
+the action journal. Missing or contradictory proof requires an explicit choice.
 The same-volume holding, verified disposal, and empty-directory protections apply in both directions.
 Suspicious copy and overwrite patterns are assessed for the whole plan and for each receiving
 endpoint when a pair writes in both directions.

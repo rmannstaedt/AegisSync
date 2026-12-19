@@ -7,6 +7,16 @@ public sealed partial class EndpointWorkService
 
     // An expired run may still have more specific per-file evidence. Read journals only, even for diagnostics.
     private async Task<ProcessOutcome> SettleExpiredRunAsync(string root, EndpointWorkRequest request,
+        string workingPath, CancellationToken ct, EndpointWorkRequest? control = null)
+    {
+        var outcome = await SettleFromJournalAsync(root, request, workingPath, ct);
+        if (control?.ControlMode == JobControlMode.Cancel)
+            await RecordResultAsync(root, control.OperationId, control.EndpointId, EndpointOperationStatus.Succeeded,
+                outcome.Message, failed: false, failureKind: null, ct);
+        return outcome;
+    }
+
+    private async Task<ProcessOutcome> SettleFromJournalAsync(string root, EndpointWorkRequest request,
         string workingPath, CancellationToken ct)
     {
         var message = request.RecoveryHours == 0 ? "Automatic recovery is disabled for this run."
@@ -98,6 +108,7 @@ public sealed partial class EndpointWorkService
         for (var attempt = (prior?.Count ?? 0) + 1; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
+            _launch.RequireRecoveryWindow(request);
             if (saved is not null && _clock.UtcNow >= EndpointLockDeadline.For(saved, request.Waits))
                 return await ExpireAsync(saved, ct);
             try
@@ -247,6 +258,7 @@ public sealed partial class EndpointWorkService
     private async Task<(EndpointWorkItemState? State, bool Waiting)> ReadTransferRowAsync(string root,
         EndpointWorkRequest request, EndpointWorkItem item, IPathAllowlist? policy, LockPass pass, CancellationToken ct)
     {
+        _launch.RequireRecoveryWindow(request);
         try { return (await _evidence.ReadAsync(root, request, item, ct, policy, pass.RetryingDuringWork), false); }
         catch (EndpointItemEvidence.ProofUnavailable ex)
         {

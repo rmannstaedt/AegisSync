@@ -72,11 +72,11 @@ Review lists the specific files proposed for removal. To preserve an extra file,
 - Use **OK** in the editor or **Save** for inline edits. **Reload** retrieves saved settings. If a colleague saved first, record your changes, reload and reconcile them.
 - **Copy** starts a separate definition. Check the name and roots before saving. **Delete** removes the selected job definition after confirmation and discards its unsaved edits.
 
-> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. Older jobs may still omit disabled pairs from comparison. Saving in the editor activates every listed pair, including a formerly disabled pair. Check the entire list before saving.
+> **Coming from an earlier beta?** A one-way job can propose removals even if it once reported extra files only. A new comparison includes every listed pair, even if an earlier version marked it as disabled. Check the entire list before you start. Use **Skip** in Review for a one-time exception.
 
 ## Choose a comparison
 
-Choose how to find differences when you start the job. The choice applies to every enabled pair and stays in effect when you select **Refresh** in Review. Both buttons take you to Review before anything changes.
+Choose how to find differences when you start the job. The choice applies to every listed pair and stays in effect when you select **Refresh** in Review. Both buttons take you to Review before anything changes.
 
 | Choice | How to use it |
 | --- | --- |
@@ -122,7 +122,8 @@ Read across a row from **Left path** through **Action** to **Right path**. Befor
 Choose **Refresh**. Review keeps compatible choices for the same items. New differences receive the saved defaults, even inside a previously skipped folder. Recheck new rows, direction changes and removals. Repeat a choice if an outage prevented it from being applied.
 
 If Review says the copy history is incomplete, AegisSync cannot tell which version was last
-shared. Check both sides before choosing a direction. To keep the only remaining copy,
+shared. This can happen when a folder was replaced or a report disagrees with the
+original job records. Check both sides before choosing a direction. To keep the only remaining copy,
 choose the direction from the side that has the file. To leave it alone, resolve the direction
 first and then choose **Skip** where available. If you restore missing job records, choose
 **Refresh** to compare again.
@@ -185,6 +186,18 @@ Before pressing **Run** in Review, clear the filters. Check the receiving side f
 > **Deletion can be permanent.** The receiving service tries its own Windows account's Recycle Bin. If it cannot recycle an approved file, it can permanently delete it. Empty directories are removed directly. Never rely on your desktop Recycle Bin as a backup.
 
 A safety warning may flag many overwrites, a large data volume or a wave of new files with the same extension. If you cannot explain the pattern, close Review, check the source and consult the administrator. Pressing **Run** approves the included work and the displayed safety findings.
+
+### If Run cannot reach the Orchestrator
+
+Keep Review open and read the message. Once the service is available, choose **Run**
+again in the same window. If the first request may have arrived, AegisSync checks that
+same request so it cannot start a second copy. If the service rejected the plan, correct
+the problem or choose **Refresh** before trying again.
+
+If an earlier job's status is unknown, the Orchestrator blocks preparation, **Refresh**
+and **Run**. Your current choices stay visible. Ask the administrator to restore access
+to the job records. Closing the desktop discards an unsubmitted Review. If you had
+already clicked **Run**, check Jobs for an accepted run before preparing another one.
 
 ### During execution
 
@@ -266,7 +279,7 @@ Pause new submissions while you identify the affected job. Note its **Run id**, 
 
 | Symptom | Next step |
 | --- | --- |
-| Connection lost after Run | Reconnect and look for the original run. Ask the administrator to check acceptance before submitting again. |
+| No reply after Run | Keep Review open. Restore the Orchestrator and click **Run** again in that window. If the desktop closed, check Jobs for the original run. |
 | Destination changed or checksum failed | Preserve both versions and the report. Have the administrator inspect the failed payload. Prepare a fresh plan only after the original run settles. |
 | A file was removed by mistake | Stop further runs. Give the administrator the original path, holding path, receiving side and run ID. A recycled file restores to the holding path first. A permanent removal needs a backup. |
 | No progress after a restart | Reopen the same run. Record the last State and time. A reachable exchange folder alone cannot prove a worker is running. |

@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Execution translates the full path. A nested mapping can redirect a write
+// Copy dispatch translates the full path. A nested mapping can redirect a copy
 // even when both jobs use the same roots and mapping revision.
 internal static class HistoricalWritePaths
 {
