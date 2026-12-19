@@ -127,14 +127,15 @@ public sealed class JobAdmissionService(
             return Receipt(previous.Group);
         // Claim the retry slot before any protected profile read can release this lease.
         reserve();
+        // A saved Mirror definition can be checked even while a job is active.
+        for (var index = 0; index < plans.Count; index++)
+            await RequireCurrentMirrorAsync(plans[index], items[index], ct);
         // An active writer's incomplete results cannot establish that the Review is stale.
         var incumbent = await FindIncumbentAsync(ct);
         if (incumbent is not null)
             throw new JobAdmissionException("job-active",
                 $"The Orchestrator already has an active job ({incumbent}). Wait for it to finish.", isConflict: true);
         await RequireCompleteTwoWayReviewAsync(plans, items, preflight: false, ct);
-        for (var index = 0; index < plans.Count; index++)
-            await RequireCurrentMirrorAsync(plans[index], items[index], ct);
         IReadOnlyList<WizardTaskDto> reviewed = reviews is null ? [] :
             await reviews.RequireOwnerAsync(desktop, items.Select(item => item.PlanPath), ct, includeEarlierRevisions: true);
         // All pairs share the setting captured at approval. Retrying an existing receipt

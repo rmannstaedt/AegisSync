@@ -1453,6 +1453,7 @@ public sealed class TwoWayServiceTests
             await Task.Delay(25, ct);
         }
         Assert.Contains("copy history changed", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(resumed.JobsRoot, queued)));
         Assert.Equal("shared", await File.ReadAllTextAsync(survivor, ct));
 
         Task<OrchestratorHttpHostFixture> OpenAsync(bool runQueue) =>
