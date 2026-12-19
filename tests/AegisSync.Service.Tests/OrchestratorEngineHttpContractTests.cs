@@ -1279,6 +1279,73 @@ public sealed class OrchestratorEngineHttpContractTests
         }
     }
 
+    [Theory]
+    [InlineData("Fast")]
+    [InlineData("Checksum")]
+    public async Task OpenReviewCannotUseARevokedOneWayProof(string comparison)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = limit.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true,
+            orchestrationClock: new SystemClock(), usePerEndpointStagingRoots: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var data = new TempDirectory();
+        var left = Directory.CreateDirectory(Path.Combine(data.Root, "left")).FullName;
+        var right = Directory.CreateDirectory(Path.Combine(data.Root, "right")).FullName;
+        var survivor = Path.Combine(right, "tracked");
+        var source = Path.Combine(left, "tracked");
+        await File.WriteAllTextAsync(source, "verified", ct);
+        await SaveProfileAsync(client, "saved", "Saved", left, right, compareMode: comparison);
+        var pair = new RunPreparationFolderPairDto("pair-1", "Pair 1", true, left, right, null, null,
+            "OneWayLeftToRight", comparison);
+        var request = new RunPreparationRequestDto("Saved", [pair], JobDefinitionName: "saved");
+        var copied = await RunAsync(Assert.Single((await client.PrepareRunAsync(request, ct)).Plans));
+        var reportPath = Path.Combine(copied.JobFolder, "reports", "report.json");
+        var originalReport = await File.ReadAllTextAsync(reportPath, ct);
+        var published = Assert.IsType<RunReport>(await host.JobStore.ReadPublishedReportAsync(copied, ct));
+        var row = Assert.Single(published.Actions);
+        Assert.NotNull(row.TransferProof);
+        File.Delete(source);
+
+        var initial = Assert.Single((await client.PrepareRunAsync(request, ct)).Plans);
+        var review = await client.ChangeReviewDirectionsAsync(new(initial.PlanPath, [], initial.PlanRevision,
+            [new(".", true, nameof(TwoWayChoice.TwoWay))]), ct);
+        Assert.Equal("Delete", Assert.Single(review.Actions).Type);
+        var jobCount = (await host.JobStore.ListJobsAsync(ct)).Count;
+        await host.JobStore.WriteReportAsync(copied, "report.json", published with
+        {
+            Actions = [row with { TransferProof = null }]
+        }, new JsonReportWriter(), ct);
+        var stale = await Assert.ThrowsAsync<HttpRequestException>(() => SubmitAsync(review));
+        Assert.Contains("two-way-review-stale", stale.Message);
+        Assert.Equal(jobCount, (await host.JobStore.ListJobsAsync(ct)).Count);
+        Assert.Equal("verified", await File.ReadAllTextAsync(survivor, ct));
+
+        // With identical proof restored, the original captured approval still applies.
+        await File.WriteAllTextAsync(reportPath, originalReport, ct);
+        var completed = await RunAsync(review);
+        Assert.Equal(JobStatus.Completed, completed.Metadata.Status);
+        Assert.False(File.Exists(survivor));
+
+        async Task<SubmitResultDto> SubmitAsync(PlanResultDto plan)
+        {
+            var durable = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath, ct);
+            var safety = new SuspiciousBatchPlanSafetyGuard().Assess(durable);
+            return await client.SubmitAsync(new SubmitDto(plan.PlanPath, safety.IsBlocked, "saved", "Saved",
+                pair.Id, plan.PlanRevision, safety.IsBlocked ? PlanRevision.ComputeSafetyAssessment(safety) : null, Guid.NewGuid()), ct);
+        }
+
+        async Task<JobHandle> RunAsync(PlanResultDto plan)
+        {
+            var submitted = await SubmitAsync(plan);
+            while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+                       job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+                await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+            return await host.JobStore.LoadJobAsync(submitted.RunId, ct);
+        }
+    }
+
     [Fact]
     public async Task ReviewTwoWayUsesTheLatestVerifiedOneWayCopyForEachFile()
     {

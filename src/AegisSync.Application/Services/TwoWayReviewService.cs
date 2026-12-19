@@ -32,16 +32,9 @@ public sealed class TwoWayReviewService(
                 { SelectiveComparison = true, ComparisonRules = ReviewComparisonRules.ModeSpecific },
             left, right);
         var usable = UsableBaseline(snapshot, head);
-        var settlement = head is not null && history is not null ? await history.ReadVerifiedSettlementAsync(head, ct) : null;
-        if (head is not null && settlement is null)
-        {
+        snapshot = await ResolveHistoryAsync(snapshot, head, includeCopies: true, ct);
+        if (snapshot.Metadata.RequiresFreshChoices)
             usable = null;
-            snapshot = snapshot with { Metadata = snapshot.Metadata with { RequiresFreshChoices = true } };
-        }
-        else if (history is not null)
-        {
-            snapshot = await history.WithEvidenceAsync(snapshot, settlement, endpointPaths, ct);
-        }
         var planner = new TwoWayPlanner(snapshot, usable);
         var plan = planner.Generate([]);
         if (!snapshot.Metadata.RequiresFreshChoices &&
@@ -64,7 +57,7 @@ public sealed class TwoWayReviewService(
 
     public async Task<SyncPlan> ReviseAsync(SyncPlan plan, IReadOnlyList<TwoWayChoiceDto> changes, CancellationToken ct)
     {
-        var (_, planner) = await OpenAsync(plan, ct);
+        var (_, planner) = await OpenAsync(plan, validateHistory: false, ct);
         return planner.Generate(MergeChoices(plan, changes));
     }
 
@@ -125,7 +118,7 @@ public sealed class TwoWayReviewService(
 
     public async Task<TwoWaySnapshot> ValidateAsync(SyncPlan plan, CancellationToken ct)
     {
-        var (snapshot, _) = await OpenAsync(plan, ct);
+        var (snapshot, _) = await OpenAsync(plan, validateHistory: true, ct);
         return snapshot;
     }
 
@@ -155,7 +148,22 @@ public sealed class TwoWayReviewService(
         return await profiles.ReadAsync(Path.Combine(workspace.ProfilesFolder, definitionName + ".profile.json"), ct);
     }
 
-    private async Task<(TwoWaySnapshot Snapshot, TwoWayPlanner Planner)> OpenAsync(SyncPlan plan, CancellationToken ct)
+    // Preparation, submission and dispatch derive evidence from the same
+    // captured observations. Row edits can reuse the comparison until Run.
+    private async Task<TwoWaySnapshot> ResolveHistoryAsync(TwoWaySnapshot snapshot, TwoWaySnapshot? head,
+        bool includeCopies, CancellationToken ct)
+    {
+        var settlement = head is not null && history is not null ? await history.ReadVerifiedSettlementAsync(head, ct) : null;
+        if (head is not null && settlement is null)
+            return snapshot with { Metadata = snapshot.Metadata with { RequiresFreshChoices = true } };
+        if (!includeCopies) return snapshot;
+
+        var inventories = snapshot with { PriorOneWayCopies = null, IncompleteHistoryPaths = null };
+        return history is null ? inventories : await history.WithEvidenceAsync(inventories, settlement, endpointPaths, ct);
+    }
+
+    private async Task<(TwoWaySnapshot Snapshot, TwoWayPlanner Planner)> OpenAsync(
+        SyncPlan plan, bool validateHistory, CancellationToken ct)
     {
         var review = plan.TwoWayReview ?? throw new WizardEngineValidationException("two-way-review-required", "Prepare the two-way pair for Review again.");
         var snapshot = await store.ReadReviewAsync(review.SnapshotId, ct);
@@ -167,9 +175,19 @@ public sealed class TwoWayReviewService(
         var usable = UsableBaseline(snapshot, head);
         if (snapshot.Metadata.RequiresFreshChoices)
             usable = null;
-        else if (usable is not null && (history is null || await history.ReadVerifiedSettlementAsync(usable, ct) is null))
-            throw new WizardEngineValidationException("two-way-review-stale",
-                "The prior run cannot be verified. Select Refresh and review the affected files again.");
+        else
+        {
+            var current = await ResolveHistoryAsync(snapshot, head, validateHistory, ct);
+            if (current.Metadata.RequiresFreshChoices)
+                throw new WizardEngineValidationException("two-way-review-stale",
+                    "The prior run cannot be verified. Select Refresh and review the affected files again.");
+
+            if (validateHistory && (!(snapshot.PriorOneWayCopies ?? []).SequenceEqual(current.PriorOneWayCopies ?? []) ||
+                !(snapshot.IncompleteHistoryPaths ?? []).SequenceEqual(current.IncompleteHistoryPaths ?? [])))
+                throw new WizardEngineValidationException("two-way-review-stale",
+                    "The copy history changed after Review. Select Refresh and review the affected files again.");
+            snapshot = current;
+        }
         var planner = new TwoWayPlanner(snapshot, usable);
         var original = planner.Generate(review.Resolutions);
         if (PlanRevision.Compute(original) != PlanRevision.Compute(plan))

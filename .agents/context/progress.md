@@ -8,7 +8,7 @@ The [whole-solution remediation plan](../implementation-plans/active/2026-12-18-
 has reopened Stage 4 for H10. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
 Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
 Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
-Stage 4 addressed overlapping writers in `9eb3f3b0`. Settlement chronology still needs independent acceptance.
+Stage 4 addressed overlapping writers in `9eb3f3b0`. Verified settlement chronology in `1ba0f9b4`.
 Stage 5 closed M3, M4 and R1. Live waits and published terminal counts survive checkpoint loss.
 Stage 6 closed H4, M1 and M2. Endpoints distinguish file locks and blocked transfer records.
 Stage 7 closed H6, M8. Parked scans release capacity and transfer retries revisit pending rows.

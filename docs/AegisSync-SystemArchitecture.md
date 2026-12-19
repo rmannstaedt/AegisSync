@@ -177,7 +177,11 @@ that could affect the current differences. Release historical action lists as th
 index is read. If job metadata loses its publication references,
 check for the surviving report, current state and action journal independently.
 An invalid required folder path leaves the scope unknown.
-Matching inventories need no history lookup.
+Matching inventories need no one-way history lookup. Row edits use the captured
+comparison. At submission and again before dispatch, recheck prior copies and incomplete
+history against the same captured inventories. A change to this evidence requires Refresh,
+even if the pair has no two-way baseline. These checks read job artifacts without scanning
+or hashing the user's files again.
 The plan and dispatch must predate or coincide with job creation. A positive copy
 requires finalization and publication within the recorded job interval. Compare
 overlapping runs that may affect the same paths together before attributing a file to its latest
