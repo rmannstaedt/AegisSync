@@ -19,7 +19,7 @@ Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain re
 Stage 12 closed M5, M7. Sound settings are restored for both observers and incomplete scans return exit code 2.
 Stage 13 closed M11, M12, L2. Recovery and dispatch require evidence. Desktop components use narrower control contracts. The unpaired authorization substitute has been removed.
 The [completion log](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#completion-log)
-records direct read-only reviews and the per-interruption recovery setting. All 14 stages passed the local checks. Matched two-machine and installed-service acceptance remain pending. The installer remains on hold. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
+records direct read-only reviews and the per-interruption recovery setting. All 14 stages passed the local checks. Matched two-machine and installed-service acceptance remain pending. Ruben authorized the RC1 acceptance installer build. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
 The architectural starting measurements are separate from the remediation evidence.
@@ -57,10 +57,10 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
+The current source version is **1.0 RC1** (`1.0.0-rc.1`).
 
 The [User Manual](../../docs/AegisSync-UserManual.md), [Installation Guide](../../docs/AegisSync-InstallationGuide.md)
-and [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) cover this beta.
+and [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) cover 0.98 beta.
 The illustrated edition uses [screenshots](../../docs/screenshots/0.98-beta) of the WPF views
 with practice data. Its local copy exercise used isolated console roles.
 The [README](../../README.md#guides-for-098-beta) links the corresponding PDFs. The current

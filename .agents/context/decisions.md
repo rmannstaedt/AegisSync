@@ -441,6 +441,11 @@ changed tests for lost coverage and always review test infrastructure. Use focus
 stage checks with full fallback, complete integration at Stage 14 and full Windows CI.
 Every acceptance needs fresh evidence.
 
+On 2026-12-19 Ruben requested focused checks by default for local incremental updates.
+The gate selects affected suites and checks version-only edits in the compiled hosts.
+Core sync changes, shared configuration, gate changes, unknown scope, final integration
+and CI still require the full suite. See the [selection rules](../standards/automated-review.md#local-test-selection).
+
 On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
 diff. Keep the clean export matched to the build. Include unchanged files and dependencies
 in the reviewer's reach. Keep the initial instructions independent of the change size.

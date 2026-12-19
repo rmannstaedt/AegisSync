@@ -5,7 +5,7 @@
 ### 2026-12-19 · Whole-solution remediation
 
 The [14-stage remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
-is complete on the accepted local revision. The installer remains on hold.
+is complete on the accepted local revision. Ruben authorized building the RC1 acceptance installer.
 The next release checks require matched test machines and disposable roots. Live acceptance is pending. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
 the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
 and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
@@ -37,7 +37,7 @@ of a pending publication. Committed stages passed the pre-commit gate. Nothing w
 Follow [ADR-029](decisions.md#adr-029---automate-engineering-acceptance) and
 [the automated gate](../standards/automated-review.md) before closing code work.
 The local hook is configured per checkout. A fresh clone needs setup.
-Track individual findings in the plan ledger. The installer remains on hold.
+Local changes normally use [focused test selection](../standards/automated-review.md#local-test-selection).
 
 ### 2026-12-18 · File access resilience
 
@@ -257,7 +257,8 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Live two-machine and
+installed-service acceptance remain pending.
 
 ## Architecture State
 

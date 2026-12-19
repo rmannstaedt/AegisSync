@@ -2,8 +2,8 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-The current application version is **0.98 beta**. Package and assembly metadata are maintained in
-`Directory.Build.props`.
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
+are maintained in `Directory.Build.props`. The available illustrated guides cover 0.98 beta.
 
 The [Community and Professional licenses](../LICENSE) accompany published builds.
 Read both offline under **About AegisSync → View license**. Community covers personal use,
@@ -267,9 +267,11 @@ pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
 ```
 
 When committing an authorized stage, use the pre-commit gate as its acceptance check.
-Skip the duplicate `-Mode Accept` invocation. The [Service regression selection rules](../.agents/standards/automated-review.md#whole-solution-remediation)
-were limited to intermediate local stages of the whole-solution remediation plan. Check `selection.json` for the actual test scope. Full coverage
-remains mandatory for gate changes, final integration and CI.
+Skip the duplicate `-Mode Accept` invocation. Local runs select affected suites, including known
+downstream consumers. Version-only changes check the compiled version metadata across the executable
+projects. Core sync and domain changes, shared configuration, unresolved scope, gate changes, final
+integration and CI require all suites. Use `-FullSuite` for integrated local verification.
+Check `selection.json` for the actual scope. See the [selection rules](../.agents/standards/automated-review.md#local-test-selection).
 
 The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes
 partially staged application changes. The hook checks its executable bit and compares the bootstrap

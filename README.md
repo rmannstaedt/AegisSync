@@ -3,8 +3,9 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-The current application version is **0.98 beta**. Package and assembly metadata are maintained in
-`Directory.Build.props`.
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
+are maintained in `Directory.Build.props`. Live two-machine and installed-service
+acceptance are pending.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
 verifiable synchronization jobs so copied files can be trusted after transfer.
@@ -23,13 +24,13 @@ large multi-terabyte file sets where ordinary network-based verification is too 
 The guides use the same practice exercise. The [screenshots](docs/screenshots/0.98-beta)
 show the 0.98 beta desktop. Some examples use local folders on H: to demonstrate a run.
 Use your own paths, disposable files and the same complete acceptance kit on both computers.
-Every installer selection includes the three illustrated PDFs, including endpoint-only installs.
+The RC1 acceptance installer includes these 0.98 beta guides in every selection, including endpoint-only installs.
 Open them under **Start → AegisSync Acceptance** or in the installation's `docs` folder.
 
 ## Licensing
 
-AegisSync is source-available. The Community and Professional terms apply to this **0.98 beta**
-distribution and its three guides. [Read both licenses](LICENSE).
+AegisSync is source-available under the Community and Professional licenses. Both licenses
+also apply to the 0.98 beta distribution and its three guides. [Read both licenses](LICENSE).
 
 - **Community License 1.0** covers personal use, nonprofit operations, education, evaluation
   and development at no charge. Prospective employers can inspect, build and test the software.

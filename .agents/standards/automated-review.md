@@ -22,9 +22,9 @@ nonignored new files. Inspect preflight scope first. Keep unrelated work and pri
 For a selected staged subset, `Commit` verifies only the index. Never stage unrelated work for a review.
 
 - A fresh temporary export isolates compilation, tests and review. The hook uses the actual Git index, including partial staging.
-  Verification includes the Release solution, all eight noninteractive suites, performance cases,
-  baseline analysis and gate self-checks. Full coverage is the default.
-  The gate compares the required cases from unfiltered discovery against every reported case.
+  Every run builds the Release solution and checks analyzer receipts, architecture tests and gate self-checks.
+  Local runs normally select affected suites. Full runs include all eight noninteractive suites and performance cases.
+  The gate discovers all suites without filters and compares the selected cases against every reported case.
   Results must match by assembly and display name, including the number of occurrences.
   Only the explicit WPF opt-in skip reason is allowed. A second clean export of the same proposal supplies
   the reviewer with pristine sources and schema after verification. The parent, tree ID and materialized
@@ -71,30 +71,34 @@ For a selected staged subset, `Commit` verifies only the index. Never stage unre
   Governance, standards, skill, template, hook, build and CI changes require the code gate.
 - Builds and tests provide evidence for specific cases. Release and live two-machine acceptance remain separate.
 
+## Local test selection
+
+Use the commit hook once for each authorized commit. A separate working-tree acceptance before the
+same commit duplicates the independent review.
+
+- Changes confined to a recognized desktop, CLI, infrastructure or service project select its
+  affected suites, including known downstream consumers. Changes confined to a test project
+  select that suite. Architecture tests run in both cases. Keep the suite mapping in
+  `tools/architecture/Verification.ps1` aligned with changes in project dependencies.
+- A version-only edit to `Directory.Build.props` may change the values of `Version`,
+  `AssemblyVersion`, `FileVersion` and `InformationalVersion`. The gate compares the rest of the
+  file against the parent. It checks compiled versions and package metadata for the desktop,
+  CLI, Orchestrator and both endpoint projects, and runs the CLI, desktop and architecture suites.
+- Core Application and Domain changes, shared build or test configuration, the shared Service host,
+  gate changes and unrecognized paths require all suites. Mixed changes take the broadest required
+  coverage. Windows CI and final integration run all suites. Use `-FullSuite` for a local integrated check
+  or set `AEGISSYNC_GATE_FULL_SUITE=1` for the pre-commit invocation when more coverage is needed.
+
+Inspect `selection.json`, `required.txt`, `discovered.txt` and the results in the same evidence directory.
+`version-check.json` records compiled metadata when the gate detects a version-only property edit.
+The independent reviewer can block acceptance if the selected scope misses affected behavior.
+
 ## Whole-solution remediation
 
-Use the commit hook once for each authorized stage commit. A separate working-tree acceptance
-before the same commit duplicates the independent review. Resolve findings before proceeding.
-
-For local stages 2–13 of the active 18 December whole-solution plan, identify affected Service
-classes or methods in the changed plan, under the single in-progress stage. Include integration
-cases for downstream readers, failure and restart paths. Use a single line such as
-`Service regressions: MirrorRecoveryTests TwoWayServiceTests.FastOverwritePreservesOldFileOnStagedChecksumMismatch`.
-Remove it on advancing. The other seven suites still run in full. Selection is a proposal for the
-independent reviewer to assess. Missing coverage blocks acceptance. Omit the line if uncertain.
-
-The full suite runs for unmatched names, unrecognized paths, unmapped Service test files,
-tooling, architecture checks, shared project configuration, Stage 14 and Windows CI.
-
-A change to `OrchestratorHttpHostFixture.cs` requires a full run. During a correction after a
-blocking independent review, the same parent and stage can use focused checks if the shared
-host bytes are unchanged. The gate checks the complete history of consecutive rejected
-attempts back to the full pass, including each verdict, proposal diff, input fingerprint, discovery, selection,
-required cases, suite totals and TRX files. Missing or changed evidence requires a full run.
-All other path and case rules still apply. The selected cases, build, discovery, review and
-acceptance receipt are always fresh. `selection.json` identifies the original full run.
-Never use a focused receipt for final verification or release. Check `selection.json`,
-`required.txt`, `discovered.txt` and the results in the same evidence directory.
+The completed 18 December remediation plan used an explicit `Service regressions:` line under
+one in-progress intermediate stage. That historical route runs the other seven suites in full.
+Its shared-host retry requires a matching, verified full run in the consecutive rejection history.
+Plan closure always requires all suites and independent whole-solution review.
 
 ## Review criteria
 

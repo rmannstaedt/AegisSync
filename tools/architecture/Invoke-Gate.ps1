@@ -1,9 +1,10 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('Preflight','Accept','Commit','CI')] [string] $Mode = 'Accept')
+param([ValidateSet('Preflight','Accept','Commit','CI')] [string] $Mode = 'Accept', [switch] $FullSuite)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$FullSuite = $FullSuite -or $env:AEGISSYNC_GATE_FULL_SUITE -eq '1'
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 Set-Location -LiteralPath $root
 $bootstrap = @{}
@@ -62,14 +63,20 @@ try {
     }
 
     $closingPlan = $change.Files -cmatch '^\.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation\.md$'
-    if (!$closingPlan -and !(Test-ReviewRequired $change.Files)) {
+    if (!$FullSuite -and !$closingPlan -and !(Test-ReviewRequired $change.Files)) {
         Write-Host 'No code or enforcement changes in this proposal.'
         exit 0
     }
     $work = Join-Path $scratch.FullName 'work'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
-    Invoke-OutsideGateCheckout { Invoke-Verification $work $evidence $change.Files $change.Scope }
+    $parentProps = if ($change.Files -ccontains 'Directory.Build.props') {
+        $propsAtParent = & git show "$($change.Parent):Directory.Build.props" 2>$null
+        if ($LASTEXITCODE -eq 0) { $propsAtParent -join "`n" }
+    }
+    Invoke-OutsideGateCheckout {
+        Invoke-Verification $work $evidence $change.Files $change.Scope -ParentProps $parentProps -FullSuite:($FullSuite -or $closingPlan)
+    }
 
     # Never read sources or the response schema from a directory in which the build ran.
     $review = New-Item -ItemType Directory -Path "$($scratch.FullName)/review"
@@ -82,6 +89,9 @@ try {
     Copy-Item -LiteralPath "$evidence/selection.json","$evidence/suites.json" -Destination $review.FullName
     Copy-Item -LiteralPath "$($review.FullName)/change.diff" -Destination "$evidence/proposal.diff"
     $selection = Get-Content -Raw -LiteralPath "$evidence/selection.json" | ConvertFrom-Json
+    if ($selection.CheckVersion) {
+        Copy-Item -LiteralPath "$evidence/version-check.json" -Destination $review.FullName
+    }
     $hostCoverage = if ($selection.SharedHost -and $selection.Stage) { Get-HostEvidenceHash $evidence }
     $scopeKind = Get-TestReviewScope $change.Files $change.Parent $source
     Invoke-ExclusiveReview $evidence $change.Scope $change.Files "$source/tools/architecture/review.schema.json" {

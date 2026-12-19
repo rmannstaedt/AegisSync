@@ -181,7 +181,7 @@ two-way settlement are preserved. Admission and history costs were measured for 
 ### Phase 16 - Arbitrary endpoints and endpoint-based licensing
 
 **Status** Planned. [Implementation stages and decisions](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md).
-The current beta still binds FIREBIRD to the left and AEGIS to the right. The
+The current build still binds FIREBIRD to the left and AEGIS to the right. The
 [Community and Professional licenses](../LICENSE) are in place. Endpoint registration,
 capacity tracking and certificate checks remain planned.
 

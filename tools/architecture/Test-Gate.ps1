@@ -262,7 +262,7 @@ foreach ($name in $suites.Keys) {
 }
 Assert-Blocked { Assert-RequiredSuites $suites @('AegisSync.Future.Tests') }
 
-# Only an explicitly scoped local remediation proposal can narrow Service execution.
+# The closed remediation plan's explicit scope remains recognizable on historical branches.
 $planFile = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
 $planText = @('### Stage 3 — Recovery', '**In progress · Recovery**', 'Service regressions: RetryTests.Intact QueueTests')
 $inputs = @($planFile, 'src/AegisSync.Application/Services/Retry.cs', 'tests/AegisSync.Service.Tests/RetryTests.cs')
@@ -297,6 +297,55 @@ if ((Get-StageSelection @() $planText $inventory) -or
     (Get-StageSelection $inputs $planText ($inventory + 'aegissync.service.tests|Other.Suite'))) {
     throw 'Only known local proposals with conventional Service names can narrow coverage.'
 }
+
+$localCases = @($suites.Keys | ForEach-Object { Get-CaseIdentity $_ "$_.Passing" })
+$localScope = Get-LocalSelection @('src/AegisSync.Presentation/ViewModels/Jobs.cs', 'README.md') @() $localCases
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Presentation.Tests','AegisSync.Presentation.Wpf.Tests') $localScope.Selection.Suites
+Assert-Discovery @($localCases | Where-Object { $_ -match '^aegissync\.(architecture|presentation(\.wpf)?)\.tests\|' }) $localScope.Cases
+$infraScope = Get-LocalSelection @('src/AegisSync.Infrastructure/Control/Client.cs') @() $localCases
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Cli.Tests','AegisSync.Infrastructure.Tests','AegisSync.Presentation.Wpf.Tests','AegisSync.Service.Tests') $infraScope.Selection.Suites
+$testScope = Get-LocalSelection @('tests/AegisSync.Service.Tests/Case.cs') @() $localCases
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Service.Tests') $testScope.Selection.Suites
+foreach ($path in @('src/AegisSync.Application/Services/Retry.cs', 'src/AegisSync.Domain/Job.cs',
+        $script:SharedServiceFixture, 'Directory.Build.props','Directory.Packages.props','tests/Shared.cs',
+        'src/AegisSync.Cli/AegisSync.Cli.csproj','tools/architecture/Review.ps1','tests/AegisSync.Architecture.Tests/Rules.cs')) {
+    $full = Get-LocalSelection @($path, 'src/AegisSync.Cli/Commands/Submit.cs') @() $localCases
+    if (!$full.Selection.Full) { throw "Narrowed verification for $path." }
+    Assert-Discovery $localCases $full.Cases
+}
+foreach ($full in @(
+        (Get-LocalSelection @('src/AegisSync.Cli/Commands/Submit.cs') @() $localCases -FullSuite $true),
+        (Get-LocalSelection @() @() $localCases),
+        (Get-LocalSelection @($planFile.Replace('/active/', '/completed/'), 'src/AegisSync.Cli/Commands/Submit.cs') @() $localCases -FullSuite $true))) {
+    if (!$full.Selection.Full) { throw 'CI or explicitly full verification was narrowed.' }
+    Assert-Discovery $localCases $full.Cases
+}
+
+$baseProps = @'
+<Project><PropertyGroup>
+  <Version>0.98.0-beta</Version><AssemblyVersion>0.98.0.0</AssemblyVersion>
+  <FileVersion>0.98.0.0</FileVersion><InformationalVersion>0.98 beta</InformationalVersion>
+  <Nullable>enable</Nullable>
+</PropertyGroup></Project>
+'@
+$candidateProps = $baseProps.Replace('0.98.0-beta','1.0.0-rc.1').Replace('0.98.0.0','1.0.0.0').Replace('0.98 beta','1.0 RC1')
+if (!(Test-VersionOnlyProps $baseProps $candidateProps)) { throw 'Version-only properties were not recognized.' }
+if (!(Test-VersionOnlyProps $baseProps ($candidateProps + "`r`n"))) { throw 'Expected to ignore a trailing newline from disk.' }
+foreach ($invalid in @(
+        $candidateProps.Replace('<Nullable>enable</Nullable>', '<Nullable>disable</Nullable>'),
+        $candidateProps.Replace('<Version>', '<Version Condition="true">'),
+        $candidateProps.Replace('<Version>', '<Version>1.0.0</Version><Version>'),
+        $candidateProps.Replace('<Version>', '<Version><!-- comment -->'),
+        $candidateProps.Replace('<Version>1.0.0-rc.1</Version>', ''),
+        $candidateProps.Replace('<Project>', '<Project><Import Project="other.props"/>'),
+        $candidateProps.Replace('<Project>', '<Project bogus="true">'), '<broken>')) {
+    if (Test-VersionOnlyProps $baseProps $invalid) { throw 'Accepted a non-version build setting as a version-only update.' }
+}
+$versionScope = Get-LocalSelection @('Directory.Build.props','README.md') @() $localCases -VersionOnly $true
+if (!$versionScope.Selection.CheckVersion -or $versionScope.Selection.Full) { throw 'Version bump needs compiled metadata checks and focused suites.' }
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Cli.Tests','AegisSync.Presentation.Wpf.Tests') $versionScope.Selection.Suites
+$mixedVersion = Get-LocalSelection @('Directory.Build.props','src/AegisSync.Domain/Job.cs') @() $localCases -VersionOnly $true
+if (!$mixedVersion.Selection.Full -or !$mixedVersion.Selection.CheckVersion) { throw 'Version edits cannot narrow core changes.' }
 
 $fixture = @'
 <TestRun>

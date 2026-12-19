@@ -184,12 +184,13 @@ function Find-HostCoverage {
 
 function Get-LocalSelection {
     param([string[]] $Paths, [string[]] $Lines, [string[]] $Inventory,
-        [string] $Evidence, [string] $Scope, [string] $HostHash, [string] $Schema)
+        [string] $Evidence, [string] $Scope, [string] $HostHash, [string] $Schema,
+        [bool] $VersionOnly, [bool] $FullSuite)
     $shared = $script:SharedServiceFixture
     $target = $null
     $baseline = $null
     $stage = $null
-    if ($Paths -ccontains $shared) {
+    if (!$FullSuite -and $Paths -ccontains $shared) {
         # Validate all other paths and selectors exactly as for any focused stage.
         # Without a mapped test file or a present host, fail back to full.
         if ($HostHash -cmatch '^[A-F0-9]{64}$' -and $Scope) {
@@ -201,14 +202,19 @@ function Get-LocalSelection {
                 if ($baseline) { $target = $candidate }
             }
         }
-    } else {
+    } elseif (!$FullSuite) {
         $target = Get-StageSelection $Paths $Lines $Inventory
         if ($target) { $stage = $target.Stage }
     }
-    $cases = if ($target) { $target.Cases } else { $Inventory }
+    $suites = if (!$FullSuite -and !$target -and !$Lines) { Get-AffectedSuites $Paths $VersionOnly }
+    $cases = if ($target) { $target.Cases } elseif ($suites) {
+        $Inventory | Where-Object { $suites -contains $_.Split('|')[0] }
+    } else { $Inventory }
     $selection = @{
-        Full = (!$target)
+        Full = (!$target -and !$suites)
         Filter = $(if ($target) { $target.Filter } else { '' })
+        Suites = @($suites | Where-Object { $_ })
+        CheckVersion = $VersionOnly
         Required = @($cases).Count
         Stage = $stage
         SharedHost = $HostHash
@@ -217,9 +223,91 @@ function Get-LocalSelection {
     return [pscustomobject]@{ Selection = $selection; Cases = @($cases) }
 }
 
+function Get-AffectedSuites {
+    param([string[]] $Paths, [bool] $VersionOnly)
+    if (!$Paths) { return }
+    # Keep downstream consumers in scope. Core sync and domain changes reach the
+    # entire workflow. Unknown paths or changes to its build and test setup run all suites.
+    $consumers = @{
+        'Cli' = @('Cli')
+        'Infrastructure' = @('Infrastructure', 'Cli', 'Service', 'Presentation.Wpf')
+        'Presentation' = @('Presentation', 'Presentation.Wpf')
+        'Presentation.Wpf' = @('Presentation.Wpf')
+        'Service' = @('Service', 'Presentation.Wpf')
+        'Service.Endpoint' = @('Service', 'Presentation.Wpf')
+        'Service.Endpoint.Aegis' = @('Service', 'Presentation.Wpf')
+    }
+    $affected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $null = $affected.Add('Architecture')
+    foreach ($path in $Paths) {
+        if (!(Test-ReviewRequired @($path))) { continue }
+        if ($path -ceq 'Directory.Build.props' -and $VersionOnly) {
+            $affected.UnionWith([string[]] @('Cli', 'Presentation.Wpf'))
+        } elseif ($path -cmatch '^src/AegisSync\.([^/]+)/.+\.(cs|xaml)$' -and $consumers.ContainsKey($Matches[1])) {
+            $affected.UnionWith([string[]] $consumers[$Matches[1]])
+        } elseif ($path -cmatch '^tests/AegisSync\.(Application|Cli|Domain|Infrastructure|Presentation(\.Wpf)?|Service)\.Tests/.+\.cs$' -and
+                  $path -cne $script:SharedServiceFixture) {
+            $null = $affected.Add($Matches[1])
+        } else { return }
+    }
+    $affected | Sort-Object | ForEach-Object { "AegisSync.$_.Tests" }
+}
+
+function Get-VersionFields {
+    param([string] $Text)
+    if (!$Text) { return }
+    try { $props = [Xml.Linq.XDocument]::Parse($Text.Trim(), [Xml.Linq.LoadOptions]::PreserveWhitespace) }
+    catch { return }
+    if ($props.DocumentType -or $props.Root.Name.ToString() -cne 'Project') { return }
+    $fields = @{}
+    foreach ($name in 'Version','AssemblyVersion','FileVersion','InformationalVersion') {
+        $nodes = @($props.Descendants() | Where-Object { $_.Name.LocalName -eq $name })
+        if ($nodes.Count -ne 1) { return }
+        $node = $nodes[0]
+        if ($node.Name.ToString() -cne $name -or $node.Parent.Name.ToString() -cne 'PropertyGroup' -or
+            $node.Parent.Parent -ne $props.Root -or $node.HasAttributes -or $node.Parent.HasAttributes -or
+            @($node.Nodes()).Count -ne 1 -or $node.FirstNode.NodeType -ne 'Text' -or !$node.Value.Trim()) { return }
+        $fields[$name] = $node.Value
+        $node.Value = '#version#'
+    }
+    return @{ Fields = $fields; Template = $props.ToString([Xml.Linq.SaveOptions]::DisableFormatting) }
+}
+
+function Test-VersionOnlyProps {
+    param([string] $Before, [string] $After)
+    $old = Get-VersionFields $Before
+    $new = Get-VersionFields $After
+    return ($null -ne $old -and $null -ne $new -and $old.Template -ceq $new.Template)
+}
+
+function Assert-ExecutableVersions {
+    param([hashtable] $Version)
+    $hosts = [ordered]@{
+        'AegisSync.Cli' = 'aegissync'
+        'AegisSync.Presentation.Wpf' = 'AegisSync.Presentation.Wpf'
+        'AegisSync.Service' = 'AegisSync.Service'
+        'AegisSync.Service.Endpoint' = 'AegisSync.Service.Endpoint'
+        'AegisSync.Service.Endpoint.Aegis' = 'AegisSync.Service.Endpoint.Aegis'
+    }
+    foreach ($project in $hosts.Keys) {
+        $dll = @(Get-ChildItem -Path "src/$project/bin/Release/net11.0*/$($hosts[$project]).dll" -File)
+        if ($dll.Count -ne 1) { throw "Expected one compiled assembly for $project." }
+        $assembly = [Reflection.AssemblyName]::GetAssemblyName($dll[0].FullName).Version.ToString()
+        $info = $dll[0].VersionInfo
+        $assets = Get-Content -Raw -LiteralPath "src/$project/obj/project.assets.json" | ConvertFrom-Json
+        if ($assembly -cne $Version.AssemblyVersion -or $info.FileVersion -cne $Version.FileVersion -or
+            $info.ProductVersion -cne $Version.InformationalVersion -or $assets.project.version -cne $Version.Version) {
+            throw "Compiled version or package metadata differs from Directory.Build.props for $project."
+        }
+        [pscustomobject]@{ Project = $project; Assembly = $assembly; File = $info.FileVersion
+            Display = $info.ProductVersion; Package = $assets.project.version }
+    }
+}
+
 # CI never passes proposal paths and always requires the complete inventory.
 function Invoke-Verification {
-    param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @(), [string] $Scope = '')
+    param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @(), [string] $Scope = '',
+        [string] $ParentProps, [switch] $FullSuite)
     Push-Location -LiteralPath $Tree
     try {
         $planPath = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
@@ -238,20 +326,46 @@ function Invoke-Verification {
         if ($LASTEXITCODE -ne 0) { throw 'Solution build or architecture analyzer failed.' }
         Assert-AnalysisReceipts $Tree $analysis.FullName
         $expected = @(Get-UnfilteredCases)
+        $projects = @(Get-ChildItem -LiteralPath 'tests' -Directory -Filter 'AegisSync.*.Tests')
+        $inventory = @{}
+        foreach ($case in $expected) { $inventory[$case.Split('|')[0]] = 1 }
+        Assert-RequiredSuites $inventory $projects.Name
         $expected | Set-Content -LiteralPath "$Evidence/discovered.txt"
-        $pick = Get-LocalSelection $LocalPaths $planLines $expected $Evidence $Scope $hostHash "$PSScriptRoot/review.schema.json"
+        $versionOnly = $false
+        if ($LocalPaths -ccontains 'Directory.Build.props' -and $ParentProps -and (Test-Path -LiteralPath 'Directory.Build.props')) {
+            $props = Get-Content -Raw -LiteralPath 'Directory.Build.props'
+            $versionOnly = Test-VersionOnlyProps $ParentProps $props
+            if ($versionOnly) {
+                @(Assert-ExecutableVersions (Get-VersionFields $props).Fields) |
+                    ConvertTo-Json | Set-Content -LiteralPath "$Evidence/version-check.json"
+            }
+        }
+        $pick = Get-LocalSelection $LocalPaths $planLines $expected $Evidence $Scope $hostHash `
+            "$PSScriptRoot/review.schema.json" $versionOnly $FullSuite
         $selection = $pick.Selection
         $expected = $pick.Cases
         $filter = $selection.Filter
-        if (!$selection.Full) {
+        if ($selection.Suites.Count) {
+            Write-Host "Focused suites: $($selection.Suites -join ', ')."
+        } elseif (!$selection.Full) {
             Write-Host "Focused Service checks for Stage $($selection.Stage). Seven other suites in full."
             if ($selection.FullHostRun) { Write-Host "Unchanged shared test host verified in $($selection.FullHostRun)." }
         }
         $expected | Set-Content -LiteralPath "$Evidence/required.txt"
         $selection | ConvertTo-Json | Set-Content -LiteralPath "$Evidence/selection.json"
         $settings = "-p:VSTestTestCaseFilter=$filter", '-p:VSTestSetting=', '-p:RunSettingsFilePath=', '-p:VSTestCLIRunSettings='
-        & dotnet test AegisSync.slnx -c Release --no-build --no-restore -nodeReuse:false -m:1 @settings --logger trx --results-directory $results
-        if ($LASTEXITCODE -ne 0) { throw 'Noninteractive verification failed.' }
+        $testInputs = if ($selection.Suites.Count) {
+            foreach ($suite in $selection.Suites) {
+                $project = "tests/$suite/$suite.csproj"
+                if (!(Test-Path -LiteralPath $project) -or !$inventory[$suite]) { throw "Missing selected suite $suite." }
+                $project
+            }
+        } else { 'AegisSync.slnx' }
+        foreach ($testInput in $testInputs) {
+            $logger = if ($selection.Suites.Count) { "trx;LogFilePrefix=$([IO.Path]::GetFileNameWithoutExtension($testInput))" } else { 'trx' }
+            & dotnet test $testInput -c Release --no-build --no-restore -nodeReuse:false -m:1 @settings --logger $logger --results-directory $results
+            if ($LASTEXITCODE -ne 0) { throw "Noninteractive verification failed for $testInput." }
+        }
 
         $suites = @{}
         $observed = [Collections.Generic.List[string]]::new()
@@ -264,9 +378,7 @@ function Invoke-Verification {
             if ($suites.ContainsKey($name)) { throw "Duplicate suite results for $name." }
             $suites[$name] = [int] $counts.passed
         }
-        $discovered = Get-ChildItem -LiteralPath 'tests' -Directory -Filter 'AegisSync.*.Tests' |
-            Select-Object -ExpandProperty Name
-        Assert-RequiredSuites $suites $discovered
+        if (!$selection.Suites.Count) { Assert-RequiredSuites $suites $projects.Name }
         Assert-Discovery $expected $observed.ToArray()
         $suites | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Evidence 'suites.json')
         $signals = Join-Path $Tree 'artifacts/architecture/signals.json'
