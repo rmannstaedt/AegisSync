@@ -40,7 +40,8 @@ discarded explicitly or kept open for editing. A valid draft can also be saved b
 
 ### UI-JOBDEF-004 — New named jobs and copies are explicit
 
-The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
+The primary `Add job` action always starts an empty job editor with keyboard focus in **Job name**.
+A selected named job can be cloned
 with an explicit `Copy` command so the user can create a similar job without editing the original.
 A selected named job can be removed with `Delete`, but only after a confirmation prompt.
 Confirming deletion also discards that job's unsaved folder-pair edits in the Jobs pane.
@@ -58,7 +59,14 @@ storage availability and safety constraints. Independent pairs can advance concu
 
 ### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
-If a folder pair is saved in a named job, it is active for that job. Removing a pair from the named job is the user-facing way to exclude it.
+Every pair listed in a named job is active. The job editor has no enable/disable control.
+In Review, choosing **Skip** for a pair excludes it from this run only. In Jobs, **Remove**
+excludes it from future runs once the job is saved.
+
+Each Add, Edit or Copy window retains its own draft and revision. Renaming or copying
+keeps the saved endpoint identifiers and machine names. If a save is still running,
+subsequent edits stay unsaved. A missing or replaced definition cannot open another
+job's draft.
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
@@ -88,6 +96,10 @@ live Plan review, or a retained submitted-run view, closing the main window with
 should behave as "return to Jobs" rather than closing the application. This close-as-navigation
 rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
 and the older folder-pair entry step is not intercepted.
+
+The Jobs and Review completion sounds use the same saved preference. Load the preference
+from the Orchestrator before playing a sound, including on the first opening after a restart.
+A legacy configuration without this option enables sounds by default.
 
 When preparation produces proposed actions, the UI may automatically reveal the combined Plan
 review instead of requiring a separate "Review plan" click. Preflight, scan, and plan-generation
@@ -141,9 +153,8 @@ The UI shows whether a run used fast compare or checksum compare.
 ### UI-PLAN-001 — Plan review is mandatory before execution
 
 The user must be able to review proposed actions before execution.
-For named jobs with multiple folder pairs, the primary review experience should be one combined
-run-level review across all enabled folder pairs, not a serial page-by-page review of internal pair
-IDs. Folder-pair identity may remain available internally and in details where needed for audit,
+For named jobs with multiple folder pairs, Review should show all prepared pairs together.
+Folder-pair identity may remain available internally and in details where needed for audit,
 execution, or troubleshooting.
 
 When the combined prepared run produces zero proposed actions, the UI should state that no changes
@@ -176,7 +187,9 @@ selected rows. The small down arrow inside the action button indicates that it o
 Both menus show the **Mirror left to right**, **Mirror right to left**, and **Synchronise** arrows
 with their labels. The hover menu leaves keyboard focus in place. Click the action icon or activate
 it with the keyboard to open the keyboard-navigable menu. Choose an arrow to apply it to the
-selection across pairs. The saved direction supplies the defaults for other rows.
+selection across pairs. Review keeps the selected rows that remain visible after applying a
+direction or Skip, so another choice can be applied to those rows. The saved direction supplies
+the defaults for other rows.
 The separate **–** button skips an item where available. Either direction chooses which side
 supplies the result, and **Synchronise** uses the baseline comparison. Selecting a folder
 applies the direction or Skip to its contents, including nested items hidden by a filter. A later
@@ -184,16 +197,25 @@ file choice applies only to that file. Review shows the resulting receiver, over
 **Synchronise** can use a verified copy from a previous one-way run for that pair and file.
 If both files are present and exactly one version matches the verified copy, Review proposes
 copying from the changed side. If one file is missing, Review can propose removing the surviving
-copy when both folder IDs still match and the surviving checksum matches the verified copy.
+copy when both folder IDs still match and the survivor's size and modification time match the verified copy.
 Choose the direction from the surviving side to copy it back.
+Review requires the published copy to agree with the original completion evidence
+or, for older jobs, the action journal. Changed evidence can require a fresh Review
+before Run even if the files themselves have not changed.
+The Jobs list may omit unreadable records. Review checks each historical run's job and
+pair IDs against the plan in that run's folder before excluding unrelated work.
+If the records disagree, either pair can be affected. If a later
+write cannot be ruled out, the affected difference requires a choice and explains that
+the copy history is incomplete. Keep an unaffected file's own evidence when the gap can
+be narrowed to other paths or another pair. Refresh reevaluates history. Compatible explicit
+choices are retained. Fast comparison uses no content reads to fill gaps in history.
 For copies and overwrites, a single arrow shows a direction set by the job or chosen in Review.
 Double chevrons point in the direction determined by the two-way comparison.
 **Run** waits for remaining conflicts to be resolved.
 
 Direction edits use the observations already captured for Review and keep the grid and its filters
-visible. When a one-way comparison needs additional checksum proof for the revised plan, the
-Orchestrator requests just the missing file proofs from the affected endpoints. A folder with
-approved actions in both directions shows the green two-way arrow.
+visible. When the saved comparison is unavailable or incomplete, Review requires Refresh.
+A folder with approved actions in both directions shows the green two-way arrow.
 
 Before submission, **Refresh** reloads the saved folder pairs and prepares a fresh revision.
 Items no longer eligible for Review disappear. Skip choices and applicable directions stay with
@@ -271,9 +293,20 @@ be shown as an in-wizard multiline status/activity field while a new job is bein
 separate top-level navigation page. The field is visible only when it has data and is empty when a
 fresh definition begins.
 
-Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
-requests cleanup of existing wizard task records and resets the local definition state. Within one
-running UI session, unfinished definitions are kept in the current wizard flow. The primary
+Opening the desktop resets only that window. Other desktops can observe a preparation or Review
+without taking it over, cancelling it or clearing its plans. An open Review belongs to its desktop
+until the user closes Review, the desktop exits or the Orchestrator accepts Run. After a desktop
+crash the next attempt must prepare again. A failed control request or Orchestrator restart leaves
+an existing desktop's Review available for retry. If the destination-space check cannot reach
+the service, explain why Run was not sent. Clicking Run again must repeat that check. If the
+service may already have accepted the request, use the same request ID to retrieve its receipt.
+After an explicit rejection of this request, explain the reason and allow corrections or
+Refresh. This includes a confirmed refusal because another desktop owns the Review.
+The owner's plans remain available. Until the outcome is known, Run retries the original
+request and edits stay disabled.
+Never admit another run merely because a reply was lost. If any earlier job's status cannot be
+established, keep the current Review and its choices. Block new preparation, Refresh and Run
+until the Orchestrator can establish that no job is active. The primary
 left-navigation creation action says `Add job` and opens the named-job editor rather than resuming
 or exposing temporary wizard task records.
 
@@ -303,15 +336,26 @@ or ambiguous definition stops preparation. The operator must review a new plan b
 receiving volumes. Jobs without destination changes have no receiver to display.
 
 On the Jobs page, `Run` selects Fast comparison and `Run with deep verify` selects Checksum
-comparison for every enabled pair. Button tooltips explain both choices and the mandatory SHA-256
+comparison for every listed pair. Button tooltips explain both choices and the mandatory SHA-256
 transfer check. Refresh keeps the selected mode. Neither button saves that choice to the job.
 Both start preflight, comparison and mandatory Review. Only Run in Review authorizes changes.
+Fast keeps files with different timestamps in Review even if verified hashes exist. Changing
+direction or skipping a row uses the current inventory without starting another content read.
 
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage
 
 The UI shows whether work is scanning, comparing, awaiting approval, copying, awaiting endpoint verification, verifying, finalizing, reporting, or complete.
+
+While a file is locked, show the waiting path alongside current preparation or execution
+progress. Include the observation time and possible local applications when known.
+Clear the wait when resolved. Only expired waits count as lock failures.
+Show changes to the waiting paths even if no bytes have been read, the file is empty,
+or the preparation totals have not changed. During an execution measurement gap,
+show any active lock and mark the progress display indeterminate. Retained Review
+may label an earlier measurement as last reported. Never retain an earlier lock message.
+Use published completion counts for a finished run even if a progress sample is older.
 
 ### UI-STATUS-002 — Per-action state is visible when useful
 
@@ -391,6 +435,7 @@ until fresh progress is available.
 On the review plan grid, the `Action` column shows the planned action and must remain stable before,
 during, and after execution. The `State` column shows the plan reason before submission, then shows
 per-action execution state while a retained plan is running or after it has completed.
+The bottom status area emphasizes the final success or failure beyond routine progress messages.
 
 For active copy and verify operations, the State cell may show an inline progress bar. Short
 operations should show only text such as `Copying` or `Verifying`. If the operation is estimated to
@@ -452,6 +497,23 @@ Its `View license` link opens the complete [Community and Professional terms](..
 inside the dialog for offline access.
 
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
+
+In **Configuration**, show **Wait limits** in nonnegative whole minutes. Default to 10 for
+locked files, 2 for transfer records, 2 for job records, 5 for preparation pickup and 2 for the
+stalled endpoint notice. Apply edits to new work. Zero permits immediate expiry once
+independent work is done, or immediate display for the notice.
+
+Show **Automatic recovery** in Configuration. Accept nonnegative whole hours per interruption.
+The default is 24 and zero disables automatic recovery. Explain that changes apply to newly
+approved runs. Display completed outcomes in Jobs regardless of how long the desktop was closed.
+
+Use `Verifying...` in Jobs while the Orchestrator resolves missing or disputed evidence.
+Keep Run disabled. If an active endpoint has been quiet for the configured interval (default two minutes),
+include its name and elapsed wait, in minutes. Clear the delay on new activity, pause or
+completion. Use `Finished (unverified)` in Jobs, run details and Reports once the writers
+have stopped and the transfer remains unproven. This is a terminal outcome.
+If that run already advanced a two-way baseline, the next Review requires fresh choices
+for affected differences. The disputed baseline cannot propose a deletion.
 
 The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
 save suspicious-plan thresholds and the destination free-space buffer through the orchestrator service,

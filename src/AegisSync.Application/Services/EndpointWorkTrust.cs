@@ -3,7 +3,6 @@ namespace AegisSync.Application;
 // Signs orchestrator requests and validates trust before an endpoint opens payload paths.
 public interface IEndpointWorkTrustService
 {
-    bool RequiresAuthorization { get; }
     EndpointWorkRequest Sign(EndpointWorkRequest request);
     EndpointWorkTrustValidation Validate(EndpointWorkRequest request);
 }
@@ -13,18 +12,6 @@ public sealed record EndpointWorkTrustValidation(bool IsAuthorized, string? Mess
 {
     public static EndpointWorkTrustValidation Authorized { get; } = new(true, null);
     public static EndpointWorkTrustValidation Rejected(string message) => new(false, message);
-}
-
-// Represents an unpaired worker that cannot authorize endpoint requests.
-public sealed class UnpairedEndpointWorkTrustService : IEndpointWorkTrustService
-{
-    public static UnpairedEndpointWorkTrustService Instance { get; } = new();
-
-    private UnpairedEndpointWorkTrustService() { }
-
-    public bool RequiresAuthorization => false;
-    public EndpointWorkRequest Sign(EndpointWorkRequest request) => request;
-    public EndpointWorkTrustValidation Validate(EndpointWorkRequest request) => EndpointWorkTrustValidation.Authorized;
 }
 
 // Maps request fields to the stable representation authenticated by the pairing signature.
@@ -62,6 +49,8 @@ public static class EndpointWorkTrustCanonicalizer
             Number(item.ExpectedDestinationSizeBytes),
             Instant(item.ExpectedDestinationLastModifiedUtc)]) +
             (item.MirrorAction is { } mirrorAction ? Frame([mirrorAction.ToString()]) : "") +
+            (item.MetadataOnlyRemoval ? Frame(["metadata-only-removal"]) : "") +
+            (item.MatchDestinationByMetadata ? Frame(["match-destination-by-metadata"]) : "") +
             (item.ExpectedDestinationChecksum is { } digest ? Frame(["destination-sha256", digest]) : "");
         static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
             values is null ? "" : Frame(values.Select(Item));
@@ -101,6 +90,14 @@ public static class EndpointWorkTrustCanonicalizer
             Text(endpointId),
             Text(keyId),
             Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "") +
+            // Preserve old signatures only for the historical 24-hour default.
+            (request.RecoveryHours != AutomaticRecovery.DefaultHours ? Frame(["recovery-hours", Number(request.RecoveryHours)]) : "") +
+            (request.Waits != WaitLimits.Defaults ? Frame(["wait-minutes",
+                Number(request.Waits.FileLockMinutes), Number(request.Waits.TransferRecordMinutes),
+                Number(request.Waits.JobRecordMinutes), Number(request.Waits.PreparationPickupMinutes),
+                Number(request.Waits.StalledEndpointMinutes)]) : "") +
+            (request.Pauses is { Count: > 0 } pauses
+                ? Frame(["pauses", Frame(pauses.Select(p => Frame([Instant(p.Start), Instant(p.End)])))]) : "") +
             (request.TrackSyncRoot ? Frame(["track-sync-root"]) : "") +
             (request.ObserveRootOnly ? Frame(["observe-root-only"]) : "") +
             (request.HashSelectedPathsOnly ? Frame(["hash-selected-paths-only"]) : "") +

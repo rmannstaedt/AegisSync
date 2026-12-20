@@ -20,13 +20,18 @@ $name = "AegisSync-Acceptance-$version-win-x64-$buildId"
 $build = Join-Path $repo "artifacts\acceptance-installer\$buildId"
 New-Item -ItemType Directory -Path $build | Out-Null
 
-# Pin the reviewed set. Stable installed paths let upgrades replace each guide in place.
-$guideEdition = '0.98-beta'
+# Keep the reviewed filenames so relative links between installed PDFs resolve offline.
+$guideSet = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'guides.json') | ConvertFrom-Json
+$guideEdition = $guideSet.edition
+if ($guideEdition -isnot [string] -or $guideEdition -notmatch '^[a-z0-9][a-z0-9.-]*\z' -or
+    $guideSet.guides -isnot [array] -or !$guideSet.guides.Count) { throw 'Invalid installer guide edition or list.' }
 $guideHashes = [ordered]@{}
 New-Item -ItemType Directory -Path (Join-Path $build 'docs') | Out-Null
-foreach ($guide in 'Installation-Guide', 'User-Manual', 'Administrators-Guide') {
-    $source = Join-Path $repo "output\pdf\AegisSync-$guideEdition-$guide.pdf"
-    $relative = "docs\AegisSync-$guide.pdf"
+foreach ($guide in $guideSet.guides) {
+    if ($guide -isnot [string] -or $guide -notmatch '^[a-z0-9-]+\z') { throw 'Invalid installer guide name.' }
+    $fileName = "AegisSync-$guideEdition-$guide.pdf"
+    $source = Join-Path $repo "output\pdf\$fileName"
+    $relative = "docs\$fileName"
     $staged = Join-Path $build $relative
     Copy-Item -LiteralPath $source -Destination $staged
     $stream = [IO.File]::OpenRead($staged)
@@ -73,7 +78,7 @@ foreach ($file in $payload) {
     guideSha256 = $guideHashes
 } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $build 'build-info.json') -Encoding UTF8
 
-& $InnoCompiler /Q "/DBuildVersion=$version" "/DRepoDir=$repo" "/DBuildDir=$build" "/DSetupName=$name" (Join-Path $PSScriptRoot 'AegisSync.iss')
+& $InnoCompiler /Q "/DBuildVersion=$version" "/DGuideEdition=$guideEdition" "/DRepoDir=$repo" "/DBuildDir=$build" "/DSetupName=$name" (Join-Path $PSScriptRoot 'AegisSync.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup could not compile the acceptance installer.' }
 $setup = Join-Path $build "$name.exe"
 $hash = Get-FileHash -LiteralPath $setup -Algorithm SHA256

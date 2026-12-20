@@ -4,6 +4,23 @@
 
 Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
+## Automated engineering acceptance
+
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). Run preflight before each stage. The implementing agent owns corrections and verification. Only unresolved material design decisions go to the owner.
+
+### Choose the verification scope before running the gate
+
+1. Inspect the proposed paths and active stage. For a commit, check `git diff --cached --name-status` against the intended fix. Check [test selection](../../../../tools/architecture/Verification.ps1) and [review triggers](../../../../tools/architecture/Invoke-Gate.ps1) separately. Preflight alone does not establish which tests will run.
+2. Exercise the changed behavior and its readers first. Build the solution once for the current configuration. Use `--no-build` only for the same configuration while inputs and compiled outputs are unchanged. Repeat interactive WPF checks when the exercised UI, dependencies relevant to the scenario or required acceptance evidence change. Keep the desktop free for that run.
+3. Use a single acceptance entry point per proposal. For an authorized stage commit, the hook performs acceptance. Otherwise use the prescribed working-tree check. Verify the actual selection and review scope in the evidence directory. Keep corrections, unrelated tooling changes and the final plan move in their owning proposals.
+4. If final review rejects a fix, restore the active plan location and solution references, reopen the owning stage and record the regression there. Keep the closure move out of the index. Preserve other edits and the original rejection. After independent acceptance, prepare the closure proposal again and verify the exact final tree.
+
+Local changes normally use the [affected suites](../../../standards/automated-review.md#local-test-selection). Use the full suite for integrated verification. The [December remediation workflow](../../../standards/automated-review.md#whole-solution-remediation) used an additional Service regression list for intermediate corrections. Compare `selection.json` with `discovered.txt` and `required.txt`, and check `review-scope.txt` separately. Report selected and discovered counts and the reason for full coverage when applicable. Match the new `accepted.txt` to the actual Git parent and tree before advancing.
+
+Let the gate classify test changes. Ordinary test additions still run deterministic checks and may qualify to skip independent review. Edits to existing tests need a focused check for lost coverage. Changes to shared infrastructure or enforcement require the applicable broader review.
+
+For other plans, check the installed rules before promising focused acceptance. Use targeted development checks even when the gate requires full coverage. Preserve mandatory fallbacks, final review and CI. Never relabel a stage, edit evidence or bypass the hook to obtain a smaller run.
+
 ## Read Routing
 
 When running AegisSync plans, consider:

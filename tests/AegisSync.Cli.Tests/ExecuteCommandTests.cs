@@ -209,6 +209,44 @@ public sealed class ExecuteCommandTests
         Assert.True(File.Exists(Path.Combine(job.JobFolder, "reports", "report.json")));
     }
 
+    private sealed class InterruptedReport : IJsonReportWriter
+    {
+        public string Render(RunReport report) => throw new IOException("Report publication interrupted.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DiagnosticRecoveryPreservesPendingJournal(bool damage)
+    {
+        using var root = new TestDirectory();
+        var (plan, store, _) = await SeedCopyAsync(root.Path);
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new FakeClock();
+        var executor = new LocalSyncExecutor(new SystemFileSystem(), new StreamingSha256HashCalculator(), clock);
+        var first = new DiagnosticRunService(store, executor, clock, new ReportBuilder(clock),
+            new MarkdownReportWriter(), new InterruptedReport());
+        await Assert.ThrowsAsync<IOException>(() => first.ExecuteAsync(plan, _ => { }, ct));
+        var job = await store.LoadJobAsync(plan.RunIdCandidate, ct);
+        var original = Assert.IsType<JobCompletion>(job.Metadata.PendingCompletion);
+        Assert.Equal(JobStatus.Completed, original.Status);
+        var path = Path.Combine(job.JobFolder, "action-events.jsonl");
+        if (damage)
+            await File.AppendAllTextAsync(path, "{", ct);
+        var before = await File.ReadAllTextAsync(path, ct);
+        var recovery = new DiagnosticRunService(store, executor, clock, new ReportBuilder(clock),
+            new MarkdownReportWriter(), new JsonReportWriter());
+        await recovery.RecoverInterruptedAsync(ct);
+        var completed = await store.LoadJobAsync(job.RunId, ct);
+        Assert.Equal(before, await File.ReadAllTextAsync(path, ct));
+        Assert.Equal(damage ? JobStatus.Unverified : JobStatus.Completed, completed.Metadata.Status);
+        Assert.Equal(!damage, completed.Metadata.CompletionRevision == original.Revision);
+        Assert.Equal(damage ? original : null, completed.Metadata.DisputedCompletion);
+        var report = Assert.IsType<RunReport>(await store.ReadPublishedReportAsync(completed, ct));
+        Assert.Equal(completed.Metadata.Status, report.TerminalStatus);
+        Assert.Equal(completed.Metadata.CompletionRevision, report.CompletionRevision);
+    }
+
     [Theory]
     [InlineData(SyncMode.OneWayLeftToRight)]
     [InlineData(SyncMode.OneWayRightToLeft)]
@@ -392,9 +430,15 @@ public sealed class ExecuteCommandTests
     }
 
     // Records job store interactions so the test can assert what was sent.
-    private sealed class RecordingJobStore : IJobStore
+    private sealed class RecordingJobStore : IJobExecutionStore
     {
         public int CreatedJobs { get; private set; }
+
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The refused request must never acquire a writer.");
+
+        public Task WriteCompletionAsync(JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("The refused request must never publish.");
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -402,7 +446,8 @@ public sealed class ExecuteCommandTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             CreatedJobs++;
             throw new InvalidOperationException("The suspicious plan should be blocked before job creation.");
@@ -429,7 +474,7 @@ public sealed class ExecuteCommandTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
+            Guid? revision, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task WriteReportAsync(
@@ -441,7 +486,7 @@ public sealed class ExecuteCommandTests
     }
 
     // Supplies successful job store state for execute command.
-    private sealed class SuccessfulJobStore : IJobStore
+    private sealed class SuccessfulJobStore : IJobExecutionStore
     {
         private readonly InMemoryActionEventLog _eventLog = new();
 
@@ -455,7 +500,8 @@ public sealed class ExecuteCommandTests
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null)
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null)
         {
             CreatedPlan = plan;
             CreatedRunId = plan.RunIdCandidate;
@@ -506,7 +552,7 @@ public sealed class ExecuteCommandTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
+            Guid? revision, CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
         public Task WriteReportAsync(

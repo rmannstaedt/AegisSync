@@ -7,7 +7,41 @@ public sealed record JobProgressCheckpoint(
     PerformanceHistoryKey? HistoryKey = null, bool UseAdaptiveEta = false)
 {
     public const int CurrentVersion = 3;
+    public Guid? CompletionRevision { get; init; }
     public int Count(ActionState state) => Counts[(int)state];
+
+    internal bool Matches(JobMetadata metadata)
+    {
+        if (!JobStatuses.IsTerminal(metadata.Status))
+            return CompletionRevision is null;
+        if (CompletionRevision is not null && CompletionRevision != metadata.CompletionRevision)
+            return false;
+        var summary = metadata.CompletionSummary;
+        return TotalActions == (summary?.Planned ?? metadata.PlannedActions) &&
+            Count(ActionState.Failed) == (summary?.Failed ?? metadata.FailedActions) &&
+            Count(ActionState.DestinationVerificationFailed) == (summary?.VerificationFailed ?? metadata.VerificationFailedActions) &&
+            (summary is null || Count(ActionState.Finalized) == summary.Finalized && Count(ActionState.Skipped) == summary.Skipped) &&
+            Counts.Select((count, index) => count == 0 || ActionStates.IsTerminal((ActionState)index)).All(match => match) &&
+            Copy.IsSettled && Verify.IsSettled;
+    }
+
+    internal JobProgressCheckpoint Settled(JobMetadata metadata)
+    {
+        var summary = metadata.CompletionSummary;
+        var terminal = new int[Counts.Length];
+        terminal[(int)ActionState.Failed] = summary?.Failed ?? metadata.FailedActions;
+        terminal[(int)ActionState.DestinationVerificationFailed] = summary?.VerificationFailed ?? metadata.VerificationFailedActions;
+        terminal[(int)ActionState.Finalized] = summary?.Finalized ?? Count(ActionState.Finalized);
+        terminal[(int)ActionState.Skipped] = summary?.Skipped ?? Count(ActionState.Skipped);
+        return this with
+        {
+            CompletionRevision = metadata.CompletionRevision, TotalActions = summary?.Planned ?? metadata.PlannedActions,
+            Counts = terminal, Copy = End(Copy), Verify = End(Verify)
+        };
+
+        static JobPhaseCheckpoint End(JobPhaseCheckpoint phase) =>
+            phase with { RetiredBytes = phase.TotalBytes, Backlog = default, Attempt = null, Timing = null };
+    }
 
     public JobExecutionProgressDto ToProgress(DateTimeOffset now, PerformanceHistoryRecord? history = null)
     {
@@ -116,6 +150,7 @@ public sealed record JobPhaseCheckpoint(
     long TotalBytes, long CreditedBytes, long RetiredBytes, JobProgressAttempt? Attempt, double? ObservedRate = null,
     PhaseBacklog Backlog = default, AdaptivePhaseTiming? Timing = null, PhaseBacklog PlannedWork = default)
 {
+    internal bool IsSettled => EffectiveBacklog.Files == 0 && Attempt is null && RemainingBytes(stale: true) == 0;
     public long VisibleBytes(bool stale) => Math.Min(TotalBytes, CreditedBytes + (stale ? 0 : Attempt?.Bytes ?? 0));
     public long RemainingBytes(bool stale) => Math.Max(0, TotalBytes - RetiredBytes - (stale ? 0 : Attempt?.Bytes ?? 0));
 

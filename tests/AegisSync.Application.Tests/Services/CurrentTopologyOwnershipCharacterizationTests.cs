@@ -4,9 +4,30 @@ namespace AegisSync.Application.Tests.Services;
 public sealed class CurrentTopologyOwnershipCharacterizationTests
 {
     [Fact]
+    public void DurableCapabilitiesCannotSilentlyReportAbsenceOrFallBackToUnverifiedDispatch()
+    {
+        foreach (var role in new[] { typeof(IEndpointItemEvidenceStore), typeof(IMirrorIntentStore),
+            typeof(IFinalizationIntentStore), typeof(IReservationInventory), typeof(IActiveJobInventory),
+            typeof(IRunActivityCheckpoint), typeof(IJobEventPageReader), typeof(IStagedPlanExecutor) })
+        {
+            Assert.NotEmpty(role.GetMethods());
+            Assert.All(role.GetMethods(), method => Assert.True(method.IsAbstract, method.Name));
+        }
+
+        Assert.True(typeof(IJobRunStore).GetMethod(nameof(IJobRunStore.TryAcquireRunWriterAsync))!.IsAbstract);
+        Assert.True(typeof(IJobPublicationStore).GetMethod(nameof(IJobPublicationStore.WriteCurrentStateAsync))!.IsAbstract);
+        Assert.True(typeof(IJobPublicationStore).GetMethod(nameof(IJobPublicationStore.WriteCompletionAsync))!.IsAbstract);
+        Assert.True(typeof(IJobRecoveryStore).GetMethod(nameof(IJobRecoveryStore.RecordOrchestratorInterruptionAsync))!.IsAbstract);
+        AssertConstructorContains<ResumableStagedExecutor, IStagedPlanExecutor>();
+        var execute = Assert.Single(typeof(IStagedPlanExecutor).GetMethods(), method => method.Name == "ExecuteAsync");
+        Assert.Contains(execute.GetParameters(), input => input.ParameterType == typeof(EndpointExecutionDispatchPreconditions));
+        Assert.Null(typeof(IEndpointWorkTrustService).Assembly.GetType("AegisSync.Application.UnpairedEndpointWorkTrustService"));
+    }
+
+    [Fact]
     public void OrchestratorSubmissionServiceOwnsCurrentSubmissionSafetyAndExecutionScheduling()
     {
-        AssertConstructorContains<OrchestratorPlanSubmissionService, IJobStore>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IJobSubmissionStore>();
         AssertConstructorContains<OrchestratorPlanSubmissionService, ISyncPlanReader>();
         AssertConstructorContains<OrchestratorPlanSubmissionService, IStagedPlanExecutor>();
         AssertConstructorContains<OrchestratorPlanSubmissionService, DestinationSpaceScheduler>();
@@ -18,7 +39,7 @@ public sealed class CurrentTopologyOwnershipCharacterizationTests
     [Fact]
     public void OrchestratorRecoveryUsesEndpointWorkResultsAndTheResumableExecutor()
     {
-        AssertConstructorContains<OrchestratorJobRecoveryService, IJobStore>();
+        AssertConstructorContains<OrchestratorJobRecoveryService, IJobRecoveryStore>();
         AssertConstructorContains<OrchestratorJobRecoveryService, IStagedPlanExecutor>();
         AssertConstructorContains<OrchestratorJobRecoveryService, OrchestratorJobReconciliationService>();
         AssertConstructorContains<OrchestratorJobReconciliationService, IEndpointWorkArtifactStore>();

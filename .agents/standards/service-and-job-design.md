@@ -23,6 +23,13 @@ restricted-path policy, suspicious-batch guards, or resumability.
 
 ## Job model
 
+Reserve and recover through complete inventories. Record interruption and genuine
+resumption under the run writer lease. Publish current state with its completion
+revision. A missing operation on an adapter must never look like an absent proof,
+a successful write or an available lease. Require dispatch preconditions through
+every executor, including replay. Keep test-only endpoint simulators out of host
+composition. All three service roles require pairing.
+
 - Approved plans create durable jobs.
 - Jobs persist per-action state transitions.
 - Jobs can be reconstructed after service or machine restart.
@@ -56,6 +63,13 @@ restricted-path policy, and expected staging-root checks before any endpoint-loc
 payload, or final-destination I/O. Process-down recovery does not count as a row processing
 failure attempt. Real row processing failures retry twice, for three total attempts, before the row
 is failed. Completed rows remain completed.
+
+Only repeatable, precommit payload errors consume the three attempts. A lock on a proof
+or rename intent parks its own row without holding the volume lane. Preserve both the
+record and any earlier payload deadline. After any uncertain rename, reconcile the verified
+identity and checksum before reporting success. Never retry a rename as a payload read.
+Endpoints enforce the signed wait limits locally. Settle expired locks from stored evidence
+alone. Keep the 24-hour default interruption policy separate from minute-based waits.
 
 File-based orchestrator submissions must not remain in `.processing.json` limbo after
 pre-execution failure. Safe/readable failures should become normal failed job artifacts; unsafe or

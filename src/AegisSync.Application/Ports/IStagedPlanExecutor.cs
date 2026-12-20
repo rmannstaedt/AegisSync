@@ -1,18 +1,10 @@
 namespace AegisSync.Application;
 
-// Executes admitted plan actions and records action transitions for progress and recovery.
+// Execution always carries the validated dispatch evidence, including after replay.
 public interface IStagedPlanExecutor
 {
-    Task ExecuteAsync(
-        JobHandle job,
-        string endpointJobsFolder,
-        CancellationToken cancellationToken = default);
-}
-
-// Runs endpoint batches only with the orchestrator's dispatch preconditions.
-public interface IEndpointPreconditionedStagedPlanExecutor : IStagedPlanExecutor
-{
-    bool NeedsCopyBatchDelivery(string runId) => false;
+    /// <summary>Report an incomplete paired delivery so recovery can finish delivery before polling.</summary>
+    bool NeedsCopyBatchDelivery(string runId);
 
     Task ExecuteAsync(
         JobHandle job,

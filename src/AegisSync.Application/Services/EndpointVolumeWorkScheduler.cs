@@ -5,6 +5,10 @@ namespace AegisSync.Application;
 // Queues endpoint work under the appropriate storage lane.
 public interface IEndpointVolumeWorkScheduler
 {
+    Task<T> RunYieldingAsync<T>(EndpointVolumeWorkItem item,
+        Func<CancellationToken, Func<TimeSpan, Task>, Task<T>> work, CancellationToken ct) =>
+        RunAsync(item, token => work(token, delay => item.WaitAsync(delay, token)), ct);
+
     Task<T> RunAsync<T>(
         EndpointVolumeWorkItem item,
         Func<CancellationToken, Task<T>> work,
@@ -16,7 +20,13 @@ public sealed record EndpointVolumeWorkItem(
     EndpointOperationId OperationId,
     EndpointOperationKind OperationKind,
     string LocalPath,
-    EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default);
+    EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default)
+{
+    internal Func<TimeSpan, CancellationToken, Task>? WaitOutsideSlot { get; init; }
+
+    internal Task WaitAsync(TimeSpan delay, CancellationToken ct) =>
+        WaitOutsideSlot?.Invoke(delay, ct) ?? Task.Delay(delay, ct);
+}
 
 // Defines the recognized kinds for endpoint volume work lane.
 public enum EndpointVolumeWorkLaneKind
@@ -65,10 +75,12 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
 
     public event Action<EndpointVolumeWorkScheduleEvent>? OnScheduled;
 
-    public async Task<T> RunAsync<T>(
-        EndpointVolumeWorkItem item,
-        Func<CancellationToken, Task<T>> work,
-        CancellationToken cancellationToken = default)
+    public Task<T> RunAsync<T>(EndpointVolumeWorkItem item,
+        Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) =>
+        RunYieldingAsync(item, (ct, _) => work(ct), cancellationToken);
+
+    public async Task<T> RunYieldingAsync<T>(EndpointVolumeWorkItem item,
+        Func<CancellationToken, Func<TimeSpan, Task>, Task<T>> work, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(work);
@@ -80,15 +92,30 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
 
         OnScheduled?.Invoke(new(item.OperationId, item.OperationKind, item.LocalPath, laneKey, EndpointVolumeWorkScheduleState.Queued));
         var lane = _lanes.GetOrAdd(laneKey, _ => new SemaphoreSlim(1, 1));
+        var ownsLane = true;
         await lane.WaitAsync(cancellationToken);
         try
         {
             var concurrency = ConcurrencyFor(item.LaneKind);
             await concurrency.WaitAsync(cancellationToken);
+            var ownsSlot = true;
+
+            async Task YieldAsync(TimeSpan delay)
+            {
+                ownsSlot = ownsLane = false;
+                concurrency.Release();
+                lane.Release();
+                await item.WaitAsync(delay, cancellationToken);
+                await lane.WaitAsync(cancellationToken);
+                ownsLane = true;
+                await concurrency.WaitAsync(cancellationToken);
+                ownsSlot = true;
+            }
+
             try
             {
                 OnScheduled?.Invoke(new(item.OperationId, item.OperationKind, item.LocalPath, laneKey, EndpointVolumeWorkScheduleState.Running));
-                var result = await work(cancellationToken);
+                var result = await work(cancellationToken, YieldAsync);
                 OnScheduled?.Invoke(new(item.OperationId, item.OperationKind, item.LocalPath, laneKey, EndpointVolumeWorkScheduleState.Completed));
                 return result;
             }
@@ -110,12 +137,14 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
             }
             finally
             {
-                concurrency.Release();
+                if (ownsSlot)
+                    concurrency.Release();
             }
         }
         finally
         {
-            lane.Release();
+            if (ownsLane)
+                lane.Release();
         }
     }
 

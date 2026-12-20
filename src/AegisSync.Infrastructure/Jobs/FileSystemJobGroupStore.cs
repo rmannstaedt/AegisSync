@@ -24,10 +24,12 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     public async Task<JobGroupAdmission?> FindAdmissionAsync(string groupId, CancellationToken cancellationToken = default)
     {
         var folder = GroupFolder(groupId);
+        if (!MaintenanceRecords.Exists(_root, directory: true) || !MaintenanceRecords.Exists(folder, directory: true))
+            return null;
         foreach (var (name, committed) in new[] { ("group.json", true), ("group.preparing.json", false) })
         {
             var path = Path.Combine(folder, name);
-            if (File.Exists(path))
+            if (MaintenanceRecords.Exists(path))
                 return new JobGroupAdmission(await ReadAsync(folder, path, cancellationToken), committed);
         }
 
@@ -198,6 +200,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             Children = record.Children.Select(c => new JobGroupChildFileDto
             {
                 RunId = c.RunId,
+                RecoveryHours = c.RecoveryHours,
+                Waits = c.Waits,
                 PlanPath = c.PlanPath,
                 FolderPairId = c.FolderPairId,
                 DisplayName = c.DisplayName,
@@ -265,7 +269,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 PlanRevision: c.PlanRevision,
                 SafetyAssessmentRevision: c.SafetyAssessmentRevision,
                 QueuedProgress: c.QueuedProgress,
-                JobDefinitionId: c.JobDefinitionId)).ToArray(),
+                JobDefinitionId: c.JobDefinitionId)
+                { RecoveryHours = AutomaticRecovery.ValidateHours(c.RecoveryHours), Waits = c.Waits.Validate() }).ToArray(),
             AdmissionFingerprint: dto.AdmissionFingerprint);
 
     // Carries the job group file fields exchanged through this contract.
@@ -282,6 +287,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     // Carries the job group child file fields exchanged through this contract.
     private sealed class JobGroupChildFileDto
     {
+        public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+        public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
         public string RunId { get; init; } = "";
         public string PlanPath { get; init; } = "";
         public string? FolderPairId { get; init; }

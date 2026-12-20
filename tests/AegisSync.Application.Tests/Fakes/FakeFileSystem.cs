@@ -2,7 +2,7 @@ namespace AegisSync.Application.Tests;
 
 // In-memory filesystem fake. All mutations are guarded by a single lock so the staged executor
 // and an endpoint runner can run concurrently against the same fake state.
-public sealed class FakeFileSystem : IFileSystem
+public class FakeFileSystem : IFileSystem
 {
     // Provides a controllable file so the test can exercise its caller in isolation.
     public sealed class FakeFile
@@ -26,8 +26,10 @@ public sealed class FakeFileSystem : IFileSystem
     public Action<string>? AfterSetTimestamp { get; set; }
     public Func<CancellationToken, Task>? BeforeCopyAsync { get; set; }
 
+    public Action<string>? BeforeIdentity { get; set; }
     public FileObjectIdentity? TryGetFileIdentity(string absolutePath)
     {
+        BeforeIdentity?.Invoke(absolutePath);
         lock (_lock)
             return _files.GetValueOrDefault(absolutePath)?.Identity;
     }
@@ -90,8 +92,11 @@ public sealed class FakeFileSystem : IFileSystem
         lock (_lock) _directories.Add(path);
     }
 
+    public Action<string>? BeforeFileExists { get; set; }
+
     public bool FileExists(string absolutePath)
     {
+        BeforeFileExists?.Invoke(absolutePath);
         lock (_lock) return _files.ContainsKey(absolutePath);
     }
 
@@ -105,8 +110,10 @@ public sealed class FakeFileSystem : IFileSystem
         }
     }
 
+    public Action<string>? BeforeMetadata { get; set; }
     public FileMetadataSnapshot? TryGetMetadata(string absolutePath)
     {
+        BeforeMetadata?.Invoke(absolutePath);
         lock (_lock)
         {
             return _files.TryGetValue(absolutePath, out var f)
@@ -179,16 +186,24 @@ public sealed class FakeFileSystem : IFileSystem
     }
 
     public bool DenyPayloadArchive { get; init; }
+    public bool RetainStage { get; init; }
+    public int ArchiveAttempts { get; private set; }
 
     public void PreserveFailedEndpointPayload(string fromPath, string toPath)
     {
+        ArchiveAttempts++;
+        if (RetainStage)
+            return;
         if (DenyPayloadArchive)
             throw new UnauthorizedAccessException("Archive unavailable.");
         Move(fromPath, toPath, overwrite: true);
     }
 
+    public Action<string, string>? BeforeMove { get; set; }
+
     public void Move(string fromPath, string toPath, bool overwrite)
     {
+        BeforeMove?.Invoke(fromPath, toPath);
         lock (_lock)
         {
             if (!_files.TryGetValue(fromPath, out var f))

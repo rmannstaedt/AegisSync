@@ -18,6 +18,39 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class JobsViewDefinitionTests
 {
     [Fact]
+    public Task RecoveryFieldBindsWholeHoursAndKeepsInvalidInputForValidation() =>
+        RunOnStaThreadAsync(async () =>
+        {
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var settings = new SettingsViewModel(client);
+            var window = new ConfigurationWindow { DataContext = settings };
+            try
+            {
+                window.Measure(new Size(window.Width, window.Height));
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var input = Assert.IsType<TextBox>(window.FindName("RecoveryHoursBox"));
+                Assert.Equal("24", input.Text);
+                var lockInput = Assert.IsType<TextBox>(window.FindName("FileLockMinutesBox"));
+                Assert.Equal("10", lockInput.Text);
+                lockInput.SetCurrentValue(TextBox.TextProperty, "0");
+                Assert.Equal("0", settings.FileLockMinutes);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("TransferRecordMinutesBox")).Text);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("JobRecordMinutesBox")).Text);
+                Assert.Equal("5", Assert.IsType<TextBox>(window.FindName("PreparationPickupMinutesBox")).Text);
+                Assert.Equal("2", Assert.IsType<TextBox>(window.FindName("StalledEndpointMinutesBox")).Text);
+                input.SetCurrentValue(TextBox.TextProperty, "0");
+                Assert.Equal("0", settings.RecoveryHours);
+                input.SetCurrentValue(TextBox.TextProperty, "1.5");
+                Assert.Equal("1.5", settings.RecoveryHours);
+                settings.ResetConfigurationDefaults();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Assert.Equal("24", input.Text);
+                Assert.Equal("10", lockInput.Text);
+            }
+            finally { window.Close(); }
+        });
+
+    [Fact]
     public Task RunHistoryShowsDatesAndStatusAndOneActivityGridForAllPairs() =>
         RunOnStaThreadAsync(() =>
         {
@@ -71,6 +104,46 @@ public sealed class JobsViewDefinitionTests
         });
 
     [UiFact]
+    public Task AddJobFocusesJobNameOnEachOpen() =>
+        RunOnStaThreadAsync(async () =>
+        {
+            using var temp = new TempDirectory();
+            using var client = new HttpOrchestratorControlClient(new HttpClient());
+            var view = new JobsView(new UiLayoutStore(Path.Combine(temp.Root, "layout.json")),
+                (_, _, _) => MessageBoxResult.Cancel)
+            {
+                DataContext = new JobsListViewModel(client)
+            };
+            var owner = new Window { Content = view, Width = 1200, Height = 800, Opacity = 0, ShowInTaskbar = false };
+            try
+            {
+                owner.Show();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var button = Assert.Single(Descendants<Button>(view),
+                    item => AutomationProperties.GetAutomationId(item) == "Jobs.AddDefinition");
+
+                for (var attempt = 0; attempt < 2; attempt++)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    var dialog = Assert.Single(owner.OwnedWindows.Cast<Window>());
+                    var content = Assert.IsType<JobDefinitionEditorView>(dialog.Content);
+                    var name = Assert.IsType<TextBox>(content.FindName("JobNameTextBox"));
+                    Assert.Same(name, FocusManager.GetFocusedElement(dialog));
+                    if (dialog.IsActive)
+                        Assert.True(name.IsKeyboardFocused);
+                    Assert.Empty(name.Text);
+                    name.SetCurrentValue(TextBox.TextProperty, "Discarded draft");
+                    dialog.Close();
+                }
+            }
+            finally
+            {
+                owner.Close();
+            }
+        });
+
+    [UiFact]
     public async Task SyncPickerHoverEditsOnlyItsPairAndStillOpensWithTheKeyboard()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -100,6 +173,84 @@ public sealed class JobsViewDefinitionTests
     }
 
     [UiFact]
+    public async Task ThreeOpenJobWindows_SaveOnlyTheIntendedDefinition()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(35));
+        var ct = limit.Token;
+        await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
+        using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await RunOnStaThreadAsync(async () =>
+        {
+            var jobs = new JobsListViewModel(client);
+            foreach (var name in new[] { "Alpha", "Beta" })
+            {
+                var draft = jobs.CreateDefinitionDraft();
+                draft.ProfileDisplayName = name;
+                SetPair(Assert.Single(draft.FolderPairs), harness.Left, harness.Right, "OneWayLeftToRight");
+                await draft.SaveAsync(ct);
+                Assert.Null(draft.ErrorMessage);
+            }
+            await jobs.RefreshAsync(ct);
+            var view = new JobsView { DataContext = jobs };
+            var owner = new Window { Content = view, Width = 1200, Height = 800, Opacity = 0, ShowInTaskbar = false };
+            async Task<JobDefinitionEditorView> Open(string? key)
+            {
+                if (key is not null)
+                    jobs.SelectedDefinition = jobs.JobDefinitions.Single(j => j.Key == key);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var existing = owner.OwnedWindows.Cast<Window>().ToHashSet();
+                var id = key is null ? "Jobs.AddDefinition" : "Jobs.EditDefinition";
+                var button = Assert.Single(Descendants<Button>(view), b => AutomationProperties.GetAutomationId(b) == id);
+                Assert.True(button.IsEnabled);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                while (owner.OwnedWindows.Count == existing.Count)
+                    await Task.Delay(20, ct);
+                var dialog = Assert.Single(owner.OwnedWindows.Cast<Window>().Except(existing));
+                dialog.Opacity = 0;
+                return Assert.IsType<JobDefinitionEditorView>(dialog.Content);
+            }
+            static TextBox NameBox(JobDefinitionEditorView content) =>
+                Assert.IsType<TextBox>(content.FindName("JobNameTextBox"));
+            static void Click(JobDefinitionEditorView content, string label) =>
+                Assert.Single(Descendants<Button>(content), button => Equals(button.Content, label))
+                    .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            try
+            {
+                owner.Show();
+                var names = await client.ListProfilesAsync(ct);
+                var a = names.Single(item => item.DisplayName == "Alpha");
+                var b = names.Single(item => item.DisplayName == "Beta");
+                var alpha = await Open(a.Name);
+                NameBox(alpha).SetCurrentValue(TextBox.TextProperty, "Saved Alpha");
+                var beta = await Open(b.Name);
+                NameBox(beta).SetCurrentValue(TextBox.TextProperty, "Discarded Beta");
+                var gamma = await Open(null);
+                Assert.Empty(NameBox(gamma).Text);
+                NameBox(gamma).SetCurrentValue(TextBox.TextProperty, "Discarded Gamma");
+                Assert.Equal("Saved Alpha", NameBox(alpha).Text);
+                Assert.Equal("Discarded Beta", NameBox(beta).Text);
+                Click(beta, "Cancel");
+                Click(alpha, "OK");
+                while (owner.OwnedWindows.Count != 1 || jobs.IsLoading)
+                    await Task.Delay(20, ct);
+                Assert.Equal("Discarded Gamma", NameBox(gamma).Text);
+                Click(gamma, "Cancel");
+                while (jobs.IsLoading) await Task.Delay(20, ct);
+                Assert.Equal(2, (await client.ListProfilesAsync(ct)).Count);
+                var saved = Assert.IsType<ProfileDto>(await client.GetProfileAsync(a.Name, ct));
+                Assert.Equal(a.DefinitionId, saved.Id);
+                Assert.NotEqual(a.Revision, saved.Revision);
+                Assert.Equal(b.Revision, (await client.GetProfileAsync(b.Name, ct))?.Revision);
+                Assert.Equal("Saved Alpha", NameBox(await Open(a.Name)).Text);
+                Assert.Equal("Beta", NameBox(await Open(b.Name)).Text);
+                Assert.Empty(NameBox(await Open(null)).Text);
+            }
+            finally { owner.Close(); }
+        });
+    }
+
+    [UiFact]
     public async Task RecreatedJob_ShowsItsOwnSavedPairsInTheJobsPaneAndEditor()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -111,11 +262,10 @@ public sealed class JobsViewDefinitionTests
         await RunOnStaThreadAsync(async () =>
         {
             const string jobName = "Recreated job";
-            var editor = new ProfileEditorViewModel(client);
-            var jobs = new JobsListViewModel(client, definitionEditor: editor);
+            var jobs = new JobsListViewModel(client);
             var jobsView = new JobsView { DataContext = jobs };
 
-            Assert.True(await jobs.PrepareEmptyDefinitionForEditingAsync(ct));
+            var editor = jobs.CreateDefinitionDraft();
             editor.ProfileDisplayName = jobName;
             SetPair(Assert.Single(editor.FolderPairs), harness.Left, harness.Right, "OneWayLeftToRight");
             await editor.SaveAsync(ct);
@@ -134,7 +284,7 @@ public sealed class JobsViewDefinitionTests
 
             await jobs.DeleteSelectedDefinitionAsync(ct);
             Assert.Null(await client.GetProfileAsync(key, ct));
-            Assert.True(await jobs.PrepareEmptyDefinitionForEditingAsync(ct));
+            editor = jobs.CreateDefinitionDraft();
             editor.ProfileDisplayName = jobName;
             var first = (Left: Path.Combine(harness.Left, "A"), Right: Path.Combine(harness.Right, "A"), Sync: "TwoWay");
             var second = (Left: Path.Combine(harness.Left, "B"), Right: Path.Combine(harness.Right, "B"), Sync: "OneWayLeftToRight");
@@ -148,13 +298,13 @@ public sealed class JobsViewDefinitionTests
             Assert.Null(jobs.CurrentJobActionErrorMessage);
             Assert.Equal([first, second], DisplayedPairs(jobsView));
 
-            Assert.True(await jobs.LoadSelectedDefinitionForEditingAsync(ct));
+            editor = Assert.IsType<ProfileEditorViewModel>(await jobs.OpenDefinitionDraftAsync(copy: false, ct));
             var dialog = new JobDefinitionEditorView { DataContext = editor };
             Assert.Equal([first, second], DisplayedPairs(dialog));
             editor.FolderPairs[0].SyncMode = "OneWayRightToLeft";
             dialog.DataContext = null;
 
-            Assert.True(await jobs.LoadSelectedDefinitionForEditingAsync(ct));
+            editor = Assert.IsType<ProfileEditorViewModel>(await jobs.OpenDefinitionDraftAsync(copy: false, ct));
             var reopened = new JobDefinitionEditorView { DataContext = editor };
             Assert.Equal([first, second], DisplayedPairs(reopened));
             Assert.Equal([first, second], DisplayedPairs(jobsView));

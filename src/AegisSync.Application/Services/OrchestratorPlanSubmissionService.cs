@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Admits submitted work, reserves storage and coordinates dispatch and report publication.
 public sealed class OrchestratorPlanSubmissionService
 {
-    private readonly IJobStore _jobStore;
+    private readonly IJobSubmissionStore _jobStore;
     private readonly ISyncPlanReader _planReader;
     private readonly ISetupWorkGate _dispatchGate;
     private readonly IStagedPlanExecutor _executor;
@@ -16,7 +16,7 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly TwoWayReviewService? _twoWayReview;
 
     public OrchestratorPlanSubmissionService(
-        IJobStore jobStore,
+        IJobSubmissionStore jobStore,
         ISyncPlanReader planReader,
         IStagedPlanExecutor executor,
         ReportBuilder reportBuilder,
@@ -34,7 +34,7 @@ public sealed class OrchestratorPlanSubmissionService
         TwoWayReviewService? twoWayReview = null,
         TwoWayRunVerification? twoWayVerification = null,
         IJobPauseController? control = null,
-        IJobOperationCache? operations = null)
+        IEndpointDispatchLifetime? operations = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -60,13 +60,17 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (InvalidDataException ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Submitted run id is unsafe: {ex.Message}");
         }
 
+        const string expired = "The automatic recovery window for this interrupted submission has closed. Prepare and review again.";
+        if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, expired);
+
         if (string.IsNullOrWhiteSpace(request.PlanRevision))
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId, "This submission has no bound plan approval. Prepare and review the plan again.");
 
         SyncPlan plan;
@@ -78,9 +82,13 @@ public sealed class OrchestratorPlanSubmissionService
         {
             throw;
         }
+        catch (FileBusyException ex)
+        {
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
+        }
         catch (Exception ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Could not read submitted plan: {ex.Message}");
         }
@@ -90,11 +98,11 @@ public sealed class OrchestratorPlanSubmissionService
             request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
             endpointExecution: true);
         if (admission is not null && admission.Code != "suspicious-plan")
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, admission.Message);
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, admission.Message);
 
         if (plan.SyncMode.IsOneWay() && (plan.Actions.Any(MirrorActions.IsApproved) ||
             plan.ReviewedDeletePolicy == DeletePolicy.Delete) && string.IsNullOrWhiteSpace(request.GroupId))
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, "Mirror requires committed saved-job Review admission.");
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, "Mirror requires committed saved-job Review admission.");
 
         plan = plan with { RunIdCandidate = request.RunId };
         if (admission is not null)
@@ -120,7 +128,7 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException or NotSupportedException or OverflowException)
         {
-            return OrchestratorPlanSubmissionResult.Failure(request.RunId, $"Invalid storage evidence: {ex.Message}");
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, $"Invalid storage evidence: {ex.Message}");
         }
         if (storage is not null)
         {
@@ -144,10 +152,12 @@ public sealed class OrchestratorPlanSubmissionService
                 if (plan.SyncMode == SyncMode.TwoWay)
                 {
                     if (_twoWayReview is null || string.IsNullOrWhiteSpace(request.GroupId))
-                        return OrchestratorPlanSubmissionResult.Failure(request.RunId, "A two-way run requires committed Review admission.");
+                        return OrchestratorPlanSubmissionResult.Rejected(request.RunId, "A two-way run requires committed Review admission.");
                     // A previously active run could settle while capacity and reservations were being checked.
                     await _twoWayReview.ValidateForAdmissionAsync(plan, request.JobDefinitionName, request.FolderPairId, cancellationToken);
                 }
+                if (request.RecoveredClaim && RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours))
+                    return OrchestratorPlanSubmissionResult.Rejected(request.RunId, expired);
                 job = await _jobStore.CreateJobAsync(
                     plan,
                     profileId: request.JobDefinitionName,
@@ -155,16 +165,22 @@ public sealed class OrchestratorPlanSubmissionService
                     cancellationToken,
                     folderPairId: request.FolderPairId,
                     dispatchProof: BuildExecutionDispatchProof(
-                        reservationPlan, dispatchPreconditions, request, schedule.Volumes));
+                        reservationPlan, dispatchPreconditions, request, schedule.Volumes),
+                    recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null, Waits: request.Waits));
             }
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (Exception ex)
+        catch (FileBusyException ex) when (job is null)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            // The gate is released. Recheck all admission conditions on the next attempt.
+            return OrchestratorPlanSubmissionResult.Rejected(request.RunId, ex.Message) with { WaitingForFile = ex.FilePath };
+        }
+        catch (Exception ex) when (job is null)
+        {
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId,
                 $"Could not create submitted job artifact: {ex.Message}");
         }
@@ -180,13 +196,16 @@ public sealed class OrchestratorPlanSubmissionService
         if (job.Metadata.PendingCompletion is not null || JobStatuses.IsTerminal(job.Metadata.Status))
             return OrchestratorPlanSubmissionResult.Running(job, null, "The run is already being completed.");
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
+        if (request.RecoveredClaim && (job.Metadata.InterruptedAt != request.SubmittedAt ||
+            RecoveryWindow.Closed(request.SubmittedAt, _clock.UtcNow, request.RecoveryHours)))
+        {
+            await _completion.MarkUnfinishedActionsFailedAsync(job, expired, "RecoveryWindowClosed", cancellationToken);
+            return await CompleteAsync(job, JobStatus.Failed, expired, cancellationToken);
+        }
 
         try
         {
-            if (_executor is IEndpointPreconditionedStagedPlanExecutor endpointExecutor)
-                await endpointExecutor.ExecuteAsync(job, string.Empty, dispatchPreconditions, cancellationToken);
-            else
-                await _executor.ExecuteAsync(job, string.Empty, cancellationToken);
+            await _executor.ExecuteAsync(job, string.Empty, dispatchPreconditions, cancellationToken);
         }
         catch (EndpointWorkStillRunningException ex)
         {
@@ -210,7 +229,9 @@ public sealed class OrchestratorPlanSubmissionService
         catch (Exception ex)
         {
             var message = $"Execution failed: {ex.Message}";
-            if (_executor is not IEndpointPreconditionedStagedPlanExecutor || job.Plan.SyncMode == SyncMode.TwoWay)
+            if (!await _completion.WritersStoppedAsync(job, cancellationToken))
+                return await WriteInterimAsync(job, $"{message} Waiting for endpoint settlement.", cancellationToken);
+            if (job.Plan.SyncMode == SyncMode.TwoWay)
                 await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", cancellationToken);
             return await CompleteAsync(job, JobStatus.Failed, message, cancellationToken);
         }
@@ -227,9 +248,7 @@ public sealed class OrchestratorPlanSubmissionService
             if (report is null)
                 return await WriteInterimAsync(job, "Work still lacks terminal evidence.", ct);
 
-            return requestedStatus == JobStatus.Failed || job.Plan.SyncMode == SyncMode.TwoWay && report.TerminalStatus == JobStatus.Failed
-                ? OrchestratorPlanSubmissionResult.Failure(job.RunId, report.BaselineFailure ?? message ?? "An approved two-way action failed.", job.JobFolder)
-                : OrchestratorPlanSubmissionResult.Success(job, report);
+            return OrchestratorPlanSubmissionResult.Published(job, report, message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -257,7 +276,9 @@ public sealed class OrchestratorPlanSubmissionService
         try
         {
             job = await _jobStore.CreateJobAsync(
-                plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId);
+                plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId,
+                recovery: new(request.RecoveryHours, request.RecoveredClaim ? request.SubmittedAt : null,
+                    RejectedBeforeDispatch: true, Waits: request.Waits));
         }
         catch (OperationCanceledException)
         {
@@ -265,7 +286,7 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (Exception ex)
         {
-            return OrchestratorPlanSubmissionResult.Failure(
+            return OrchestratorPlanSubmissionResult.Rejected(
                 request.RunId, $"{message} Could not create a failed job artifact: {ex.Message}");
         }
 
@@ -301,11 +322,11 @@ public sealed class OrchestratorPlanSubmissionService
         SyncPlan plan, SyncPlan logicalPlan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
         CancellationToken cancellationToken)
     {
-        if (!PlanExecutionAdmission.ReservesPaths(plan))
-            return null;
-
+        string? activeJob = null;
+        var reservesPaths = PlanExecutionAdmission.ReservesPaths(plan);
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        foreach (var candidate in await _jobStore.InspectReservationsAsync(observedAt, cancellationToken))
+        var reservations = _jobStore.ReservationProbe;
+        foreach (var candidate in await reservations.InspectReservationsAsync(observedAt, cancellationToken))
         {
             if (candidate.Owner != JobOwner.Orchestrator || candidate.RunId == plan.RunIdCandidate)
                 continue;
@@ -313,13 +334,17 @@ public sealed class OrchestratorPlanSubmissionService
             if (JobStatuses.IsTerminal(candidate.Status) && candidate.LastUpdatedAt < observedAt)
                 continue;
 
-            var metadata = await _jobStore.ReadMetadataAsync(candidate.RunId, cancellationToken);
+            var metadata = await reservations.ReadMetadataAsync(candidate.RunId, cancellationToken);
             if (metadata.RunId != candidate.RunId || metadata.Owner != JobOwner.Orchestrator)
                 throw new InvalidDataException("The reservation owner changed during admission.");
             var proof = metadata.ExecutionDispatchProof;
             if (!JobStatuses.IsTerminal(metadata.Status))
             {
-                var incumbent = await _jobStore.LoadJobAsync(candidate.RunId, cancellationToken);
+                if (GroupedRunId.Launch(candidate.RunId) != GroupedRunId.Launch(plan.RunIdCandidate))
+                    activeJob ??= candidate.RunId;
+                if (!reservesPaths)
+                    continue;
+                var incumbent = await reservations.LoadJobAsync(candidate.RunId, cancellationToken);
                 var reservedPlan = incumbent.Plan;
                 if (reservedPlan.RunIdCandidate != candidate.RunId || proof is null ||
                     PlanExecutionAdmission.CheckRevision(reservedPlan, proof.PlanRevision) is not null ||
@@ -370,7 +395,7 @@ public sealed class OrchestratorPlanSubmissionService
                 return $"Destination volume '{volume.VolumeKey}' has insufficient unreserved space while another run owns capacity.";
         }
 
-        return null;
+        return activeJob is null ? null : $"The Orchestrator already has an active job ({activeJob}).";
     }
 
     private JobExecutionDispatchProof BuildExecutionDispatchProof(

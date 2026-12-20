@@ -281,7 +281,8 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             }
             """);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => _store.TryReadSourceProofAsync(path));
+        var invalid = await Assert.ThrowsAsync<InvalidDataException>(() => _store.TryReadSourceProofAsync(path));
+        Assert.IsAssignableFrom<ArgumentException>(invalid.InnerException);
     }
 
     [Fact]

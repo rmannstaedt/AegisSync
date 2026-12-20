@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
 // Backs the always-visible service status banner (UI-STATUS-003).
-// Polls IOrchestratorControlClient.GetHealthAsync. Currently only checks orchestrator reachability;
+// Polls IHealthClient.GetHealthAsync. Currently only checks orchestrator reachability;
 // endpoint reachability is reported via job activity (we don't yet have an HTTP endpoint role).
 public partial class ServiceStatusViewModel : ObservableObject
 {
-    private readonly IOrchestratorControlClient _client;
+    private readonly IHealthClient _client;
 
     [ObservableProperty]
     private OrchestratorConnectionState _orchestratorState = OrchestratorConnectionState.Unknown;
@@ -16,13 +16,16 @@ public partial class ServiceStatusViewModel : ObservableObject
     [ObservableProperty]
     private DateTimeOffset? _lastSuccessAt;
 
-    public ServiceStatusViewModel(IOrchestratorControlClient client) => _client = client;
+    public ServiceStatusViewModel(IHealthClient client) => _client = client;
+
+    internal RuntimeConfigurationUpdates? ConfigurationUpdates { get; set; }
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         try
         {
+            var publish = ConfigurationUpdates?.BeginRead();
             var health = await _client.GetHealthAsync(ct);
             OrchestratorState = string.Equals(health.RecoveryStatus, "recovering", StringComparison.OrdinalIgnoreCase)
                 ? OrchestratorConnectionState.Recovering
@@ -41,6 +44,7 @@ public partial class ServiceStatusViewModel : ObservableObject
                 : $" · {health.RecoveryMessage}";
             OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {spools}";
             LastSuccessAt = DateTimeOffset.UtcNow;
+            publish?.Invoke(health.Configuration ?? new());
         }
         catch (OperationCanceledException)
         {

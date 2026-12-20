@@ -34,16 +34,16 @@ public sealed class RunPreparationViewModelSmokeTests
             var wizard = new NewJobWizardViewModel(client);
             await wizard.StartRunFromProfileAsync(profile, ct);
             var fast = wizard.CompareStep.PreparationResult!.Snapshot;
-            Assert.Equal((1L, 5L), (fast.ContentFilesHashed, fast.ContentBytesHashed));
-            Assert.Contains("1 file hashed (5 bytes)", wizard.PreparationSummaryText);
+            Assert.Equal((0L, 0L), (fast.ContentFilesHashed, fast.ContentBytesHashed));
+            Assert.DoesNotContain("hashed", wizard.PreparationSummaryText);
 
             await wizard.StartRunFromProfileWithDeepVerifyAsync(profile, ct);
             var deep = wizard.CompareStep.PreparationResult!.Snapshot;
             Assert.NotEqual(fast.RunId, deep.RunId);
-            Assert.Equal((3L, 2005L), (deep.ContentFilesHashed, deep.ContentBytesHashed));
+            Assert.Equal((2L, 2000L), (deep.ContentFilesHashed, deep.ContentBytesHashed));
             Assert.Equal(1000, Assert.Single(deep.Endpoints, endpoint => endpoint.Side == "Left").ContentBytesHashed);
-            Assert.Equal(1005, Assert.Single(deep.Endpoints, endpoint => endpoint.Side == "Right").ContentBytesHashed);
-            Assert.Contains("3 files hashed", wizard.PreparationSummaryText);
+            Assert.Equal(1000, Assert.Single(deep.Endpoints, endpoint => endpoint.Side == "Right").ContentBytesHashed);
+            Assert.Contains("2 files hashed", wizard.PreparationSummaryText);
             Assert.DoesNotContain("1 file hashed", wizard.PreparationSummaryText);
         });
         Assert.True(File.Exists(extra));
@@ -143,6 +143,11 @@ public sealed class RunPreparationViewModelSmokeTests
             await wizard.SubmitAsync(ct);
             Assert.False(string.IsNullOrWhiteSpace(wizard.LastSubmittedRunId), wizard.SubmitMessage);
             await harness.WaitForJobAsync(wizard.LastSubmittedRunId!, JobStatus.Completed, ct);
+            await wizard.RefreshReviewedRunExecutionAsync(ct);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var completion = Assert.IsType<System.Windows.Controls.TextBlock>(view.FindName("SubmitMessageText"));
+            Assert.Equal("Run succeeded.", completion.Text);
+            Assert.Equal(18, completion.FontSize);
             Assert.False(File.Exists(Path.Combine(harness.Right, "skip.txt")));
             Assert.Equal("added before refresh", await File.ReadAllTextAsync(Path.Combine(harness.Right, "new.txt"), ct));
             var report = Assert.IsType<RunReport>(await client.GetReportAsync(wizard.LastSubmittedRunId!, ct));
@@ -247,39 +252,65 @@ public sealed class RunPreparationViewModelSmokeTests
         await using var harness = await AegisSyncProcessHarness.StartAsync(ct);
         Directory.CreateDirectory(harness.Left);
         Directory.CreateDirectory(harness.Right);
-        await File.WriteAllTextAsync(Path.Combine(harness.Left, "song.txt"), "left!", ct);
-        await File.WriteAllTextAsync(Path.Combine(harness.Right, "song.txt"), "right", ct);
+        string[] paths = ["score.txt", "song.txt"];
+        foreach (var path in paths)
+        {
+            await File.WriteAllTextAsync(Path.Combine(harness.Left, path), "left!", ct);
+            await File.WriteAllTextAsync(Path.Combine(harness.Right, path), "right", ct);
+        }
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
         await client.SaveProfileAsync(new(definition, new ProfileDto("1", definition, "Review directions",
             [new(pair, "Pair 1", true, harness.Left, harness.Right, null, null,
                 "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly", "Ignore", "LeaveUnresolved")], [])), ct);
         var summary = Assert.Single(await client.ListProfilesAsync(ct), item => item.Name == definition);
-        var wizard = new NewJobWizardViewModel(client);
-        await wizard.StartRunFromProfileWithDeepVerifyAsync(summary, ct);
-        var initial = Assert.Single(wizard.PlanReviewStep.Actions);
-        Assert.NotNull(initial.ExpectedChecksum);
-        var endpointResults = CountEndpointResults();
-        Assert.Equal(4, endpointResults);
+        await JobsViewDefinitionTests.RunOnStaThreadAsync(async () =>
+        {
+            var wizard = new NewJobWizardViewModel(client);
+            await wizard.StartRunFromProfileWithDeepVerifyAsync(summary, ct);
+            var initial = wizard.PlanReviewStep.Actions.ToArray();
+            Assert.Equal(paths, initial.Select(action => action.RelativePath).Order());
+            Assert.All(initial, action => Assert.NotNull(action.ExpectedChecksum));
+            var endpointResults = CountEndpointResults();
+            Assert.Equal(4, endpointResults);
 
-        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.RightToLeft, ct);
+            var view = new Views.NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<System.Windows.Controls.DataGrid>(view.FindName("PlanReviewGrid"));
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            foreach (var row in wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>())
+                grid.SelectedItems.Add(row);
 
-        var reversed = Assert.Single(wizard.PlanReviewStep.Actions);
-        Assert.Equal("Right", reversed.ReviewedSourceSide);
-        Assert.NotEqual(initial.ExpectedChecksum, reversed.ExpectedChecksum);
-        Assert.Equal(endpointResults, CountEndpointResults());
-        Assert.Single(await client.ListWizardTasksAsync(ct), task => task.Kind == "RunPreparation");
+            await ApplyToSelectionAsync(ReviewActionChoice.RightToLeft);
+            var reversed = wizard.PlanReviewStep.Actions.ToArray();
+            Assert.All(reversed, action => Assert.Equal("Right", action.ReviewedSourceSide));
+            Assert.All(reversed, action => Assert.NotEqual(
+                initial.Single(before => before.RelativePath == action.RelativePath).ExpectedChecksum, action.ExpectedChecksum));
+            Assert.Equal(endpointResults, CountEndpointResults());
+            Assert.Single(await client.ListWizardTasksAsync(ct), task => task.Kind == "RunPreparation");
 
-        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.Skip, ct);
-        Assert.True(Row().IsSkipped);
-        await wizard.ApplyReviewActionAsync([Row()], ReviewActionChoice.RightToLeft, ct);
-        Assert.False(Row().IsSkipped);
-        Assert.Equal(reversed.ExpectedChecksum, Assert.Single(wizard.PlanReviewStep.Actions).ExpectedChecksum);
-        Assert.Equal(endpointResults, CountEndpointResults());
+            await ApplyToSelectionAsync(ReviewActionChoice.Skip);
+            Assert.All(Selection(), row => Assert.True(row.IsSkipped));
+            await ApplyToSelectionAsync(ReviewActionChoice.RightToLeft);
+            Assert.All(Selection(), row => Assert.False(row.IsSkipped));
+            Assert.Equal(reversed.Select(action => action.ExpectedChecksum),
+                wizard.PlanReviewStep.Actions.Select(action => action.ExpectedChecksum));
+            Assert.Equal(endpointResults, CountEndpointResults());
+
+            FileSyncRowViewModel[] Selection() => grid.SelectedItems.OfType<FileSyncRowViewModel>().ToArray();
+
+            async Task ApplyToSelectionAsync(ReviewActionChoice choice)
+            {
+                var previous = Selection();
+                Assert.Equal(paths, previous.Select(row => row.RelativePath).Order());
+                await wizard.ApplyReviewActionAsync(previous, choice, ct);
+                var retained = Selection();
+                Assert.Equal(paths, retained.Select(row => row.RelativePath).Order());
+                Assert.All(retained, row => Assert.DoesNotContain(row, previous));
+            }
+        });
 
         int CountEndpointResults() => new[] { harness.FirebirdEndpointJobs, harness.AegisEndpointJobs }
             .Sum(root => Directory.EnumerateFiles(Path.Combine(root, EndpointJobLayout.CompletedDir),
                 "result.json", SearchOption.AllDirectories).Count());
-        FileSyncRowViewModel Row() => Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FileSyncRowViewModel>());
     }
 
     [UiFact]

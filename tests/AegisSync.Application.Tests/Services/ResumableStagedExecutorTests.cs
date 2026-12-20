@@ -15,7 +15,7 @@ public sealed class ResumableStagedExecutorTests
         var inner = new RecordingExecutor();
         var executor = new ResumableStagedExecutor(inner, new FakeClock(Now));
 
-        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs");
+        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs", new(true, true, "proof"));
 
         Assert.Empty(inner.ReceivedActions);
         Assert.Equal(2, log.Events.Count); // no resume events for terminal actions
@@ -28,7 +28,7 @@ public sealed class ResumableStagedExecutorTests
         var inner = new RecordingExecutor();
         var executor = new ResumableStagedExecutor(inner, new FakeClock(Now));
 
-        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs");
+        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs", new(true, true, "proof"));
 
         Assert.Equal(["act-0001", "act-0002"], inner.ReceivedActions);
         Assert.Empty(log.Events); // resume only emits for mid-flight actions, not for fresh Approved
@@ -44,7 +44,7 @@ public sealed class ResumableStagedExecutorTests
         var inner = new RecordingExecutor();
         var executor = new ResumableStagedExecutor(inner, new FakeClock(Now));
 
-        await executor.ExecuteAsync(BuildJob(log, "act-0001"), "endpoint-jobs");
+        await executor.ExecuteAsync(BuildJob(log, "act-0001"), "endpoint-jobs", new(true, true, "proof"));
 
         Assert.Equal(["act-0001"], inner.ReceivedActions);
         var resumeEvent = log.Events[^1];
@@ -66,7 +66,7 @@ public sealed class ResumableStagedExecutorTests
         var inner = new RecordingExecutor();
         var executor = new ResumableStagedExecutor(inner, new FakeClock(Now));
 
-        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002", "act-0003"), "endpoint-jobs");
+        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002", "act-0003"), "endpoint-jobs", new(true, true, "proof"));
 
         Assert.Equal(["act-0002", "act-0003"], inner.ReceivedActions);
         // Only act-0002 should have a resume event appended.
@@ -84,7 +84,7 @@ public sealed class ResumableStagedExecutorTests
         var inner = new RecordingExecutor();
         var executor = new ResumableStagedExecutor(inner, new FakeClock(Now));
 
-        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs");
+        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002"), "endpoint-jobs", new(true, true, "proof"));
 
         Assert.False(inner.WasInvoked);
     }
@@ -98,10 +98,10 @@ public sealed class ResumableStagedExecutorTests
 
         var job = BuildJob(log, "act-0001", "act-0002");
 
-        await executor.ExecuteAsync(job, "endpoint-jobs");
+        await executor.ExecuteAsync(job, "endpoint-jobs", new(true, true, "proof"));
         var eventsAfterFirst = log.Events.Count;
 
-        await executor.ExecuteAsync(job, "endpoint-jobs");
+        await executor.ExecuteAsync(job, "endpoint-jobs", new(true, true, "proof"));
 
         Assert.Equal(eventsAfterFirst, log.Events.Count);
         Assert.Equal(1, inner.InvocationCount);
@@ -115,7 +115,7 @@ public sealed class ResumableStagedExecutorTests
         await log.AppendAsync(Transition("act-0002", ActionState.Approved, ActionState.CopyingToStaging));
 
         var inner = new PreconditionedRecordingExecutor();
-        IEndpointPreconditionedStagedPlanExecutor executor =
+        IStagedPlanExecutor executor =
             new ResumableStagedExecutor(inner, new FakeClock(Now));
         var proof = new EndpointExecutionDispatchPreconditions(
             DestinationSpaceProofSatisfied: true,
@@ -124,7 +124,7 @@ public sealed class ResumableStagedExecutorTests
 
         await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002", "act-0003"), "endpoint-jobs", proof);
 
-        Assert.False(inner.CalledWithoutProof);
+        Assert.NotNull(inner.DispatchPreconditions);
         Assert.Equal(["act-0002", "act-0003"], inner.ReceivedActions);
         Assert.Equal(proof, inner.DispatchPreconditions);
     }
@@ -169,10 +169,12 @@ public sealed class ResumableStagedExecutorTests
     // Records executor interactions so the test can assert what was sent.
     private sealed class RecordingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public List<string> ReceivedActions { get; } = [];
         public bool WasInvoked { get; private set; }
 
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             WasInvoked = true;
             ReceivedActions.AddRange(job.Plan.Actions.Select(a => a.ActionId));
@@ -183,9 +185,11 @@ public sealed class ResumableStagedExecutorTests
     // Drives every received action to Finalized so subsequent passes see terminal state.
     private sealed class TerminatingInnerExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public int InvocationCount { get; private set; }
 
-        public async Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        public async Task ExecuteAsync(JobHandle job, string endpointJobsFolder, EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             InvocationCount++;
             foreach (var action in job.Plan.Actions)
@@ -203,18 +207,12 @@ public sealed class ResumableStagedExecutorTests
     }
 
     // Supplies preconditioned recording executor state for resumable staged executor.
-    private sealed class PreconditionedRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
+    private sealed class PreconditionedRecordingExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public List<string> ReceivedActions { get; } = [];
         public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
-        public bool CalledWithoutProof { get; private set; }
-
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
-        {
-            CalledWithoutProof = true;
-            ReceivedActions.AddRange(job.Plan.Actions.Select(a => a.ActionId));
-            return Task.CompletedTask;
-        }
 
         public Task ExecuteAsync(
             JobHandle job,

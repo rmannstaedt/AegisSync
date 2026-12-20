@@ -4,7 +4,7 @@ namespace AegisSync.Presentation;
 public partial class JobDetailsViewModel : ObservableObject
 {
     private const int LiveActivityLimit = 256;
-    private readonly IOrchestratorControlClient _client;
+    private readonly IJobDetailsClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, long> _groupLastEventIndexes = new(StringComparer.Ordinal);
     private long _eventPosition;
@@ -62,7 +62,7 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _playCompletionSounds = true;
 
-    public JobDetailsViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
+    public JobDetailsViewModel(IJobDetailsClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;
@@ -340,10 +340,9 @@ public partial class JobDetailsViewModel : ObservableObject
           HasProgress &&
           ProgressPercent <= 0 &&
           DeepVerificationTask?.Progress.TotalBytesExpected is null or <= 0
-        : IsRunning &&
-          HasProgress &&
-          ProgressPercent <= 0 &&
-          ActiveActions > 0;
+        : IsRunning && HasProgress && (MissingLiveProgress || ProgressPercent <= 0 && ActiveActions > 0);
+    private bool MissingLiveProgress => Status is { ExecutionProgress.IsTelemetryUnavailable: true } status &&
+        !JobStatuses.IsTerminal(status.Status);
     public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
@@ -396,7 +395,10 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationLastUpdatedText()
         : "";
     public bool HasLastUpdatedText => !string.IsNullOrWhiteSpace(LastUpdatedText);
-    public string ProgressText => IsDeepVerification
+    public string ProgressText => Status?.ExecutionProgress?.FileWait ??
+        (MissingLiveProgress && Status?.ExecutionProgress?.IsWritingFinalReports == true
+            ? "Writing final reports" : MissingLiveProgress ? "Progress temporarily unavailable" : ActionProgressText);
+    private string ActionProgressText => IsDeepVerification
         ? DeepVerificationProgressText()
         : Status is null
         ? RunId is null ? "" : "Waiting for live run status..."
@@ -407,6 +409,8 @@ public partial class JobDetailsViewModel : ObservableObject
             : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => IsDeepVerification
         ? DeepVerificationStageText()
+        : MissingLiveProgress
+        ? "Action progress temporarily unavailable"
         : Status is null
         ? ""
         : IsGroup && !_hasGroupActionProgress
@@ -432,6 +436,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool IsTerminalSuccess => Status is { } status && status.Status == JobStatus.Completed && !HasFailureCounts(status);
     public string TerminalStatusText => Status is not { } status || !JobStatuses.IsTerminal(status.Status)
         ? ""
+        : status.Status == JobStatus.Unverified ? JobEvidenceText.Unverified
         : IsFailedOutcome(status)
             ? FormatFailedTerminalStatus(status)
             : status.Status == JobStatus.Completed
@@ -664,6 +669,7 @@ public partial class JobDetailsViewModel : ObservableObject
     private static string? DeepVerificationActivityDisplayState(string state) =>
         state switch
         {
+            "Waiting for access" => "Waiting for access",
             "Hashing" => "Hashing",
             "Checked" => "OK",
             "Failed" => "Failed",
@@ -902,7 +908,8 @@ public partial class JobDetailsViewModel : ObservableObject
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
             ExecutionProgress: group.ExecutionProgress,
-            Finalizing: 0);
+            Finalizing: 0,
+            EndpointObservation: group.EndpointObservation);
 
     private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
         JobGroupSummaryDto group,
@@ -987,7 +994,7 @@ public partial class JobDetailsViewModel : ObservableObject
             return ToStatus(group);
 
         var executionProgress = group.ExecutionProgress ?? JobExecutionProgressAggregator.Aggregate(
-            childStatuses.Select(s => s.ExecutionProgress)) ?? group.ExecutionProgress;
+            childStatuses.Select(s => s.ExecutionProgress), group.Children.Count);
 
         return new JobStatusDto(
             RunId: group.GroupId,
@@ -1013,7 +1020,8 @@ public partial class JobDetailsViewModel : ObservableObject
             ExecutionProgress: executionProgress,
             DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses),
             Finalizing: childStatuses.Sum(s => s.Finalizing),
-            ControlPhase: group.ControlPhase);
+            ControlPhase: group.ControlPhase,
+            EndpointObservation: group.EndpointObservation);
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
@@ -1256,6 +1264,8 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         if (!JobStatuses.IsTerminal(status.Status) && status.ControlPhase is { } phase)
             return phase;
+        if (JobEvidenceText.Describe(status.Status, status.EndpointObservation) is { } evidence)
+            return evidence;
         if (status.Status == JobStatus.Cancelled)
             return "Cancelled";
         if (HasFailureCounts(status))

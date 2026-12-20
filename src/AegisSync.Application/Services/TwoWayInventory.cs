@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 // Validates that an endpoint inventory is complete and can be compared without ambiguous paths.
 internal sealed class TwoWayInventory
 {
-    public TwoWayInventory(ManifestDocument document, CompareMode mode)
+    public TwoWayInventory(ManifestDocument document)
     {
         Root = document.Header.ObservedRoot
             ?? throw new InvalidDataException("The endpoint did not prove the configured root's presence and storage.");
@@ -28,7 +28,8 @@ internal sealed class TwoWayInventory
         {
             CheckPath(file.RelativePath);
             if (file.Status != FileStatus.Ok || file.SizeBytes < 0 ||
-                (mode == CompareMode.Checksum && !MirrorActions.IsSha256(file.Checksum, file.ChecksumAlgorithm)))
+                ((file.Checksum is not null || file.ChecksumAlgorithm is not null) &&
+                 !MirrorActions.IsSha256(file.Checksum, file.ChecksumAlgorithm)))
                 throw new InvalidDataException($"The endpoint could not prove a stable file at '{file.RelativePath}'. Select Refresh in Review.");
             if (Directories.Contains(file.RelativePath) || !Files.TryAdd(file.RelativePath, file))
                 throw Collision(file.RelativePath);
@@ -53,9 +54,9 @@ internal sealed class TwoWayInventory
 
     public static bool Matches(ManifestFileEntry? left, ManifestFileEntry? right, CompareMode mode) =>
         left is null || right is null ? left is null && right is null :
-        left.SizeBytes == right.SizeBytes && (mode == CompareMode.Fast
-            ? left.LastModifiedUtc == right.LastModifiedUtc
-            : string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase));
+        mode == CompareMode.Fast ? FastComparer.MatchesMetadata(left, right) :
+        left.SizeBytes == right.SizeBytes && left.Checksum is not null &&
+        string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase);
 
     public static void CheckCompatible(TwoWayInventory left, TwoWayInventory right)
     {
@@ -75,8 +76,8 @@ internal sealed class TwoWayInventory
 
     public static void RequireSameMetadata(ManifestDocument original, ManifestDocument hashed)
     {
-        var first = new TwoWayInventory(original, CompareMode.Fast);
-        var second = new TwoWayInventory(hashed, CompareMode.Fast);
+        var first = new TwoWayInventory(original);
+        var second = new TwoWayInventory(hashed);
         CheckCompatible(first, second);
         if (first.Root != second.Root || !first.Directories.SetEquals(second.Directories) ||
             first.Files.Count != second.Files.Count || first.Files.Any(entry =>

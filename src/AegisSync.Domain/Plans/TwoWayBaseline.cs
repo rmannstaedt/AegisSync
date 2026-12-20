@@ -26,6 +26,13 @@ public sealed record TwoWayPairBinding(
 
 public sealed record DirectionalReviewDefaults(SyncMode Mode, DeletePolicy DeletePolicy);
 
+// Saved reviews must replay the comparison that produced their approved actions.
+public enum ReviewComparisonRules
+{
+    Legacy,
+    ModeSpecific
+}
+
 // Describes an immutable pair inventory, either reviewed or settled by a verified run.
 public sealed record TwoWaySnapshotMetadata(
     int Version,
@@ -39,6 +46,14 @@ public sealed record TwoWaySnapshotMetadata(
     DateTimeOffset? SelectionStartedAt = null)
 {
     public const int CurrentVersion = 1;
+    // Older snapshots used full checksum inventories and content-bound file removals.
+    public bool SelectiveComparison { get; init; }
+    public ReviewComparisonRules ComparisonRules { get; init; }
+    public bool RequiresFreshChoices { get; init; }
+    public string? SnapshotRevision { get; init; }
+    public string? SettlementEvidence { get; init; }
+    public Guid? CompletionRevision { get; init; }
+    public RunReportSummary? CompletionSummary { get; init; }
 }
 
 // The operator's resolution of a difference in the two-way inventory.

@@ -28,7 +28,6 @@ public sealed class EndpointDeepVerificationService
         IProgress<DeepVerificationProgress>? progress = null)
     {
         var pairs = profile.FolderPairs
-            .Where(pair => pair.IsEnabled)
             .ToArray();
         if (pairs.Any(pair => !ManagedEndpointRoles.MatchesConfiguredPair(pair)))
             throw new WizardEngineValidationException(

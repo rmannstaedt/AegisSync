@@ -80,6 +80,12 @@ public sealed class RuntimeTopologyContractsTests
         }).Validate());
         Assert.Throws<ArgumentException>(() => (request with { Items = [item with { RelativePath = "../unapproved.txt" }] }).Validate());
         Assert.Throws<ArgumentException>(() => (request with { Items = [item with { ExpectedChecksum = null }] }).Validate());
+        var removal = item with { MetadataOnlyRemoval = true, ExpectedChecksum = null };
+        (request with { Items = [removal] }).Validate();
+        Assert.Throws<ArgumentException>(() => (request with { Items = [removal with { ExpectedDestinationSizeBytes = null }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [removal with { ExpectedDestinationLastModifiedUtc = null }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [item with { MetadataOnlyRemoval = true }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [removal with { MirrorAction = SyncActionType.CreateDirectory }] }).Validate());
     }
 
     [Fact]

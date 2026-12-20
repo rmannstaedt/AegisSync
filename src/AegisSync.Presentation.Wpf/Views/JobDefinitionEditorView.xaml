@@ -102,7 +102,8 @@
 
         <StackPanel Grid.Row="0" Orientation="Horizontal">
             <TextBlock Text="Job name:" Margin="0,0,4,0" VerticalAlignment="Center" />
-            <TextBox Width="300" Text="{Binding ProfileDisplayName, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBox x:Name="JobNameTextBox" Width="300"
+                     Text="{Binding ProfileDisplayName, UpdateSourceTrigger=PropertyChanged}" />
             <TextBlock Margin="12,0,0,0"
                        VerticalAlignment="Center"
                        Foreground="DarkRed"

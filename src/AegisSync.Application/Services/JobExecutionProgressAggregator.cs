@@ -5,9 +5,11 @@ public static class JobExecutionProgressAggregator
 {
     private const double Megabyte = 1024d * 1024d;
 
-    public static JobExecutionProgressDto? Aggregate(IEnumerable<JobExecutionProgressDto?> snapshots)
+    public static JobExecutionProgressDto? Aggregate(IEnumerable<JobExecutionProgressDto?> snapshots,
+        int? expectedChildren = null)
     {
-        var list = snapshots
+        var children = snapshots.ToArray();
+        var list = children
             .OfType<JobExecutionProgressDto>()
             .Where(s => s.TotalCopyBytes > 0 ||
                         s.CopiedBytes > 0 ||
@@ -15,10 +17,14 @@ public static class JobExecutionProgressAggregator
                         s.TotalVerifyBytes > 0 ||
                         s.VerifiedBytes > 0 ||
                         s.RemainingVerifyBytes > 0 || s.RemainingCopyFiles > 0 || s.RemainingVerifyFiles > 0 ||
-                        s.IsWritingFinalReports)
+                        s.IsWritingFinalReports || s.FileWait is not null || s.IsTelemetryUnavailable)
             .ToArray();
         if (list.Length == 0)
             return null;
+        // Jobs can receive an incomplete set of child responses after a group poll.
+        if (children.Length < expectedChildren || children.Any(s => s is null || s.IsTelemetryUnavailable))
+            return JobExecutionProgressDto.Unavailable(EndpointFileWaits.Combine(list.Select(s => s.FileWait)),
+                list.Any(s => s.IsWritingFinalReports));
 
         var totalBytes = list.Sum(s => s.TotalCopyBytes);
         var copiedBytes = list.Sum(s => s.CopiedBytes);
@@ -89,7 +95,8 @@ public static class JobExecutionProgressAggregator
             RemainingVerifyFiles: list.Sum(s => s.RemainingVerifyFiles),
             IsWritingFinalReports: list.Any(s => s.IsWritingFinalReports),
             CopyEstimateSource: list.Select(s => s.CopyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine),
-            VerifyEstimateSource: list.Select(s => s.VerifyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine));
+            VerifyEstimateSource: list.Select(s => s.VerifyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine),
+            FileWait: EndpointFileWaits.Combine(list.Select(item => item.FileWait)));
     }
 
     private static double? SumRequiredPhase(IEnumerable<double?> values)

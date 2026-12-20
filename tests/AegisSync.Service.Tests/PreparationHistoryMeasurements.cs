@@ -5,10 +5,14 @@ namespace AegisSync.Service.Tests;
 public sealed class PreparationHistoryMeasurements
 {
     [Theory]
-    [InlineData(0)]
-    [InlineData(100)]
-    [InlineData(1000)]
-    public async Task ScanEfficiency_HistoryListsAndReadsSummariesOnlyForDifferingPaths(int unrelatedRuns)
+    [InlineData(0, 0)]
+    [InlineData(100, 0)]
+    [InlineData(1000, 0)]
+    [InlineData(2, 10000)]
+    [InlineData(100, 1, true)]
+    [InlineData(2, 10000, true)]
+    public async Task ScanEfficiency_HistoryListsAndReadsSummariesOnlyForDifferingPaths(
+        int disjointRuns, int actionsPerRun, bool published = false)
     {
         var ct = TestContext.Current.CancellationToken;
         using var sandbox = new TempDirectory();
@@ -26,7 +30,7 @@ public sealed class PreparationHistoryMeasurements
         var left = Inventory(pair.LeftPath, 'a');
         var same = Inventory(pair.RightPath, 'a');
         var changed = Inventory(pair.RightPath, 'b');
-        for (var index = 0; index < unrelatedRuns; index += 2)
+        for (var index = 0; index < disjointRuns; index += 2)
         {
             var group = Guid.NewGuid();
             Directory.CreateDirectory(Path.Combine(jobsRoot, "_groups", $"group-{group:N}"));
@@ -34,6 +38,8 @@ public sealed class PreparationHistoryMeasurements
             await StoreJobAsync($"unrelated-{index}", "unrelated");
         }
 
+        var planBytes = Directory.EnumerateFiles(jobsRoot, "plan.json", SearchOption.AllDirectories)
+            .Sum(path => new FileInfo(path).Length);
         var measured = new HistoryReads(storage);
         var review = new TwoWayReviewService(new FileTwoWayBaselineStore(jobsRoot), clock,
             EndpointPathNamespaces.Shared, history: new(measured, fs));
@@ -43,14 +49,16 @@ public sealed class PreparationHistoryMeasurements
 
         Assert.True(Assert.Single((await review.PrepareAsync(pair, "history-sample", left, changed, null, ct)).Actions).TwoWayReview!.NeedsResolution);
         Assert.Equal(1, measured.Listings);
-        Assert.Equal(unrelatedRuns, measured.SummaryReads);
+        Assert.Equal(disjointRuns, measured.SummaryReads);
         Assert.Equal(0, measured.MetadataReads);
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{unrelatedRuns} unrelated runs: matching 0 listings; differing {measured.Listings} listing, " +
-            $"{measured.SummaryReads} summary reads, {measured.MetadataReads} direct metadata reads, " +
-            $"{measured.ListTime.TotalMilliseconds:F2} ms, {measured.ListAllocatedBytes:N0} managed bytes allocated on listing thread.");
+            $"{disjointRuns} runs with disjoint action paths and {actionsPerRun} actions each and {planBytes} total plan bytes. " +
+            $"Published with shared roots and dispatch approval = {published}. Matching inventories used 0 listings. " +
+            $"Differing inventories used {measured.Listings} listing, " +
+            $"{measured.SummaryReads} summaries checked against stored plans, {measured.MetadataReads} direct metadata reads, " +
+            $"{measured.ListTime.TotalMilliseconds:F2} ms, {measured.ListAllocatedBytes?.ToString("N0") ?? "unmeasured"} managed bytes allocated on listing thread.");
 
-        if (unrelatedRuns == 0)
+        if (disjointRuns == 0)
         {
             var unreadable = await StoreJobAsync("unreadable-relevant-run", "history-sample");
             measured.UnreadableRun = unreadable.RunId;
@@ -78,38 +86,69 @@ public sealed class PreparationHistoryMeasurements
 
         async Task<JobHandle> StoreJobAsync(string id, string definition)
         {
-            var job = await storage.CreateJobAsync(new SyncPlan
+            var plan = new SyncPlan
             {
                 RunIdCandidate = id, JobDefinitionId = definition, ReviewedFolderPairId = pair.Id,
                 LeftRoot = pair.LeftPath, RightRoot = pair.RightPath, SyncMode = SyncMode.OneWayLeftToRight,
-                CompareMode = CompareMode.Fast, GeneratedAt = clock.UtcNow, Actions = []
-            }, cancellationToken: ct, folderPairId: pair.Id);
-            await storage.UpdateStatusAsync(job, JobStatus.Completed, ct);
+                CompareMode = CompareMode.Fast, GeneratedAt = clock.UtcNow,
+                Actions = Enumerable.Range(0, actionsPerRun).Select(i => new SyncAction
+                {
+                    ActionId = $"act-{i}", RelativePath = RelativeFilePath.Parse($"unrelated/{i}.bin"),
+                    Type = SyncActionType.CopyNew, Reason = ActionReason.MissingRight,
+                    ExpectedSizeBytes = 10, ExpectedLastModifiedUtc = DateTimeOffset.UnixEpoch
+                }).ToArray()
+            };
+            var dispatch = published ? new JobExecutionDispatchProof
+            {
+                ProofId = id, CreatedAt = clock.UtcNow, PlanSafetyProofSatisfied = true, DestinationSpaceProofSatisfied = true,
+                ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+                PathReservation = new(pair.LeftPath, pair.RightPath), PlanRevision = PlanRevision.Compute(plan)
+            } : null;
+            var job = await storage.CreateJobAsync(plan, cancellationToken: ct, folderPairId: pair.Id, dispatchProof: dispatch);
+            if (!published)
+            {
+                await storage.UpdateStatusAsync(job, JobStatus.Completed, ct);
+                return job;
+            }
+
+            // Exercise the published branch with real job, dispatch and report
+            // artifacts. No test payload is needed to measure exclusion by identity.
+            var report = await new ReportBuilder(clock).BuildAsync(job, ct);
+            var outcome = new JobCompletion(Guid.NewGuid(), JobStatus.Failed, report.GeneratedAt, Summary: report.Summary);
+            await storage.WriteCompletionAsync(job, outcome, null, ct);
+            await storage.WriteReportAsync(job, "report.json", report with
+            {
+                TerminalStatus = outcome.Status, CompletionRevision = outcome.Revision
+            }, new JsonReportWriter(), ct);
+            await storage.WriteCompletionAsync(job, outcome, JobActionFailureSummary.From(report.Summary), ct);
             return job;
         }
     }
 
-    private sealed class HistoryReads(FileSystemJobStore storage) : IJobStore
+    private sealed class HistoryReads(FileSystemJobStore storage) : IReviewHistoryStore
     {
         public int Listings { get; private set; }
         public int SummaryReads { get; private set; }
         public int MetadataReads { get; private set; }
         public TimeSpan ListTime { get; private set; }
-        public long ListAllocatedBytes { get; private set; }
+        public long? ListAllocatedBytes { get; private set; }
         public string? UnreadableRun { get; set; }
         public Action? BeforeList { get; set; }
 
-        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken ct = default)
+        public async Task<ReviewHistoryIndex> ReadReviewHistoryAsync(ReviewHistoryQuery query, CancellationToken ct = default)
         {
             BeforeList?.Invoke();
             Listings++;
             var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             var started = Stopwatch.GetTimestamp();
-            // FileSystemJobStore lists synchronously. Each returned summary read its own job.json.
-            var result = storage.ListJobsAsync(ct);
+            // Report thread-local allocation only when the entire listing stays on this thread.
+            var listingThread = Environment.CurrentManagedThreadId;
+            var result = await storage.ReadReviewHistoryAsync(query, ct);
             ListTime += Stopwatch.GetElapsedTime(started);
-            ListAllocatedBytes += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-            SummaryReads += result.Result.Count;
+            if (listingThread == Environment.CurrentManagedThreadId)
+                ListAllocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+            Assert.Empty(result.Gaps);
+            SummaryReads += result.Inspected;
             return result;
         }
 
@@ -123,17 +162,5 @@ public sealed class PreparationHistoryMeasurements
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken ct = default) => storage.LoadJobAsync(runId, ct);
         public Task<RunReport?> ReadPublishedReportAsync(JobHandle job, CancellationToken ct = default) => storage.ReadPublishedReportAsync(job, ct);
-
-        public Task<JobHandle> CreateJobAsync(SyncPlan plan, string? profileId = null, string? displayName = null,
-            CancellationToken ct = default, string? folderPairId = null, JobExecutionDispatchProof? dispatchProof = null) =>
-            throw new NotSupportedException();
-        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken ct = default) => throw new NotSupportedException();
-        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task UpdateExecutionDispatchProofAsync(JobHandle job, JobExecutionDispatchProof proof, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public Task WriteCurrentStateAsync(JobHandle job, IReadOnlyList<ActionCurrentState> states, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-        public Task WriteReportAsync(JobHandle job, string name, string content, CancellationToken ct = default) =>
-            throw new NotSupportedException();
     }
 }

@@ -90,11 +90,12 @@ The orchestrator aggregates progress and produces the reviewable plan. The UI di
 results but does not perform preparation I/O.
 
 The desktop chooses Fast for Run and Checksum for Run with deep verify. The choice applies to
-all enabled pairs through Review and Refresh. The reviewed plan binds the chosen comparison.
-Fast compares relative path, file size and modified timestamp. A one-way mirror still obtains
-checksums for proposed file removals. Two-way Fast gathers evidence for potential mutations.
+all pairs in the job through Review and Refresh. The reviewed plan binds the chosen comparison.
+Fast compares relative path, file size and modified timestamp only. Both mirror directions
+and two-way Review use the same metadata rule, even when a baseline holds transfer hashes.
+Direction changes reuse the stored inventories without asking either endpoint to read files.
 
-Ordinary one-way Checksum uses endpoint-local content hashes where the hash can change the generated plan.
+One-way and two-way Checksum use endpoint-local content hashes where the hash can change the generated plan.
 Same-size counterpart files are hashed, including files where only
 modified timestamp differs. Missing counterparts and size-different counterparts are known
 mismatches, so preparation skips their content hashes and leaves proof hashing to execution if the
@@ -117,14 +118,15 @@ completion, the Orchestrator counts successful SHA-256 entries in validated mani
 
 For saved one-way jobs, both endpoints enumerate directory paths as well as file
 metadata. The Orchestrator requires an error-free pair and checks collisions across files and
-directories. The selected compare mode classifies counterpart files. Both modes request SHA-256
-for destination-only files proposed for removal. Review can change removal to a copy back.
+directories. The selected compare mode classifies counterpart files. Both modes check destination
+metadata for removal. Review can change removal to a copy back.
 [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
 
 For two-way preparation both endpoints prove root presence and storage identity and enumerate the
-complete file and directory tree. Fast classifies from metadata and obtains hashes for differing
-files that could be written or removed. Checksum records the full file inventory with digests.
-Review omits files whose current sizes and content hashes match, regardless of modification times.
+complete file and directory tree. When a file is missing or sizes differ, each survivor is
+compared with its recorded size and modification time, including on the first Deep run after Fast.
+Deep Review omits files whose current sizes and content hashes match, regardless of modification times.
+Fast keeps timestamp differences visible.
 The Orchestrator compares with the verified generation for the saved pair, recalculates effects
 after each Review choice, and rejects unresolved or stale plans. It records when selection began,
 before any later checksum pass. Each file retains its own size, modification time and available hash.
@@ -138,9 +140,9 @@ The Orchestrator can also read the published results of a newer one-way run for 
 and physical roots. For each verified copy, the endpoints observe the volume and directory IDs
 while holding the source and receiving paths open. The source proof and destination rename intent
 carry the IDs through recovery into the finalized row in the run report. Review records the
-copy's run ID, relative path, size, SHA-256, and whether both folder identities still match.
+copy's run ID, relative path, size, modification time, SHA-256, and whether both folder identities still match.
 If the file is absent on one side, both folder IDs match, and the surviving copy matches the
-checksum, Review proposes removal of that copy. The normal two-way removal checks and explicit
+recorded size and modification time, Review proposes removal of that copy. The normal two-way removal checks and explicit
 approval still apply.
 
 ## Safety model
@@ -154,6 +156,8 @@ approval still apply.
 - Destination finalization requires checksum match.
 - Completed rows remain completed across restart.
 - Process-down recovery does not count as a row processing failure attempt.
+- Endpoint-local file locks defer only dependent work. Each wait survives restart and has
+  a ten-minute minimum. See [recovery](AegisSync-ResumeRecoveryDesign.md) for expiry rules.
 - Retryable copy and verification errors have three total attempts. A changed Mirror precondition
   rejects the row immediately. Journal recovery reconciles interrupted mutations.
 - Endpoint failures preserve evidence.

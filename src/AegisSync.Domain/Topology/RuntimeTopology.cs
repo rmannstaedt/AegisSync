@@ -134,7 +134,8 @@ public enum EndpointFailureKind
     Cancelled,
     ClaimedRequestRecovered,
     FinalizationAmbiguous,
-    PayloadVerificationFailed
+    PayloadVerificationFailed,
+    FileLocked
 }
 
 // Carries a typed endpoint failure and the diagnostic message presented to the caller.

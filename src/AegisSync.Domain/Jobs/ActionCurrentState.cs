@@ -7,4 +7,5 @@ public sealed record ActionCurrentState
     public required ActionState State { get; init; }
     public DateTimeOffset? LastTransitionAt { get; init; }
     public string? LastMessage { get; init; }
+    public TransferProof? TransferProof { get; init; }
 }

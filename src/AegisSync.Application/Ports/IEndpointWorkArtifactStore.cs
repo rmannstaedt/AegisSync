@@ -1,7 +1,52 @@
 namespace AegisSync.Application;
 
+// Null means proven absence only. A busy, corrupt or inaccessible record cannot authorize a retry.
+public interface IEndpointItemEvidenceStore
+{
+    Task WriteItemStateAsync(
+        EndpointWorkItemState state,
+        string path,
+        CancellationToken cancellationToken = default);
+
+    Task<EndpointWorkItemState?> TryReadItemStateAsync(
+        string path,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<EndpointWorkItemState>> ReadItemStatesAsync(
+        string directory,
+        CancellationToken cancellationToken = default);
+
+    Task WriteSourceProofAsync(
+        EndpointSourceProof proof,
+        string path,
+        CancellationToken cancellationToken = default);
+
+    Task<EndpointSourceProof?> TryReadSourceProofAsync(
+        string path,
+        CancellationToken cancellationToken = default);
+}
+
+// A durable rename intent distinguishes a completed replacement from an unstarted one after a crash.
+public interface IFinalizationIntentStore
+{
+    Task WriteFinalizationIntentAsync(
+        EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken);
+
+    Task<EndpointFinalizationIntent?> TryReadFinalizationIntentAsync(
+        string path, CancellationToken cancellationToken);
+}
+
+// Mirror mutations have their own durable precondition record. Read errors must propagate.
+public interface IMirrorIntentStore
+{
+    Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken);
+
+    Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken);
+}
+
 // Persists endpoint requests, progress, proofs, recovery state and results at their protocol locations.
-public interface IEndpointWorkArtifactStore
+public interface IEndpointWorkArtifactStore : IEndpointLockJournal, IEndpointRunJournal,
+    IEndpointItemEvidenceStore, IFinalizationIntentStore, IMirrorIntentStore
 {
     EndpointRequestStamp? GetRequestStamp(string path) => null;
 
@@ -35,66 +80,31 @@ public interface IEndpointWorkArtifactStore
 
     bool ResultExists(string path);
 
+    /// <summary>Read terminal identity, status and time independently of individual item proof.
+    /// This can retire a request but cannot establish successful verification.</summary>
+    Task<EndpointWorkResult> ReadResultEnvelopeAsync(string path, CancellationToken cancellationToken);
+
     Task<EndpointWorkResult> ReadResultAsync(
         string path,
         CancellationToken cancellationToken = default);
 
-    Task WriteItemStateAsync(
-        EndpointWorkItemState state,
-        string path,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Endpoint item state persistence is not implemented by this artifact store.");
-
-    Task<EndpointWorkItemState?> TryReadItemStateAsync(
-        string path,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<EndpointWorkItemState?>(null);
-
-    Task<IReadOnlyList<EndpointWorkItemState>> ReadItemStatesAsync(
-        string directory,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<EndpointWorkItemState>>(Array.Empty<EndpointWorkItemState>());
-
-    Task WriteSourceProofAsync(
-        EndpointSourceProof proof,
-        string path,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Endpoint source proof persistence is not implemented by this artifact store.");
-
-    Task<EndpointSourceProof?> TryReadSourceProofAsync(
-        string path,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<EndpointSourceProof?>(null);
-
-    Task WriteFinalizationIntentAsync(
-        EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Endpoint finalization intent persistence is not implemented.");
-
-    Task<EndpointFinalizationIntent?> TryReadFinalizationIntentAsync(
-        string path, CancellationToken cancellationToken) =>
-        Task.FromResult<EndpointFinalizationIntent?>(null);
-
-    Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("Mirror intent persistence is not implemented.");
-
-    Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken) =>
-        Task.FromResult<EndpointMirrorIntent?>(null);
-
+    // Optional cursor. Its absence requires reconstruction from the authoritative request and item records.
     Task<EndpointDestinationCursor?> ReadDestinationCursorAsync(string path, CancellationToken cancellationToken) =>
         Task.FromResult<EndpointDestinationCursor?>(null);
 
     Task WriteDestinationCursorAsync(
         EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    Task WriteRecoveredClaimAsync(
-        EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <summary>Persist prior ownership before returning a working request to the queue.</summary>
+    Task WriteRecoveredClaimAsync(EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken);
 
-    Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken) =>
-        Task.FromResult<EndpointRecoveredClaim?>(null);
+    /// <summary>Only absence means the operation may be new. A read failure must propagate.</summary>
+    Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken);
 }
 
-// Records a requeued claim for history. Execution still requires the signed work request.
-public sealed record EndpointRecoveredClaim(string OperationId, string EndpointId, string RunId);
+// A recovered request without an active checkpoint is still interrupted. Authorization is checked separately.
+public sealed record EndpointRecoveredClaim(string OperationId, string EndpointId, string RunId,
+    string? Signature = null, DateTimeOffset? InterruptedAt = null);
 
 // Records how far one signed destination batch progressed before yielding.
 public sealed record EndpointDestinationCursor(

@@ -55,9 +55,10 @@ A profile shall support multiple folder pairs.
 
 Each folder pair shall map exactly one left root to exactly one right root.
 
-### FR-004 - Folder pair enablement
+### FR-004 - Active folder pairs and per-run Skip
 
-Folder pairs shall be individually enabled or disabled.
+Every folder pair listed in a saved job shall be active. The user shall be able to choose **Skip**
+for a folder pair in Review to exclude it from the current run without changing the saved job.
 
 ### FR-005 - Folder pair display
 
@@ -103,24 +104,26 @@ advance the baseline only after verified settlement. The Orchestrator shall pres
 time of the selection scan and derive the next baseline from the reviewed inventories and verified
 action results. Completion shall check the identity of each root without scanning its contents again.
 Unchanged and explicitly skipped items retain the per-side observations used in Review.
-A pair without checksum evidence shall start
-a fresh comparison when switching to Checksum. Unavailable or unreadable storage shall block
+Switching from Fast to Checksum shall start a fresh content comparison for equal-size counterparts.
+The prior metadata remains applicable to missing and differently sized counterparts.
+Unavailable or unreadable storage shall block
 the affected two-way run.
 
 ### FR-010 - Compare modes
 
-Fast compare shall use file size plus modified timestamp when only metadata is available.
-Review shall omit files with matching sizes and comparable content hashes regardless of
-modification times. One-way Checksum shall hash files where
-hashes can affect planning or support a verified removal. Two-way Checksum shall record hashes for
-the full tracked file scope. Fast two-way runs shall acquire checksum proof for differing files that
-can become copy, overwrite, or removal actions.
+Fast shall compare relative path, file size and modified timestamp only. Preparation, Refresh,
+direction changes and history comparisons shall neither request content reads nor use available
+hashes to classify Fast differences. A different timestamp shall remain visible in Review.
+One-way and two-way Checksum shall hash only same-path, same-size counterparts and omit
+matching content regardless of modification times.
+When a counterpart is absent or its size differs, both modes shall use size and modification time
+against recorded history. Neither preparation nor execution shall hash a file solely to remove it.
 
 ### FR-011 - Verification modes
 
 The receiving endpoint shall verify every transferred file by checksum before finalization.
-In Jobs, `Run` shall prepare every enabled pair using Fast comparison. `Run with deep verify`
-shall prepare every enabled pair using Checksum comparison.
+In Jobs, `Run` shall prepare every listed pair using Fast comparison. `Run with deep verify`
+shall prepare every listed pair using Checksum comparison.
 
 ### FR-012 - Preflight stage
 
@@ -307,6 +310,15 @@ Retryable copy and verification failures have three total attempts. Mirror valid
 mutation once and rejects changed or unsafe preconditions immediately. Interrupted changes
 require journal reconciliation. Malformed, untrusted, wrong-endpoint, wrong-policy, or unsafe claimed work shall fail
 closed.
+
+Each endpoint shall defer locked files while independent operations proceed. Report
+waiting paths immediately and include candidate local applications and process IDs
+when available. The minimum per file defaults to ten minutes within its endpoint batch.
+Use a separate minimum for transfer records (default two minutes). Enforce the earlier
+deadline when both affect one row. Allow zero for either minimum.
+When other work ends, expire each unresolved wait at its deadline or immediately if
+already due. Fail the affected row or block the affected scan pair. The expired action
+shall never access the file again, even after restart.
 
 ### FR-046 - Failed staged files
 

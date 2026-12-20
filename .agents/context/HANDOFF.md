@@ -2,6 +2,112 @@
 
 ## Current Objective
 
+### 2026-12-20 · Local commits and RC1 guides
+
+Ordinary Git and Visual Studio commits run no AegisSync checks. Codex verifies its work
+using [the local selection rules](../standards/automated-review.md#local-test-selection).
+Keep CI enabled. Leave the commit opt-in unset outside a single verified Git invocation.
+The [RC1 guide index](../../README.md#user-guides-for-10-rc1) lists the four illustrated
+guides bundled in the updated installer. Installed services and two-machine acceptance remain pending.
+
+### 2026-12-19 · Whole-solution remediation
+
+The [14-stage remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
+is complete on the accepted local revision. Ruben authorized building the RC1 acceptance installer.
+The next release checks require matched test machines and disposable roots. Live acceptance is pending. Read [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery),
+the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md#7-automatic-recovery-after-interruption)
+and [automated acceptance](../standards/automated-review.md). Stage 1 was committed locally
+as `02cf92f1` with the H1 and R2 fixes. Stage 2 closed H2 in `baba8372`.
+Stage 3 closed H3 in `7762b67a`. Stage 4 initially addressed H10 in `73d1f900`. The follow-up in `9eb3f3b0` covers shared receivers and gaps in job history. Settlement timing and publication checks passed in `1ba0f9b4`.
+`7aec1200` closed the remaining Stage 1 and 4 cases. Endpoint retries and cancellation observe the recovery deadline. Review verifies the published copy against the original completion evidence or a strict legacy journal replay.
+Stage 5 closed M3, M4 and R1 in `df6bb341`. Stage 6 closed H4, M1 and M2 in `74f2c3aa`.
+Stage 7 closed H6, M8 in `cbb6846b`.
+Stage 8 closed M9, M14 in `4c95753f`.
+Stage 9 closed H5, M13 in `0dd6d29b`.
+Stage 10 closed H7, H8, M6 in `0686c603`.
+Stage 11 closed H9, M10, L1 in `460e40f5`.
+`ed613c93` confirms a rejected single or grouped submission when a different desktop owns the Review. A committed receipt still takes precedence.
+Stage 12 closed M5, M7 in `f14942c0`.
+Stage 13 closed M11, M12, L2 in `574f9872`.
+Use the [final operator checks](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#final-user-test-instructions) for matched two-machine acceptance. Preserve the
+endpoint's file-lock limits and use matched builds. No live jobs or installers are involved.
+
+All eight suites, the whole-solution review and the 43 desktop checks are covered by the closing evidence. See the [completion log](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#completion-log)
+for exact evidence. Ruben chose direct inspection of the entire proposed codebase and Git diff.
+The read-only Windows MXC probe succeeded with the installed desktop CLI. Snapshot.ps1 supplies
+private Git refs and Review.ps1 launches the reviewer from an empty sibling directory. The Stage 1
+receipt is in `artifacts/architecture/runs/1f1892eff0b240af8b0a9c6c5a284326`. The plan records
+later acceptance receipts, affected tests and release checks. Preserve read-only recovery
+of a pending publication. Committed stages passed the pre-commit gate. Nothing was pushed.
+
+### 2026-12-18 · Engineering acceptance
+
+Follow [ADR-029](decisions.md#adr-029---automate-engineering-acceptance) and
+[the automated gate](../standards/automated-review.md) before closing code work.
+Staged verification also works directly from PowerShell without configuring hooks.
+Local changes normally use [focused test selection](../standards/automated-review.md#local-test-selection).
+
+### 2026-12-18 · File access resilience
+
+[ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry) records Ruben's
+decisions. Endpoints own per-file waits within a signed batch. Independent files can
+continue. An expired action must never touch its file again, even if an endpoint
+restarts after a long outage. Never add a final probe. A different approved sync may
+access the path. Temporary locks appear during preparation and execution. Candidate
+local processes are observations only. Scan expiry blocks the affected comparison.
+
+Job record sharing conflicts get two minutes of retries at roughly 50 ms intervals.
+Admission probes release the shared gate between attempts. Missing metadata in a known
+journal blocks admission. An active reservation prevents overlapping writes or reuse
+of capacity already allocated to another run. Report-only work needs no such reservation.
+
+Use matching builds. This change includes the Fast Review and UI work described below.
+Installer and installed services are unchanged. The Markdown user manual
+includes the lock workflow. Its standalone PDF has not been refreshed for this change.
+
+The [implementation log](../implementation-plans/completed/2026-12-17-file-access-resilience.md)
+records verification and manual acceptance steps. Release built cleanly. All 1,418
+noninteractive tests passed with performance checks enabled. The 15 opt-in desktop
+tests and live two-host acceptance remain pending. The isolated Windows stress probe
+passed 150 reservation and 80 deferred completion repetitions with no failures.
+
+### 2026-12-17 · Fast Review and transfer verification
+
+Fast uses only relative path, size and modified time for preparation, Review, Refresh
+and history. Direction edits now use the wizard engine and retained inventories without
+access to an endpoint worker. Deep remains selective. An approved Fast transfer hashes
+the source while staging and checks the closed payload on the destination. Overwrites
+check prior metadata and identity at commit without first hashing the old file.
+See [ADR-027](decisions.md#adr-027---keep-fast-review-independent-of-transfer-verification).
+
+Use matching builds of the Orchestrator and endpoints. New two-way overwrite work signs
+`matchDestinationByMetadata`. Reload pre-upgrade Review sessions with Refresh. Old approvals
+keep their original rules for validation and recovery. No installer or service installation
+was changed. Attended two-host testing is still pending.
+
+The final Release build had no warnings or errors. All 1,415 tests passed with the
+desktop and performance suites enabled. Earlier intermittent reservation and deferred
+status failures passed on rerun. See the local audit in
+`artifacts/reviews/AegisSync-Fast-Review-2026-12-17.md` for details.
+
+### 2026-12-17 · Selective Deep comparison and approved removals
+
+The owner refined the scan rules after the six-stage plan. Both directions now skip comparison
+hashes for missing and differently sized counterparts. Deep hashes same-path, same-size pairs.
+Two-way history uses the recorded size and modification time for other files, including after
+a Fast baseline. Source staging supplies a missing copy digest and the destination always
+verifies the payload. New approvals bind removals to path, size and time. See
+[ADR-026](decisions.md#adr-026---approve-file-removals-by-path-and-metadata).
+
+The Fast mirror fixture now takes 1/1 walks and hashes zero files. With a new left file the
+two-way fixture takes 1/1 walks in Fast and 2/2 in Deep. The scan plan measurements below
+describe the earlier revision. Use matching Orchestrator and endpoint builds for the new signed
+removal items. The Release build passed with zero warnings and errors. All 1,403 tests passed
+with desktop and performance tests enabled. The installed services and installer have not been
+updated. Attended two-host acceptance remains pending.
+
+## Previous milestones
+
 ### 2026-12-17 · Scan efficiency and progress accuracy
 
 All six stages of the [scan plan](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md)
@@ -17,8 +123,6 @@ with 16 opt-in skips. Full verification passed 1,392 tests with zero skips, incl
 performance and the 2 GiB disk sample. See `artifacts/scan-plan/standard` and `artifacts/scan-plan/full`.
 The installer predates this work. For a matched desktop and service build, use the
 [acceptance walkthrough](../implementation-plans/completed/2026-12-17-scan-efficiency-and-progress-accuracy.md#final-user-test-instructions).
-
-## Previous milestones
 
 ### 2026-12-16 · Run history and report folders
 
@@ -47,7 +151,7 @@ the revision containing both the Run button and baseline changes. Installed-serv
 The Jobs pane and job editor no longer offer a Compare column. Run uses Fast, and Run with deep
 verify uses Checksum for the whole run, including Refresh. Transfer checks and reviewed removal
 checks remain mandatory. A deep two-way comparison after Fast asks for a decision on differences
-when there is no checksum baseline. See the [User Manual](../../docs/AegisSync-UserManual.md#choose-a-comparison).
+when there is no checksum baseline. See the [User Reference](../../docs/AegisSync-UserReference.md#choose-a-comparison).
 
 The Release build passed with zero warnings and errors. All 1,353 tests passed with no skips,
 including the new two-way case and WPF tests. Results are in `artifacts/job-comparison/release-2/`.
@@ -161,7 +265,8 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
+The current source version is **1.0 RC1** (`1.0.0-rc.1`). Live two-machine and
+installed-service acceptance remain pending.
 
 ## Architecture State
 
@@ -282,7 +387,7 @@ no build was required for the documentation edits themselves.
   acceptance remains pending.
 - Two-way sync requires matching Orchestrator and endpoint builds. Actual separate-host storage,
   Recycle Bin behavior under the endpoint account, and process restart acceptance remain pending.
-- The 0.98 beta installer candidate and illustrated guides are available. Live installation, Windows
+- The 1.0 RC1 installer candidate and illustrated guides are available. Live installation, Windows
   service restart, and removal verification remain pending.
 - Restart running app/service processes after code changes before judging UI behavior; several
   issues during testing were stale-binary observations.

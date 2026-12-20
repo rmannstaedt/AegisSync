@@ -97,7 +97,7 @@ public class FastComparerTests
                 RelativePath = RelativeFilePath.Parse("a.txt"),
                 SizeBytes = 10,
                 LastModifiedUtc = T1,
-                Checksum = "aaa",
+                Checksum = new('a', 64),
                 ChecksumAlgorithm = "SHA-256"
             }
         };
@@ -108,13 +108,18 @@ public class FastComparerTests
                 RelativePath = RelativeFilePath.Parse("a.txt"),
                 SizeBytes = 10,
                 LastModifiedUtc = T1,
-                Checksum = "bbb",
+                Checksum = new('b', 64),
                 ChecksumAlgorithm = "SHA-256"
             }
         };
 
         var diff = new FastComparer().Compare(left, right);
         Assert.Equal(DiffKind.Same, Assert.Single(diff.Entries).Kind);
+
+        var sameContent = left[0] with { LastModifiedUtc = T2 };
+        Assert.Equal(DiffKind.Different, Assert.Single(new FastComparer().Compare(left, [sameContent]).Entries).Kind);
+        Assert.Equal(DiffKind.Different, Assert.Single(new FastComparer().Compare(left,
+            [left[0] with { SizeBytes = 11 }]).Entries).Kind);
     }
 
     [Fact]

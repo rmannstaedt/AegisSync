@@ -67,15 +67,22 @@ public sealed class CurrentTopologyCommandTests
     }
 
     // Makes job store calls fail to detect unexpected use or exercise the failure boundary.
-    private sealed class ThrowingJobStore : IJobStore
+    private sealed class ThrowingJobStore : IJobExecutionStore
     {
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("The refused request must never acquire a writer.");
+
+        public Task WriteCompletionAsync(JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome,
+            CancellationToken cancellationToken) => throw new InvalidOperationException("The refused request must never publish.");
+
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
             string? folderPairId = null,
-            JobExecutionDispatchProof? dispatchProof = null) =>
+            JobExecutionDispatchProof? dispatchProof = null,
+            JobRecoveryContext? recovery = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -99,7 +106,7 @@ public sealed class CurrentTopologyCommandTests
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
-            CancellationToken cancellationToken = default) =>
+            Guid? revision, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task WriteReportAsync(

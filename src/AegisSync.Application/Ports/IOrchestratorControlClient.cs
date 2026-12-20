@@ -1,44 +1,43 @@
 namespace AegisSync.Application;
 
-// ADR-014 + ADR-017: UI-side abstraction over the orchestrator HTTP control channel.
-// ViewModels and Presentation.Tests talk to this; the concrete HTTP client lives in
-// Infrastructure. Test fakes implement this directly.
-public interface IOrchestratorControlClient
+// One HTTP adapter implements the complete control channel. UI consumers request only their role.
+public interface IOrchestratorControlClient : IReviewClient, ISettingsClient, IJobsClient, IReportsClient
 {
-    async Task<ActionEventPageDto> GetEventPageAsync(
-        string runId, long position, int limit, CancellationToken cancellationToken = default)
-    {
-        var all = await GetEventsAsync(runId, checked((int)position), cancellationToken);
-        var events = all.Take(limit).ToArray();
-        return new(events, position + events.Length, all.Count > events.Length);
-    }
-
-    // Job lifecycle.
-    Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<MaintenanceCheck> CheckMaintenanceAsync(CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
-    Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
-    Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
-    Task<JobGroupSummaryDto?> GetJobGroupAsync(
-        string groupId,
-        CancellationToken cancellationToken = default,
-        bool includeExecutionProgress = false);
-    Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
-    Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<RunPreparationResultDto> PrepareRunAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartDeepVerificationTaskAsync(DeepVerificationRequestDto request, CancellationToken cancellationToken = default);
+    Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default);
+    Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default);
+}
 
-    Task DownloadRunMarkdownAsync(string runId, Stream destination, CancellationToken cancellationToken = default);
+// Supplies the service snapshot without granting any commands.
+public interface IHealthClient
+{
+    Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default);
+}
 
-    Task DownloadDeepVerificationMarkdownAsync(string taskId, Stream destination, CancellationToken cancellationToken = default);
-    Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default);
-    Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default);
-    Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
-    Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
-    Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
-    Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default);
-    Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default);
-    Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default);
+// Reads and edits saved definitions with their optimistic concurrency revision.
+public interface IProfileClient
+{
+    Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
+    Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
+    Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
+    Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default);
+}
+
+// Supplies the job list and the saved definitions managed from that view.
+public interface IJobsClient : IProfileClient, ITaskListClient, IRunListClient
+{
+    Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
+}
+
+// Settings and explicit operator maintenance actions.
+public interface ISettingsClient : IHealthClient
+{
     Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default);
     Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
         RuntimeConfigurationDto configuration,
@@ -52,31 +51,82 @@ public interface IOrchestratorControlClient
         IReadOnlyList<string> targetKinds,
         string previewRevision,
         CancellationToken cancellationToken = default);
+}
 
-    // Engine operations (ADR-017). The orchestrator service coordinates endpoint-owned
-    // preparation and runs plan/preflight work on behalf of the UI.
-    Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
-    Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
-    Task<PreflightResultDto> CheckDestinationSpaceAsync(DestinationSpaceCheckRequestDto request, CancellationToken cancellationToken = default);
-    Task<PlanResultDto> SavePlanApprovalsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
-    Task<PlanResultDto> ChangeReviewDirectionsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default) =>
-        SavePlanApprovalsAsync(request, cancellationToken);
-    Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
-    Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
-    Task<WizardTaskDto> StartRunPreparationTaskAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
-    Task<RunPreparationResultDto> PrepareRunAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
-    Task<WizardTaskDto> StartDeepVerificationTaskAsync(DeepVerificationRequestDto request, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
+// Observes one job or group without offering dispatch or cancellation.
+public interface IRunObservationClient
+{
+    /// <summary>Start at zero. Pass the returned opaque byte position back to the same run.
+    /// Discard accumulated events on reset and restart at zero after truncation or a stale boundary.</summary>
+    Task<ActionEventPageDto> GetEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default);
+    Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false);
+}
+
+// Reads published evidence and streams the selected report to a caller-owned destination.
+public interface IRunReportClient
+{
+    Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
+
+    Task DownloadRunMarkdownAsync(string runId, Stream destination, CancellationToken cancellationToken = default);
+}
+
+// Lists the history of completed and active runs with access to reports.
+public interface IReportsClient : IRunReportClient, IRunListClient { }
+
+// Lists run summaries without opening their journals.
+public interface IRunListClient
+{
+    Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
+}
+
+// Cancellation and inspection of a specific preparation.
+public interface ITaskClient
+{
     Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
-    Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default);
-    Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default);
+}
 
-    // Profile management.
-    Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
-    Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
-    Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
-    Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default);
+// Operator task list and targeted cancellation.
+public interface ITaskListClient : ITaskClient
+{
+    Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
+}
+
+// Runs preflight and starts the desktop's endpoint preparation.
+public interface IPreparationClient : ITaskClient
+{
+    Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartRunPreparationTaskAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
+}
+
+// Controls a running job, its preparation and report downloads.
+public interface IJobDetailsClient : IRunObservationClient, IRunReportClient, ITaskClient
+{
+    Task DownloadDeepVerificationMarkdownAsync(string taskId, Stream destination, CancellationToken cancellationToken = default);
+    Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default);
+}
+
+// Coordinates an editable draft with the child preparation and job details views.
+public interface IReviewClient : IPreparationClient, IProfileClient, IHealthClient, IJobDetailsClient
+{
+    Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default);
+    Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default);
+    Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default);
+    Task<PreflightResultDto> CheckDestinationSpaceAsync(DestinationSpaceCheckRequestDto request, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> SavePlanApprovalsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> ChangeReviewDirectionsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
+    Task DiscardReviewAsync(CancellationToken cancellationToken = default);
 }
 
 // Projects topology, configuration, recovery status and endpoint reachability for the operator.
@@ -106,6 +156,8 @@ public sealed record OrchestratorHealth(
 // Carries versioned user and workflow settings through the control surface.
 public sealed record RuntimeConfigurationDto
 {
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public string? Revision { get; init; }
     public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
     public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
@@ -113,6 +165,8 @@ public sealed record RuntimeConfigurationDto
 
     public RuntimeConfigurationDto Validate() => this with
     {
+        RecoveryHours = AutomaticRecovery.ValidateHours(RecoveryHours),
+        Waits = (Waits ?? throw new ArgumentException("Missing wait limits.")).Validate(),
         PlanSafety = (PlanSafety ?? new PlanSafetyGuardOptions()).Validate(),
         DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate(),
         UserInterface = (UserInterface ?? new UserInterfaceOptions()).Validate()
@@ -127,6 +181,9 @@ public sealed record UserInterfaceOptions
     public UserInterfaceOptions Validate() => this;
 }
 
+// Reports a pending verification or prolonged silence separately from execution authority.
+public sealed record EndpointObservationDto(bool Verifying, string? Endpoint = null, TimeSpan? Elapsed = null);
+
 // Projects job identity, lifecycle and artifact references for list views.
 public sealed record JobSummaryDto(
     string RunId,
@@ -139,7 +196,8 @@ public sealed record JobSummaryDto(
     bool IsPaused = false,
     int FailedActions = 0,
     int VerificationFailedActions = 0,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Projects lifecycle, controls, action counts and execution progress for one run.
 public sealed record JobStatusDto(
@@ -165,7 +223,8 @@ public sealed record JobStatusDto(
     string? ControlPhase = null,
     string? JobDefinitionId = null,
     string? SubmissionFailure = null,
-    string? FolderPairId = null);
+    string? FolderPairId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Reports the observed free space for a volume in the selected run.
 public sealed record DestinationVolumeFreeSpaceDto(
@@ -193,7 +252,8 @@ public sealed record JobGroupSummaryDto(
     JobExecutionProgressDto? ExecutionProgress = null,
     bool IsPaused = false,
     string? ControlPhase = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Projects one group's child run and its status and artifact locations.
 public sealed record JobGroupChildDto(
@@ -208,7 +268,8 @@ public sealed record JobGroupChildDto(
     int FailedActions = 0,
     int VerificationFailedActions = 0,
     string? ControlPhase = null,
-    string? SubmissionFailure = null);
+    string? SubmissionFailure = null,
+    EndpointObservationDto? EndpointObservation = null);
 
 // Returns the reviewed plans corresponding to a committed group for retained inspection.
 public sealed record JobReviewPlansDto(
@@ -336,7 +397,8 @@ public sealed record WizardTaskDto(
     RunPreparationSnapshotDto? PreparationSnapshot = null,
     IReadOnlyList<WizardTaskActivityDto>? Activity = null,
     RunPreparationProgressDto? RunPreparationProgress = null,
-    string? JobDefinitionId = null);
+    string? JobDefinitionId = null,
+    ReviewLease? Review = null);
 
 // Projects an observed task event for activity display.
 public sealed record WizardTaskActivityDto(

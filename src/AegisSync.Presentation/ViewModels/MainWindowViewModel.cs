@@ -49,7 +49,12 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList.DeepVerificationDetailsRequested += OnDeepVerificationDetailsRequested;
         Profiles.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         Settings.DataCleared += OnDataCleared;
-        Settings.ConfigurationChanged += OnConfigurationChanged;
+        var updates = new RuntimeConfigurationUpdates(ApplyConfiguration);
+        Settings.ConfigurationChanged += updates.SettingsChanged;
+        ServiceStatus.ConfigurationUpdates = updates;
+        NewJob.ConfigurationUpdates = updates;
+        // A terminal update can arrive before health does. Wait for the saved preference.
+        ApplySoundPreference(false);
     }
 
     public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
@@ -69,6 +74,8 @@ public partial class MainWindowViewModel : ObservableObject
         if (!ShouldNavigateToJobsForWindowClose)
             return false;
 
+        await NewJob.CloseFocusedSurfaceAsync(ct);
+        if (ShouldNavigateToJobsForWindowClose) return true;
         CurrentPage = AppPage.Jobs;
         try { await JobsList.RefreshAsync(ct); }
         catch
@@ -102,7 +109,7 @@ public partial class MainWindowViewModel : ObservableObject
         try { await NewJob.InitializeFreshDefinitionAsync(); }
         catch
         {
-            // Startup cleanup/profile defaults are best effort; the Jobs page must remain usable.
+            // Loading profile defaults are best effort; the Jobs page must remain usable.
         }
     }
 
@@ -265,12 +272,18 @@ public partial class MainWindowViewModel : ObservableObject
         CurrentPage = AppPage.Jobs;
     }
 
-    private void OnConfigurationChanged(object? sender, RuntimeConfigurationDto configuration)
+    private void ApplyConfiguration(RuntimeConfigurationDto configuration)
     {
         var normalized = configuration.Validate();
-        JobsList.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
-        JobDetails.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        ApplySoundPreference(normalized.UserInterface.PlayCompletionSounds);
         NewJob.ApplyRuntimeConfiguration(normalized);
+    }
+
+    private void ApplySoundPreference(bool enabled)
+    {
+        JobsList.PlayCompletionSounds = enabled;
+        JobDetails.PlayCompletionSounds = enabled;
+        NewJob.PlayCompletionSounds = enabled;
     }
 
     partial void OnCurrentPageChanged(AppPage value) =>

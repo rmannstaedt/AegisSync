@@ -208,11 +208,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             orchestratorId: pr.GetValue(orchestratorIdOption) ?? config?.OrchestratorId ?? "orchestrator",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
-            runtimeConfiguration: new RuntimeConfigurationDto
-            {
-                PlanSafety = config?.PlanSafety ?? new PlanSafetyGuardOptions(),
-                DestinationSpace = config?.DestinationSpace ?? new DestinationSpaceSchedulerOptions()
-            },
+            runtimeConfiguration: (config ?? new ServiceHostConfig()).RuntimeSettings(),
             serviceConfigPath: configPath,
             serviceCommandLine: BuildSanitizedCommandLine(),
             windowsServiceName: fromServiceManager ? serviceName : null,
@@ -373,7 +369,7 @@ static async Task<int> RunOrchestratorAsync(
     var setupWorkGate = new FileSetupWorkGate(submitFolder);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
-        clock, endpointJobRoots, endpointAvailability, endpointPaths);
+        clock, endpointJobRoots, endpointAvailability, endpointPaths, endpointWorkClient);
 
     var options = new OrchestratorServiceOptions
     {
@@ -403,7 +399,8 @@ static async Task<int> RunOrchestratorAsync(
     var preparationControl = new PreparationControlLedger(wizardTaskStore, clock);
     var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
         endpointJobRoots, endpointWorkArtifactStore, endpointWorkTrust, clock,
-        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths, availability: endpointAvailability);
+        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths, availability: endpointAvailability,
+        timing: runtimeConfigurationStore);
     var manifestImporter = new EndpointManifestImporter(manifestReader, manifestWriter, fs, wizardWorkspace, clock, endpointAvailability);
     var baselineStore = new FileTwoWayBaselineStore(jobsRoot);
     var twoWayReview = new TwoWayReviewService(baselineStore, clock, endpointPaths, profileRepo, wizardWorkspace, new(jobStore, fs));
@@ -458,6 +455,13 @@ static async Task<int> RunOrchestratorAsync(
 
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
+    builder.Services.AddSingleton<IReservationSource>(jobStore);
+    builder.Services.AddSingleton<IActiveJobInventory>(jobStore);
+    builder.Services.AddSingleton<IJobReader>(jobStore);
+    builder.Services.AddSingleton<IJobReportReader>(jobStore);
+    builder.Services.AddSingleton<IJobRecoveryStore>(jobStore);
+    builder.Services.AddSingleton<IJobRunStore>(jobStore);
+    builder.Services.AddSingleton<IJobEventPageReader>(jobStore);
     builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
     builder.Services.AddSingleton<ISetupWorkGate>(setupWorkGate);
     builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);
@@ -468,6 +472,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<OrchestratorControlService>();
     builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
+    builder.Services.AddSingleton<IAdmissionPlanReader>(planReader);
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
     builder.Services.AddSingleton<IManifestReader>(manifestReader);
     builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
@@ -488,6 +493,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(destinationSpaceScheduler);
     builder.Services.AddSingleton(runtimeConfigurationStore);
+    builder.Services.AddSingleton<IRunTimingProvider>(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton<ISetupDataCleanupJournal>(new FileSetupDataCleanupJournal(submitFolder));
     builder.Services.AddSingleton(options);
@@ -495,6 +501,9 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(wizardWorkspace);
     builder.Services.AddSingleton<IEndpointManifestImporter>(manifestImporter);
     builder.Services.AddSingleton<EndpointDeepVerificationService>();
+    builder.Services.AddSingleton<IReviewArtifacts, FileReviewArtifacts>();
+    builder.Services.AddSingleton<IDesktopProcesses, DesktopProcesses>();
+    builder.Services.AddSingleton<ReviewLifetime>();
     builder.Services.AddSingleton<IReviewInventoryStore, FileReviewInventoryStore>();
     builder.Services.AddSingleton<RunPreparationDirector>();
     builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
@@ -507,6 +516,8 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(reconciliation);
+    builder.Services.AddSingleton(reconciliation.FileWaits);
+    builder.Services.AddSingleton(reconciliation.Observations);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
     builder.Services.AddSingleton<OrchestratorHostedService>();
@@ -811,7 +822,20 @@ public sealed class ServiceHostConfig
     public string? DestinationStagingRoot { get; init; }
     public Dictionary<string, string>? DestinationStagingRoots { get; init; }
     public PlanSafetyGuardOptions? PlanSafety { get; init; }
+    public int RecoveryHours { get; init; } = AutomaticRecovery.DefaultHours;
+    public WaitLimits Waits { get; init; } = WaitLimits.Defaults;
     public DestinationSpaceSchedulerOptions? DestinationSpace { get; init; }
+    public UserInterfaceOptions? UserInterface { get; init; }
+
+    // Keep service startup in step with the settings sections written by RuntimeConfigurationStore.
+    public RuntimeConfigurationDto RuntimeSettings() => new()
+    {
+        RecoveryHours = RecoveryHours,
+        Waits = Waits ?? WaitLimits.Defaults,
+        PlanSafety = PlanSafety ?? new(),
+        DestinationSpace = DestinationSpace ?? new(),
+        UserInterface = UserInterface ?? new()
+    };
 
     public static ServiceHostConfig? LoadIfExists(string path)
     {

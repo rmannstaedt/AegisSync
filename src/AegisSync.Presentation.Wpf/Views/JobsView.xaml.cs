@@ -575,44 +575,31 @@ public partial class JobsView : UserControl
 
     private async Task OpenSelectedDefinitionEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.LoadSelectedDefinitionForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Edit job definition");
+        if (DataContext is JobsListViewModel vm && await vm.OpenDefinitionDraftAsync(copy: false) is { } editor)
+            OpenDefinitionEditorWindow(vm, editor, "Edit job definition");
     }
 
     private async Task OpenSelectedDefinitionCopyEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.PrepareSelectedDefinitionCopyForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Copy job");
+        if (DataContext is JobsListViewModel vm && await vm.OpenDefinitionDraftAsync(copy: true) is { } editor)
+            OpenDefinitionEditorWindow(vm, editor, "Copy job");
     }
 
-    private async Task OpenNewDefinitionEditorAsync()
+    private Task OpenNewDefinitionEditorAsync()
     {
-        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
-            return;
-
-        if (!await vm.PrepareEmptyDefinitionForEditingAsync())
-            return;
-
-        OpenDefinitionEditorWindow(vm, editor, "Add job", selectSavedDefinition: true);
+        if (DataContext is JobsListViewModel vm)
+            OpenDefinitionEditorWindow(vm, vm.CreateDefinitionDraft(), "Add job", isNewDefinition: true);
+        return Task.CompletedTask;
     }
 
     private void OpenDefinitionEditorWindow(
         JobsListViewModel vm,
         ProfileEditorViewModel editor,
         string title,
-        bool selectSavedDefinition = false)
+        bool isNewDefinition = false)
     {
         var owner = Window.GetWindow(this);
+        var editorView = new JobDefinitionEditorView { DataContext = editor };
         var window = new Window
         {
             Title = title,
@@ -627,11 +614,14 @@ public partial class JobsView : UserControl
             WindowStartupLocation = owner is null
                 ? WindowStartupLocation.CenterScreen
                 : WindowStartupLocation.CenterOwner,
-            Content = new JobDefinitionEditorView { DataContext = editor }
+            Content = editorView
         };
+        if (isNewDefinition)
+            FocusManager.SetFocusedElement(window, editorView.JobNameTextBox);
+
         window.Closed += async (_, _) =>
         {
-            var savedName = selectSavedDefinition ? editor.ProfileName : null;
+            var savedName = isNewDefinition ? editor.ProfileName : null;
             try { await vm.RefreshAsync(); }
             catch
             {

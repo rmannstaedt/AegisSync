@@ -1,0 +1,9 @@
+{
+  "edition": "1.0-RC1",
+  "guides": [
+    "Installation-Guide",
+    "User-Manual-Getting-Started",
+    "User-Reference",
+    "Administrators-Guide"
+  ]
+}

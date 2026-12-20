@@ -8,7 +8,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
     private readonly OrchestratorIdentity _orchestratorId;
-    private readonly TimeSpan _pickupTimeout;
+    private readonly TimeSpan? _pickupTimeout;
+    private readonly IRunTimingProvider? _timing;
     private readonly TimeSpan _pollInterval;
     private readonly PreparationControlLedger? _preparationControl;
     private readonly EndpointPathNamespaces _endpointPaths;
@@ -24,14 +25,16 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         TimeSpan? pollInterval = null,
         PreparationControlLedger? preparationControl = null,
         EndpointPathNamespaces? endpointPaths = null,
-        EndpointSpoolAvailability? availability = null)
+        EndpointSpoolAvailability? availability = null,
+        IRunTimingProvider? timing = null)
     {
         _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
         _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
         _trustService = trustService ?? throw new ArgumentNullException(nameof(trustService));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
-        _pickupTimeout = pickupTimeout ?? TimeSpan.FromMinutes(5);
+        _pickupTimeout = pickupTimeout;
+        _timing = timing;
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
         _preparationControl = preparationControl;
         _availability = availability;
@@ -44,6 +47,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         CancellationToken cancellationToken = default)
     {
         request = request.Validate();
+        var waits = request.Publication?.Waits ?? _timing?.GetRunTiming().Waits ?? WaitLimits.Defaults;
 
         var root = _endpointJobRoots.GetRequired(request.EndpointId);
         _availability?.RequireAccess(root);
@@ -89,12 +93,14 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 TrackSyncRoot = preparationRoot.TrackSyncRoot,
                 ObserveRootOnly = preparationRoot.ObserveRootOnly,
                 HashSelectedPathsOnly = preparationRoot.HashSelectedPathsOnly,
-                RequestedAt = startedAt
+                RequestedAt = startedAt,
+                Waits = waits,
+                RecoveryHours = request.Publication?.RecoveryHours ?? AutomaticRecovery.DefaultHours
             };
 
             if (request.WizardTaskId is { } taskId)
                 _preparationControl?.Register(taskId, work.EndpointId, work.OperationId, cancellationToken);
-            await PublishAsync(root, work, cancellationToken);
+            await PublishAsync(root, work, request.Publication, cancellationToken);
             workItems.Add(new RootPreparationWork(preparationRoot, work, startedAt));
         }
 
@@ -209,6 +215,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private async Task PublishAsync(
         string endpointJobsRoot,
         EndpointWorkRequest request,
+        EndpointPublicationGuard? publication,
         CancellationToken cancellationToken)
     {
         _availability?.RequireAccess(endpointJobsRoot);
@@ -221,10 +228,41 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         if (EndpointWorkArtifactExists(endpointJobsRoot, request.OperationId))
             return;
 
+        publication?.RequireOpen();
         await _artifactStore.WriteRequestAsync(
             _trustService.Sign(request.Validate()),
             path,
             cancellationToken);
+    }
+
+    // Read the original signed time when the observation is resumed by a different
+    // worker. A poll cannot grant a new pickup window to an already published request.
+    private async Task<bool> PickupExpiredAsync(EndpointWorkRequest request, string incoming,
+        string root, bool execution, CancellationToken ct)
+    {
+        if (execution)
+        {
+            // The Orchestrator signs for both endpoints. Endpoint-side Validate
+            // deliberately accepts only the identity local to that endpoint.
+            var sent = await _artifactStore.ReadRequestAsync(incoming, ct);
+            if (sent.OperationId != request.OperationId || sent.EndpointId != request.EndpointId ||
+                sent.RunId != request.RunId || sent.OrchestratorId != request.OrchestratorId ||
+                sent.Authorization is null || _trustService.Sign(sent.Validate()).Authorization != sent.Authorization)
+                throw new InvalidDataException("Mismatched preparation request in the endpoint queue.");
+            var limit = _pickupTimeout ?? TimeSpan.FromMinutes(sent.Waits.PreparationPickupMinutes);
+            if (_clock.UtcNow - sent.RequestedAt < limit)
+                return false;
+        }
+        if (request.RunId is null)
+            return true;
+
+        // A live sibling is evidence of a busy queue. A stale claim or an unrelated
+        // launch cannot establish that the endpoint is still consuming this work.
+        var journal = await _artifactStore.ReadRunAsync(EndpointJobLayout.ActiveRun(root), ct);
+        var launch = request.OrchestratorId.Value + "/" + GroupedRunId.Launch(request.RunId);
+        return journal is not { Version: 1, Claims: not null } || journal.EndpointId != request.EndpointId.Value ||
+            !journal.Claims.Any(claim => claim.Launch == launch && !string.IsNullOrEmpty(claim.Signature) &&
+                claim.LastActive <= _clock.UtcNow && _clock.UtcNow - claim.LastActive < TimeSpan.FromMinutes(2));
     }
 
     private async Task<EndpointWorkResult> WaitForResultAsync(
@@ -250,7 +288,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         var incomingPath = Path.Combine(
             EndpointJobLayout.Incoming(endpointJobsRoot),
             EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
-        var pickupDeadline = DateTimeOffset.UtcNow + _pickupTimeout;
+        var pickupTimeout = _pickupTimeout ?? TimeSpan.FromMinutes(request.Waits.PreparationPickupMinutes);
+        var pickupDeadline = DateTimeOffset.UtcNow + pickupTimeout;
         var wasPickedUp = false;
         long lastProgressSequence = -1;
         long activityPosition = 0;
@@ -299,7 +338,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                             startedAt,
                             current.UpdatedAt,
                             BytesDiscovered: current.TotalBytesExpected,
-                            CurrentPath: current.CurrentPath);
+                            CurrentPath: current.CurrentPath, FileWait: current.FileWait);
                         progress?.Report(lastProgress);
                     }
                 }
@@ -321,9 +360,11 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         return published;
                     }
                 }
-                else if (!wasPickedUp && DateTimeOffset.UtcNow >= pickupDeadline)
+                else if (!wasPickedUp && (execution || DateTimeOffset.UtcNow >= pickupDeadline) &&
+                         await PickupExpiredAsync(request, incomingPath, endpointJobsRoot, execution, cancellationToken) &&
+                         File.Exists(incomingPath) && !File.Exists(workingPath))
                 {
-                    if (request.RunId is { } taskId)
+                    if (!execution && request.RunId is { } taskId)
                         _preparationControl?.RequestTargetCancellation(taskId, request.EndpointId, operationId);
 
                     return new EndpointWorkResult
@@ -333,7 +374,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         Status = EndpointOperationStatus.Failed,
                         CompletedAt = _clock.UtcNow,
                         FailureKind = EndpointFailureKind.EndpointUnavailable,
-                        Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {_pickupTimeout}."
+                        Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {pickupTimeout}."
                     };
                 }
             }
@@ -378,6 +419,18 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
 
         async Task<EndpointWorkResult?> ReadTerminalAsync()
         {
+            if (execution)
+            {
+                try
+                {
+                    return await EndpointCessationEvidence.ReadAsync(_artifactStore, endpointJobsRoot,
+                        operationId, request.EndpointId, cancellationToken);
+                }
+                catch (InvalidDataException ex)
+                {
+                    throw new EndpointWorkStillRunningException($"Cannot confirm root observation {operationId.Value}. {ex.Message}", ex);
+                }
+            }
             var result = await EndpointArtifactReader.ReadIfPresentAsync(
                 completedPath, _artifactStore.ReadResultAsync, cancellationToken)
                 ?? await EndpointArtifactReader.ReadIfPresentAsync(
@@ -513,7 +566,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                     if (previous.Status == EndpointOperationStatus.Succeeded)
                         return;
                     if (preserveCounters)
-                        progress = previous with { Status = progress.Status, UpdatedAt = progress.UpdatedAt, CurrentPath = null, Activities = null };
+                        progress = previous with { Status = progress.Status, UpdatedAt = progress.UpdatedAt, CurrentPath = null, Activities = null, FileWait = null };
                 }
                 _roots[progress.OperationId.Value] = progress;
                 if (progress.Activities is { Count: > 0 })
@@ -565,7 +618,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 updatedAt,
                 BytesDiscovered: bytesDiscovered,
                 CurrentPath: currentPath,
-                Activities: activities);
+                Activities: activities,
+                FileWait: EndpointFileWaits.Combine(roots.Select(root => root.FileWait)));
         }
     }
 }

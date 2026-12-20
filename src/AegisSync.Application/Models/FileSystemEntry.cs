@@ -7,7 +7,8 @@ public sealed record FileSystemEntry(
     long SizeBytes,
     DateTimeOffset LastModifiedUtc,
     string? Error = null,
-    bool IsDirectory = false)
+    bool IsDirectory = false,
+    bool Locked = false)
 {
     public bool IsError => !string.IsNullOrEmpty(Error);
 }

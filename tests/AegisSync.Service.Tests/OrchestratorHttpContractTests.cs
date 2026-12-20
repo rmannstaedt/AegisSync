@@ -85,6 +85,24 @@ public sealed class OrchestratorHttpContractTests
         Assert.Empty(await File.ReadAllTextAsync(Path.Combine(job.JobFolder, "action-events.jsonl")));
     }
 
+    // Inject receipt write failures after lookup, when the store creates its intent.
+    private sealed class ReceiptObstructionClock : IClock
+    {
+        public string? Obstruction { get; set; }
+        public DateTimeOffset UtcNow
+        {
+            get
+            {
+                if (Obstruction is { } path && Directory.Exists(Path.GetDirectoryName(path)))
+                {
+                    Obstruction = null;
+                    Directory.CreateDirectory(path);
+                }
+                return DateTimeOffset.UtcNow;
+            }
+        }
+    }
+
     [Theory]
     [InlineData("intent", 0)]
     [InlineData("second-plan", 1)]
@@ -92,7 +110,8 @@ public sealed class OrchestratorHttpContractTests
     [InlineData("commit", 2)]
     public async Task SubmitGroup_PublicationCanRetryWithoutExposingAPartialGroup(string fault, int stagedCount)
     {
-        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        var clock = new ReceiptObstructionClock();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(serviceClock: clock);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var request = await CreateGroupRequestAsync(host);
         var groupId = $"group-{request.RequestId:N}";
@@ -107,11 +126,15 @@ public sealed class OrchestratorHttpContractTests
             "commit" => Path.Combine(groupFolder, "group.json"),
             _ => throw new ArgumentOutOfRangeException(nameof(fault))
         };
-        Directory.CreateDirectory(obstruction);
+        if (fault is "commit" or "intent") clock.Obstruction = obstruction;
+        else Directory.CreateDirectory(obstruction);
 
         var failure = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(request));
 
+        Assert.Null(clock.Obstruction);
+        Assert.True(Directory.Exists(obstruction));
         Assert.Contains("submit-write-failed", failure.Message);
+        Assert.False(SubmissionRejection.Confirmed(failure, new(request.RequestId, true)));
         Assert.Empty(await client.ListJobGroupsAsync());
         Assert.Empty(await queue.ListAcceptedRunIdsAsync());
         var staged = queue.ListPendingSubmitFiles();
@@ -135,7 +158,7 @@ public sealed class OrchestratorHttpContractTests
             await restartedQueue.ReadClaimAsync(claim.ProcessingPath, CancellationToken.None));
         Assert.Equal(accepted.RunId, recovered.Request.RunId);
         Assert.Null(await restartedQueue.TryFailUnreadableClaimAsync(accepted.SubmitFile, "Another worker saw an old listing."));
-        Assert.True(restartedQueue.TryRequeue(recovered, out var requeued));
+        var requeued = await restartedQueue.RequeueInterruptedAsync(recovered, TestContext.Current.CancellationToken);
         Assert.Equal(accepted.SubmitFile, requeued);
         Assert.Equal(2, restartedQueue.ListPendingSubmitFiles().Count);
     }
@@ -162,6 +185,7 @@ public sealed class OrchestratorHttpContractTests
         var changed = request with { Plans = [request.Plans[0] with { FolderPairId = "changed" }, request.Plans[1]] };
         var conflict = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(changed));
         Assert.Contains("request-content-changed", conflict.Message);
+        Assert.False(SubmissionRejection.Confirmed(conflict, new(request.RequestId, true)));
         Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Single(await client.ListJobGroupsAsync());
     }
@@ -278,7 +302,7 @@ public sealed class OrchestratorHttpContractTests
         var clock = new SystemClock();
         var service = new JobAdmissionService(reader, new SuspiciousBatchPlanSafetyGuard(),
             new DestinationSpaceScheduler(new SystemFileSystem()), new FileSystemJobGroupStore(temp.Root, clock),
-            new FileSubmitQueue(submitFolder), gate);
+            new FileSubmitQueue(submitFolder), gate, new FileSystemJobStore(temp.Root, clock));
         var submission = service.SubmitAsync(
             new SubmitDto("approved.plan.json", PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), deadline.Token);
 
@@ -299,12 +323,12 @@ public sealed class OrchestratorHttpContractTests
     }
 
     // Keeps a prepared plan read in progress while the test uses the real setup gate.
-    private sealed class WaitingPlanReader(SyncPlan plan) : ISyncPlanReader
+    private sealed class WaitingPlanReader(SyncPlan plan) : IAdmissionPlanReader
     {
         public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource AllowRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        public async Task<SyncPlan> ReadForAdmissionAsync(string sourcePath, CancellationToken cancellationToken = default)
         {
             Reading.TrySetResult();
             await AllowRead.Task.WaitAsync(cancellationToken);
@@ -332,9 +356,11 @@ public sealed class OrchestratorHttpContractTests
         var outcomes = await Task.WhenAll(
             Processor(firstStore).ProcessAsync(first), Processor(secondStore).ProcessAsync(second));
         var admitted = Assert.Single(outcomes, outcome => outcome.IsDeferred);
-        var rejected = Assert.Single(outcomes, outcome => !outcome.Succeeded);
+        var rejected = Assert.Single(outcomes, outcome => outcome.TerminalStatus == JobStatus.Failed);
+        Assert.Equal(SubmissionClaimDisposition.Release, rejected.Disposition);
         var warning = competeForCapacity ? "insufficient unreserved space" : "conflicting path reservation";
-        Assert.Contains(warning, rejected.Message);
+        Assert.True(rejected.Message?.Contains(warning, StringComparison.Ordinal) == true,
+            $"Expected '{warning}'. Admission returned '{rejected.Message}'.");
         Assert.Equal(1, executor.DispatchCount);
 
         var reopenedStore = new FileSystemJobStore(host.JobsRoot, clock);
@@ -349,9 +375,10 @@ public sealed class OrchestratorHttpContractTests
                    FileMode.Open, FileAccess.Read, FileShare.None))
         {
             var blocked = await Processor(reopenedStore).ProcessAsync(conflicting);
-            Assert.False(blocked.Succeeded);
+            Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, blocked.Disposition);
             Assert.Equal(1, executor.DispatchCount);
-            Assert.Empty(await reopenedStore.ListNonTerminalJobsAsync());
+            Assert.Equal(Path.Combine(host.JobsRoot, admitted.RunId, "job.json"), blocked.WaitingForFile);
+            await Assert.ThrowsAsync<FileBusyException>(() => reopenedStore.ReservationProbe.InspectActiveJobsAsync(TestContext.Current.CancellationToken));
         }
         var metadataPath = Path.Combine(host.JobsRoot, admitted.RunId, "job.json");
         var original = await File.ReadAllTextAsync(metadataPath);
@@ -363,7 +390,7 @@ public sealed class OrchestratorHttpContractTests
             {
                 await File.WriteAllTextAsync(metadataPath, invalid);
                 var blocked = await Processor(reopenedStore).ProcessAsync(conflicting);
-                Assert.False(blocked.Succeeded);
+                Assert.Equal(SubmissionClaimDisposition.ArchiveRejected, blocked.Disposition);
                 Assert.Equal(1, executor.DispatchCount);
             }
         }
@@ -372,11 +399,15 @@ public sealed class OrchestratorHttpContractTests
             await File.WriteAllTextAsync(metadataPath, original);
         }
         var afterRestart = await Processor(reopenedStore).ProcessAsync(conflicting);
-        Assert.False(afterRestart.Succeeded);
+        Assert.Equal(JobStatus.Failed, afterRestart.TerminalStatus);
+        Assert.Equal(SubmissionClaimDisposition.Release, afterRestart.Disposition);
         Assert.Contains(warning, afterRestart.Message);
 
         var independent = await CreateRequestAsync("independent", "d", "e");
-        Assert.True((await Processor(reopenedStore).ProcessAsync(independent)).IsDeferred);
+        var busy = await Processor(reopenedStore).ProcessAsync(independent);
+        Assert.Equal(JobStatus.Failed, busy.TerminalStatus);
+        Assert.Equal(SubmissionClaimDisposition.Release, busy.Disposition);
+        Assert.Contains("active job", busy.Message);
 
         var settled = await reopenedStore.LoadJobAsync(admitted.RunId);
         var sampled = clock.UtcNow;
@@ -389,7 +420,7 @@ public sealed class OrchestratorHttpContractTests
                 ? await CreateRequestAsync("released", "b", "c")
                 : await CreateRequestAsync("released", "a", "b");
         Assert.True((await Processor(reopenedStore).ProcessAsync(released)).IsDeferred);
-        Assert.Equal(3, executor.DispatchCount);
+        Assert.Equal(2, executor.DispatchCount);
 
         OrchestratorPlanSubmissionService Processor(IJobStore store) => new(
             store, new JsonSyncPlanReader(), executor, new ReportBuilder(clock),
@@ -412,10 +443,12 @@ public sealed class OrchestratorHttpContractTests
     // Supplies deferred reservation test executor state for orchestrator HTTP contract.
     private sealed class DeferredReservationTestExecutor : IStagedPlanExecutor
     {
+        public bool NeedsCopyBatchDelivery(string runId) => false;
+
         public int DispatchCount => _dispatched;
         private int _dispatched;
 
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, EndpointExecutionDispatchPreconditions proof, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref _dispatched);
             throw new EndpointWorkStillRunningException("Endpoint work remains active.");
@@ -610,8 +643,26 @@ public sealed class OrchestratorHttpContractTests
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(request));
 
         Assert.Contains("plan-revision-changed", error.Message);
+        Assert.True(SubmissionRejection.Confirmed(error, new(request.RequestId, false)));
+        Assert.False(SubmissionRejection.Confirmed(error, new(request.RequestId, true)));
         Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.submit.json"));
         Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.approved-plan.json"));
+    }
+
+    [Fact]
+    public async Task SubmitGroup_StaleReviewRejectsTheWholeRequest()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var request = await CreateGroupRequestAsync(host);
+        var stale = request with { Plans = [request.Plans[0], request.Plans[1] with { PlanRevision = "stale" }] };
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(stale));
+        Assert.Contains("plan-revision-changed", error.Message);
+        Assert.True(SubmissionRejection.Confirmed(error, new(request.RequestId, true)));
+        Assert.Empty(await client.ListJobGroupsAsync());
+        Assert.Empty(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+        var corrected = await client.SubmitGroupAsync(request with { RequestId = Guid.NewGuid() });
+        Assert.Equal(2, corrected.Children.Count);
     }
 
     [Fact]
@@ -661,6 +712,14 @@ public sealed class OrchestratorHttpContractTests
         var first = admissions[0];
         Assert.Equal(first, admissions[1]);
         File.Delete(path);
+        var id = new SubmissionIdentity(request.RequestId, false);
+        var receipt = Path.Combine(host.JobsRoot, "_groups", id.AdmissionId, "group.json");
+        File.Move(receipt, receipt + ".held");
+        Directory.CreateDirectory(receipt);
+        var unknown = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(request));
+        Assert.False(SubmissionRejection.Confirmed(unknown, id));
+        Directory.Delete(receipt);
+        File.Move(receipt + ".held", receipt);
         var retry = await client.SubmitAsync(request);
 
         Assert.Equal(first, retry);
@@ -669,6 +728,50 @@ public sealed class OrchestratorHttpContractTests
             client.SubmitAsync(request with { JobName = "changed intent" }));
         Assert.Contains("request-content-changed", rejected.Message);
         Assert.Single(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+    }
+
+    [Fact]
+    public async Task Submit_OverlappingIdenticalRequestsShareTheFirstRefusal()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var plan = CopyPlan("single", "file.bin", 16);
+        var reader = new OneTimeRefusal(plan);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(admissionPlans: reader);
+        var path = Path.Combine(host.ScratchFolder, "reviewed.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+        var first = host.Admission.SubmitAsync(request, limit.Token);
+        await reader.Reading.Task.WaitAsync(limit.Token);
+        var second = host.Admission.SubmitAsync(request, limit.Token);
+        using var cancel = new CancellationTokenSource();
+        var cancelled = host.Admission.SubmitAsync(request, cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        reader.Release.SetResult();
+        var refusal = await Assert.ThrowsAsync<JobAdmissionException>(() => first);
+        Assert.Equal(new SubmissionIdentity(request.RequestId, false).AdmissionId, refusal.RejectedAdmission);
+        var repeated = await Assert.ThrowsAsync<JobAdmissionException>(() => second);
+        Assert.Equal(refusal.RejectedAdmission, repeated.RejectedAdmission);
+        Assert.Equal(1, reader.Attempts);
+        Assert.Empty(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+        var corrected = await host.Admission.SubmitAsync(request with { RequestId = Guid.NewGuid() }, limit.Token);
+        Assert.Equal(corrected.SubmitFile, Assert.Single(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles()));
+    }
+
+    // Only the first admission attempt encounters the temporary pre-commit refusal.
+    private sealed class OneTimeRefusal(SyncPlan plan) : IAdmissionPlanReader
+    {
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Attempts;
+
+        public async Task<SyncPlan> ReadForAdmissionAsync(string sourcePath, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref Attempts) > 1) return plan;
+            Reading.SetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            throw new InvalidDataException("Review unavailable on the first attempt.");
+        }
     }
 
     [Fact]
@@ -692,6 +795,38 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task Configuration_PreservesSilenceAndUnrelatedSettingsAcrossRestart()
+    {
+        using var root = new TempDirectory();
+        var path = Path.Combine(root.Root, "service.json");
+        await File.WriteAllTextAsync(path, """{"role":"orchestrator","operatorGroup":"existing"}""");
+        RuntimeConfigurationDto saved;
+        await using (var first = await OrchestratorHttpHostFixture.StartAsync(retainedState: root))
+        {
+            using var client = new HttpOrchestratorControlClient(first.BaseAddress);
+            var initial = await client.GetConfigurationAsync();
+            Assert.True(initial.UserInterface.PlayCompletionSounds);
+            saved = await client.UpdateConfigurationAsync(initial with
+            {
+                UserInterface = new() { PlayCompletionSounds = false },
+                PlanSafety = initial.PlanSafety with { MinimumActionCountForNewExtensionWave = 101 },
+                Waits = initial.Waits with { FileLockMinutes = 11 },
+                RecoveryHours = 38,
+                DestinationSpace = initial.DestinationSpace with { MinimumFreeBytes = 8388608 }
+            });
+            Assert.False(saved.UserInterface.PlayCompletionSounds);
+        }
+        Assert.Equal("existing", global::ServiceHostConfig.LoadIfExists(path)!.OperatorGroup);
+        await using var reopened = await OrchestratorHttpHostFixture.StartAsync(retainedState: root);
+        using var returning = new HttpOrchestratorControlClient(reopened.BaseAddress);
+        var loaded = await returning.GetConfigurationAsync();
+        Assert.False(loaded.UserInterface.PlayCompletionSounds);
+        Assert.NotEqual(saved.Revision, loaded.Revision);
+        Assert.Equal(saved with { Revision = loaded.Revision }, loaded);
+        Assert.Equal(loaded, (await returning.GetHealthAsync()).Configuration);
+    }
+
+    [Fact]
     public async Task Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -699,9 +834,11 @@ public sealed class OrchestratorHttpContractTests
 
         var configuration = await client.GetConfigurationAsync();
         Assert.Equal(50, configuration.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(24, configuration.RecoveryHours);
 
         var updated = await client.UpdateConfigurationAsync(configuration with
         {
+            RecoveryHours = 36,
             PlanSafety = configuration.PlanSafety with
             {
                 MinimumActionCountForNewExtensionWave = 100
@@ -717,15 +854,30 @@ public sealed class OrchestratorHttpContractTests
         var persisted = await client.GetConfigurationAsync();
         Assert.Equal(updated.Revision, persisted.Revision);
         Assert.Equal(100, persisted.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(36, persisted.RecoveryHours);
+        Assert.Contains("\"recoveryHours\": 36", File.ReadAllText(host.ServiceConfigPath));
+        Assert.Equal(36, global::ServiceHostConfig.LoadIfExists(host.ServiceConfigPath)!.RecoveryHours);
         Assert.True(persisted.UserInterface.PlayCompletionSounds);
 
         var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
         await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
 
+        var original = await new JsonSyncPlanReader().ReadAsync(planPath);
+        var findings = new SuspiciousBatchPlanSafetyGuard().Assess(original);
+        Assert.True(findings.IsBlocked);
+        var reviewed = new SubmitDto(planPath, true, PlanRevision: PlanRevision.Compute(original),
+            SafetyAssessmentRevision: PlanRevision.ComputeSafetyAssessment(findings), RequestId: Guid.NewGuid());
+        var changed = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(reviewed));
+        Assert.True(SubmissionRejection.Confirmed(changed, new(reviewed.RequestId, false)));
+        Assert.Contains("safety-assessment-changed", changed.Message);
+        Assert.Empty(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+
         var result = await client.SubmitReviewedAsync(new SubmitDto(
             PlanPath: planPath));
 
         Assert.True(File.Exists(result.SubmitFile));
+        await client.UpdateConfigurationAsync(persisted with { RecoveryHours = 0 });
+        Assert.Equal(36, (await SubmitProtocol.TryReadAsync(result.SubmitFile))!.RecoveryHours);
     }
 
     [Fact]

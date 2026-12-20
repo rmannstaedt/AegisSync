@@ -27,7 +27,6 @@ public sealed class HmacEndpointWorkTrustService : IEndpointWorkTrustService
         _key = ParseSecret(sharedSecret);
     }
 
-    public bool RequiresAuthorization => true;
 
     public EndpointWorkRequest Sign(EndpointWorkRequest request)
     {

@@ -10,4 +10,10 @@ public sealed record ScanRequest(
     IReadOnlyList<string>? HashRelativePaths = null,
     bool IncludeDirectories = false,
     ObservedSyncRoot? ObservedRoot = null,
-    bool RootObservationOnly = false);
+    bool RootObservationOnly = false)
+{
+    internal WaitLimits Waits { get; init; } = WaitLimits.Defaults;
+    internal Func<TimeSpan, Task>? YieldLane { get; init; }
+    internal Action? BeforeLockRetry { get; init; }
+    internal IScanLockJournal? LockJournal { get; init; }
+}

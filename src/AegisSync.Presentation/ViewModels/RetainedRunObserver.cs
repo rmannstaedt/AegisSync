@@ -13,7 +13,7 @@ internal sealed record RetainedRunSnapshot(
 
 // A submitted run's observation lifetime is independent of the draft that prepared it.
 internal sealed class RetainedRunObserver(
-    IOrchestratorControlClient client, string runId, bool isGroup, IReadOnlyList<RetainedReviewLiveChild> children) : IDisposable
+    IRunObservationClient client, string runId, bool isGroup, IReadOnlyList<RetainedReviewLiveChild> children) : IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<string, long> _positions = new(StringComparer.Ordinal);

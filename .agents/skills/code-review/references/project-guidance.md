@@ -7,6 +7,12 @@ Apply this companion when the repository being reviewed has `AegisSync.slnx` at 
 
 If the repository is not AegisSync, ignore this file and use the generic code-review workflow.
 
+## Automated engineering acceptance
+
+For the independent gate review, inspect the proposed diff and its consumers. Identify concrete regressions and coverage gaps. Return the required structured verdict without editing or invoking another gate.
+Follow [the mandatory acceptance rules](../../../standards/automated-review.md). The implementing agent owns
+corrections and re-verification. Only unresolved material design decisions go to the owner.
+
 ## Read Routing
 
 For code reviews, start with:

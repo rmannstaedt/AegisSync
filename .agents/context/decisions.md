@@ -198,8 +198,7 @@ Implications:
 For named jobs on the desktop, `Run` selects Fast and `Run with deep verify` selects Checksum for
 all enabled pairs. Refresh retains the selection. Neither button changes the saved definition.
 
-One-way Fast uses size and modification time to select copies. Both modes also hash files proposed
-for mirror removal to identify the reviewed content before deletion. One-way Checksum hashes
+One-way and two-way Fast use size and modification time to select copies. One-way and two-way Checksum hash
 same-size counterpart files where the hash can affect whether the generated plan contains a copy or
 no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
 hashed during preparation merely to prove that they differ.
@@ -216,12 +215,10 @@ Implications:
   modified timestamp differs.
 - Run with deep verify uses the same normal plan-review path with checksum compare temporarily
   applied to every enabled folder pair.
-- Two-way Checksum records the full inventory with hashes. Two-way Fast classifies from metadata
-  and hashes differing files whose reviewed actions may write or remove data.
-- Review omits counterparts with matching sizes and comparable content hashes regardless of
-  modification times. Fast Review uses SHA-256 evidence when both current versions have it.
-  New two-way Review snapshots use version 7 UUIDs within the existing format so older
-  version 4 snapshots can replay the previous comparison exactly.
+- Fast preserves timestamp differences even if transfer hashes are available. When a file is absent
+  or sizes differ, both modes compare survivors with their recorded size and time.
+- Deep Review omits counterparts with matching sizes and comparable content hashes regardless of
+  modification times. See [ADR-027](#adr-027---keep-fast-review-independent-of-transfer-verification).
 
 ## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
 
@@ -385,6 +382,105 @@ On 16 December 2026 the owner chose to remove the final full scan for both Fast 
 A run verifies the approved operations. Unrelated edits during Review or a transfer belong to
 the next comparison. Preserve the selection start time and per-file metadata through publication.
 Only apply finalized changes backed by the execution journal, including matching SHA-256 evidence
-for copies and file removals. Check both root identities without enumerating their contents.
+for copies and recorded holding paths for removals. Check both root identities without enumerating their contents.
 Retain the prior generation if evidence is missing or the run fails or is cancelled.
 See [two-way settlement](../../docs/AegisSync-ResumeRecoveryDesign.md#two-way-settlement-and-recovery).
+
+## ADR-026 - Approve file removals by path and metadata
+
+On 17 December 2026 the owner chose the same deletion policy for Fast and Deep in either direction.
+An approved removal applies to the path with its reviewed size and timestamp. A replacement with
+identical metadata can be removed. Retain the source absence check, identity checks, verified move,
+holding journal, recovery and safety gates. Bind this choice to new plans and signed endpoint items.
+Older approvals retain their content checks. See [SR-FILE-006](../../docs/AegisSync-SafetyRequirements.md#sr-file-006---destructive-operations-are-explicit).
+
+## ADR-027 - Keep Fast Review independent of transfer verification
+
+On 17 December 2026 the owner confirmed that Fast uses only relative path, size and
+modification time. This applies to one-way and two-way preparation, Refresh, history and
+direction overrides. Direction edits use captured inventories without contacting endpoints.
+Only Deep compares content during Review preparation. A previous transfer's digest cannot
+hide a Fast difference or turn equal metadata into a difference.
+
+Fast verifies the transferred bytes by hashing during staging and independently checking the
+closed staged payload on the receiver. An overwrite checks the old target's reviewed metadata
+and filesystem identity at replacement. Fast does no preliminary read of its contents.
+Edits preserving both size and timestamp can escape Fast detection. For two-way overwrites
+the signed request explicitly authorizes this target check. Deep retains any required
+reviewed target hash. Saved reviews record comparison rules explicitly. Older approvals
+replay their original UUID v4 or v7 rules until Refresh creates a new review.
+
+## ADR-028 - Endpoints own file lock expiry
+
+Ruben chose independent waits per endpoint batch. Defer only dependent operations and
+report observed paths and possible local file users. Allow ten minutes per file and
+continue retries during other work. Expire unresolved waits as soon as both conditions
+hold. No component may reopen an expired file for that action, even to check whether
+it has become accessible. A new sync requires its own approval and identity.
+
+Persist the original observation. The Orchestrator observes and reconciles results.
+An expired scan blocks the affected comparison. Transfer checksums, signed requests,
+reviewed preconditions, restricted paths and durable commit evidence remain mandatory.
+Internal job records have a separate two-minute contention budget with about 50 ms
+between attempts. Always protect reservations when a journal cannot be read.
+
+## ADR-029 - Automate engineering acceptance
+
+The owner chose automatic compiler checks, an independent read-only Codex review and
+an optional local hook for the proposed index. Missing or incomplete review blocks
+acceptance. The implementing agent resolves findings and repeats the checks. The
+owner decides material design changes and has no routine reviewer role.
+Windows CI repeats build and test checks without a reviewer credential.
+See [automated review](../standards/automated-review.md). Metrics prompt inspection.
+They do not authorize a boundary violation or justify automatic decomposition.
+
+On 2026-12-18 Ruben selected focused review of each fix and the behavior it affects.
+Recheck corrections including added files. Review the entire solution at the end of the list.
+Ordinary test additions in isolation need deterministic checks only. Independently review
+changed tests for lost coverage and always review test infrastructure. Use focused local
+stage checks with full fallback, complete integration at Stage 14 and full Windows CI.
+Every acceptance needs fresh evidence.
+
+On 2026-12-19 Ruben requested focused checks by default for local incremental updates.
+The gate selects affected suites and checks version-only edits in the compiled hosts.
+Core sync changes, shared configuration, gate changes, unknown scope, final integration
+and CI still require the full suite. See the [selection rules](../standards/automated-review.md#local-test-selection).
+
+On 2026-12-20 Ruben separated saving a revision from engineering acceptance. Git and
+Visual Studio commits run no AegisSync checks by default. Codex verifies its own work
+and may opt in for a single authorized commit. Installer and illustrated guide changes
+use focused checks. Windows CI retains full coverage on push and pull request.
+
+On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
+diff. Keep the clean export matched to the build. Include unchanged files and dependencies
+in the reviewer's reach. Keep the initial instructions independent of the change size.
+On Windows explicitly select native isolation for the reviewer process only. An unavailable
+sandbox remains an acceptance blocker.
+
+## ADR-030 - Keep one active job and limit automatic recovery
+
+Ruben chose one active job per Orchestrator and one per endpoint, including disjoint jobs.
+Pairs and independent files within one launch can continue concurrently. A dropped connection,
+failed status read or completed action cannot establish that all writers have stopped.
+Keep the reservation until each potential writer is accounted for.
+
+Settings → Configuration sets whole hours per interruption for newly approved jobs.
+Default to 24 for new installations and legacy work. Zero disables automatic recovery.
+Exclude deliberate pauses. After genuine progress each later interruption gets a fresh window.
+Each endpoint applies the deadline independently. After a crash use the last reliable
+checkpoint. Without reliable evidence, prevent automatic execution. A retry or restart
+cannot renew the deadline. Closing the desktop after approval leaves the services running.
+Uninterrupted work and completed results have no age limit. ADR-028 continues to apply
+to each lock. Expired work can be reconciled from records only.
+
+Ruben confirmed that an endpoint with queued or working requests is still outstanding,
+even after a crash. Show elapsed wait after a quiet interval. Once all writers are confirmed
+stopped, missing or contradictory transfer evidence immediately means `Finished (unverified)`.
+Never wait through another recovery interval, retry files or advance a two-way baseline
+to resolve that outcome.
+
+An unsubmitted Review belongs to its desktop session. If the owner exits or crashes,
+discard that Review and require fresh preparation. Confirm abandonment and cessation
+before cleanup. Preserve a committed submission across desktop loss.
+See the [remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#recorded-decisions)
+for implementation status and the distinction between unverified and successful work.

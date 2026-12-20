@@ -4,16 +4,17 @@ namespace AegisSync.Application;
 public interface IWizardTaskStore
 {
     WizardTaskDto? Read(string taskId);
-    IReadOnlyList<WizardTaskDto> List();
-    IReadOnlyList<WizardTaskState> ListForMaintenance(CancellationToken ct) =>
-        List().Select(task => new WizardTaskState(task.TaskId, task.Status)).ToArray();
+    // An incomplete result can never authorize a new start, recovery or deletion.
+    // Throw on busy, missing, malformed or mismatched records and honor cancellation.
+    IReadOnlyList<WizardTaskDto> Inspect(CancellationToken ct);
+    IReadOnlyList<WizardTaskState> ListForMaintenance(CancellationToken ct);
     void Save(WizardTaskDto task);
     bool Delete(string taskId);
     int DeleteAll();
 }
 
 // Maintenance does not need the potentially large plans, activity or verification results.
-public sealed record WizardTaskState(string TaskId, string Status);
+public sealed record WizardTaskState(string TaskId, string Status, string? Kind = null, ReviewLease? Review = null);
 
 // Exposes active wizard task identities to the setup work gate.
 public interface IWizardTaskActivity

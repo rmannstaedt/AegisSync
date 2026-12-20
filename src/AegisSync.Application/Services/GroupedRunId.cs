@@ -8,6 +8,10 @@ public static class GroupedRunId
 {
     private const string Separator = "-pair-";
 
+    // Only canonical child IDs from a single committed launch share the job slot.
+    public static string Launch(string runId) =>
+        TryParse(runId, out var groupId, out _) ? groupId : runId;
+
     public static string Create(Guid requestId, int index)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);

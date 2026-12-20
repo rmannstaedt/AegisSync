@@ -85,7 +85,9 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
 The Orchestrator derives preparation hash estimates from the metadata manifests it already
 imported. Endpoints enumerate again on ordinary hash passes to produce complete inventories
 and preserve drift checks. The existing preparation operation family skips the separate
-estimate walk. Metadata and content progress use distinct measures. A terminal result's
+estimate walk. Other endpoint scans with lock journals count selected metadata during
+the protected traversal. No progress estimate can inspect a file before replaying its
+deadline or continue after expiry. Metadata and content progress use distinct measures. A terminal result's
 inventory totals corroborate its manifest, and successful SHA-256 entries in that validated
 manifest supply the final content count and bytes. Progress files can provide live observations
 while import is pending.
@@ -117,6 +119,22 @@ gates.
 
 ## Layering
 
+The HTTP client implements separate desktop roles on the same connection settings and
+desktop identity. Status, settings, definitions, Review, run observation and downloads
+request the operations they use. A journal position is an opaque byte offset for one run.
+Resume at the returned position. Discard accumulated events on a reset and read again
+from zero. A missing or truncated journal cannot authorize any file operation.
+The HTTP event page rejects negative positions and limits outside 1–256 with HTTP 400.
+The storage reader resets a negative position if called directly. A stale nonnegative
+position can reach the reader through HTTP and the response carries the reset flag.
+
+The job adapter supplies distinct contracts for display, complete inspection, admission,
+recovery and publication. Endpoint item evidence and the two mutation intent stores
+are mandatory. An unreadable record is an error. Disposable progress and destination
+cursors may be reconstructed from authoritative evidence. The staged executor and its
+resume wrapper both require dispatch evidence and a client capable of paired copy
+delivery and Mirror observation.
+
 ```text
 Domain has no inward dependencies.
 Application -> Domain.
@@ -143,12 +161,69 @@ record. The worker verifies the snapshot and any approved suspicious-batch findi
 signing work. For one-way execution the job's dispatch proof records the authoritative side.
 For two-way execution it records the endpoint for each approved operation.
 An attended Review override on a one-way pair uses this per-operation routing too. Preparation
-retains both imported inventories with the ordinary plan revision. A direction edit reuses them,
-requests only missing checksums for the revised plan, and binds the saved one-way defaults to
-the comparison snapshot. The endpoints hash the requested paths under the observed roots,
-and the Orchestrator checks their metadata against the retained inventory before revising Review.
+retains both imported inventories with the ordinary plan revision. The wizard engine checks
+the pair, roots, direction and mode before rebuilding the plan from these inventories.
+It binds the one-way defaults to the comparison snapshot without scheduling endpoint work.
+Deep requires complete comparison evidence for same-size pairs. If that evidence is missing,
+the operator must refresh the comparison.
 Admission validates the saved pair, reserves both roots and proves the receiver for each approved
 effect. The saved definition continues to supply defaults on future runs.
+
+Review checks the identity of each prior run against its stored plan. Different job
+or pair identifiers cannot prove that the files are separate. A write from another
+job can invalidate a prior copy, but it can never supply copy evidence for this pair.
+Check the approved actions against both reviewed trees and retain only the paths
+that could affect the current differences. Release historical action lists as the
+index is read. If job metadata loses its publication references,
+check for the surviving report, current state and action journal independently.
+An invalid required folder path leaves the scope unknown.
+Matching inventories need no one-way history lookup. Row edits use the captured
+comparison. At submission and again before dispatch, recheck prior copies and incomplete
+history against the same captured inventories. A change to this evidence requires Refresh,
+even if the pair has no two-way baseline. These checks read job artifacts without scanning
+or hashing the user's files again.
+For one-way runs the Orchestrator retains the existing completion evidence in
+`job.json` as `settlementEvidence`. Review checks the approved action list and
+reconstructs the completion decision from the published report. This binds the
+observed roots, action times and transfer proofs to the original publication.
+Only when the field is absent or null does Review replay the older job's action
+journal. It reads the journal strictly, including the final line, and requires
+the same terminal projection. A mismatch leaves the affected paths unresolved.
+The plan and dispatch must predate or coincide with job creation. A positive copy
+requires finalization and publication within the recorded job interval. Compare
+overlapping runs that may affect the same paths together before attributing a file to its latest
+writer. If several could have written a file, Review requires an explicit choice.
+A two-way settlement can exclude earlier writes only after the Orchestrator confirms
+the generation, approved plan and published report. The completion evidence binds
+the publication time and terminal rows independently of the dates in `job.json`.
+Fresh Review, Refresh and approval use the same check. If the settlement cannot be
+verified, preserve it for diagnosis and require new choices for differences.
+A confirmed rejection before dispatch, corroborated by the failed report and no
+dispatch evidence, cannot supersede a copy. For a standalone plan or a different
+set of roots, resolve each approved receiver in the endpoint namespace. In two-way
+plans, check each direction separately. Use the same
+mapping revision, including mappings for individual subfolders. Different share names
+cannot establish physical separation. Exclusion requires a matching dispatch revision,
+comparable canonical volume evidence and separation from both reviewed folders.
+The approved receiver and physical reservation must agree on their relationship
+to the reviewed roots and the relative path from the current receiver.
+When the trees are nested, the same file can appear under different relative paths.
+A standalone report without a dispatch proof leaves the scope unknown. For saved pairs
+with identical endpoint IDs, configured roots and mapping revision, resolve each copy's
+complete receiver path before filtering by the names in Review. A nested mapping can
+redirect a copy to a different file under the same root. Preserve uncertainty for that
+path and do not grant copy evidence if either endpoint redirects the file. A mapping
+outside the tree leaves the scope unknown. Mirror removals and directory operations
+resolve only the root and append the approved relative path, just as at dispatch. Undated writes remain uncertain on affected paths.
+If the origins cannot be established, require choices on all differing paths.
+Missing dispatch entries leave the history uncertain. The Application
+checks the dispatch revision before using an action list to rule out an intervening write.
+If only the claimed identity differs, check the job and pair identifiers independently.
+The revision can still establish the affected paths for each possible owner.
+When job metadata is unavailable,
+only an existing Review can inspect the difference. Matching report rows may narrow
+uncertainty to the recorded actions. They cannot establish success or authorize Run.
+An unbounded gap requires an explicit choice for every remaining difference.
 
 Two-way plans use schema 3. Their revision binds the captured snapshot, expected generation,
 root observations, Review choices, and each approved action's source side. The same run ID
@@ -179,6 +254,15 @@ schema 3 for this workflow. Existing one-way plans and work continue to use sche
    job/action state from endpoint item state, source proof/result evidence, and terminal endpoint
    result evidence.
 10. Orchestrator writes job events and reports.
+
+Application owns the acceptance rule in `EndpointCompletionEvidence`. Infrastructure supplies
+the signed local dispatch, observed endpoint state, results and source proof. The Orchestrator
+uses the source spool mapping to find a handoff. The signed receiver-side locator belongs to
+the receiver's namespace. The source and receiver can legitimately have different views of
+the same stage and destination. The finalization event carries the accepted source digest,
+receiver operation, size and algorithm into the report's `transferProof` for settlement.
+An unverified run includes `unverifiedReason`, has no settled baseline and releases its
+reservation only after writer cessation is established.
 
 ## Staging and verification
 
@@ -227,7 +311,16 @@ The Orchestrator's Jobs root contains `_two-way`. Captured inventories are kept 
 The Orchestrator applies verified action results to these inventories and stages the next baseline
 under `settlements`. Root identity checks at completion read no file contents. The snapshot metadata
 preserves the Orchestrator's selection start time across hash passes, Review and publication.
-Per-file comparisons use the sizes, timestamps and available hashes in the inventory.
+New snapshots set `selectiveComparison` and record `comparisonRules` as `ModeSpecific`.
+Older reviews replay their original rules. Fast uses only path, size and modification time,
+including when Review switches direction or uses a verified copy from history. Deep compares
+content only for same-path, same-size pairs. Review edits operate on captured inventories.
+
+Overwrites check the current target's metadata and filesystem identity. For two-way Fast
+overwrites the signed destination item selects `matchDestinationByMetadata` and requires
+source proof. A same-size Deep two-way overwrite also checks its reviewed target digest.
+Fast hashes the source while staging. The receiver independently verifies the closed staged
+payload before replacement. Settlement retains the verified digest on both sides.
 Each snapshot contains `snapshot.json`
 and the `left.jsonl` and `right.jsonl` inventories. A stable job and folder-pair key selects the
 pair directory under `pairs`. Its `current.json` points to the immutable generation in `generations`.
@@ -249,6 +342,30 @@ Registration and removal are installation operations outside the sync workflow.
 
 Saved job edits and deletes carry the revision read by the operator. The Orchestrator checks
 that revision under the setup work gate and publishes a complete replacement profile atomically.
+A missing legacy schema version reads as version 1. The profile API validates the
+supported version before publishing any file. Unsupported versions return HTTP 400
+with `PROFILE_SCHEMA_UNSUPPORTED`. The repository checks the version on direct writes
+as well. The original bytes, revision and listing survive a rejected edit. A busy
+definition returns HTTP 503 with `file-busy` instead of disappearing from a listing.
+
+A successful `POST /jobs/submit` or `POST /job-groups/submit` returns the durable receipt.
+The client checks the request identity and every child in submission order. A pre-commit
+refusal returns HTTP 400 or 409 with `error`, `detail` and `rejectedAdmission` matching
+`single-{requestId:N}` or `group-{requestId:N}`. The server shares one result across matching attempts
+in flight and rechecks the durable receipt before issuing this refusal. A status code alone, a reused
+ID with changed content, a failed write or a malformed response cannot prove rejection.
+On either submission route a Review ownership refusal retains `job-not-ready`, `status`
+and `taskId`. It includes the rejected admission ID only after the receipt check.
+The owning desktop keeps its Review and can still submit the same request.
+After uncertainty the caller retries the same request. Admission checks existing receipts
+before reading temporary plans. The queue releases a durable terminal job even when its
+report records failure. Only requests that failed to become jobs go to failed submissions.
+
+For a delayed submission the local client can query
+`GET /jobs/submit/{requestId}/waiting` or `GET /job-groups/submit/{requestId}/waiting`.
+A boolean true means that the matching admission owner has retried a busy
+record in the last 30 seconds. This only renews a transport wait. Neither value
+establishes acceptance, rejection or authority to send a new request ID.
 A stale edit or delete returns a conflict. Endpoint control replies include the effective intent
 and its revision for each affected run.
 The Orchestrator assigns a durable definition identity on creation and keeps it across edits.
@@ -264,9 +381,11 @@ Orchestrator polls coalesced worker timestamps and settled counts separately. Ag
 read those snapshots and the committed queued-child totals. Row inspection uses bounded pages
 with byte-position cursors. Deferred row reconciliation reads the recent journal tail after
 building the active run's lookup. Final reconciliation uses the full durable evidence.
-If the progress checkpoint is absent or unreadable, status still returns lifecycle metadata.
-It queues one coalesced rebuild under the run writer lease with bounded journal pages. Group
-progress is unavailable until every contributing child has a valid checkpoint.
+If a progress checkpoint is absent, unreadable or inconsistent with a terminal outcome,
+status still returns lifecycle metadata and live wait or report-writing notices. It queues
+one coalesced rebuild under the run writer lease with bounded journal pages. Group totals
+are unavailable until every contributing child has a usable checkpoint. The published
+completion summary owns terminal counts for list, detail, group and retained Review.
 
 Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
 observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.
@@ -282,7 +401,10 @@ activity and a bounded issue preview. Manifests and full reports remain the veri
 
 ### Submit admission
 
-The Orchestrator admits grouped work as a unit. The client supplies a request ID and the reviewed
+The Orchestrator admits one active launch at a time, including queued work. A competing launch
+receives a `job-active` conflict, even on disjoint storage. A matching receipt retry returns the
+existing launch. Each endpoint also serializes distinct launches locally. Grouped work is
+admitted as a unit. The client supplies a request ID and the reviewed
 revisions for the ordered children. Before staging, the Orchestrator checks normalized approved
 copy targets against other pairs' source roots and rejects conflicting targets, including a file
 that would occupy another target's parent directory. Shared read-only sources and disjoint
@@ -304,14 +426,17 @@ endpoint roots.
 All Orchestrator submissions share the execution admission check, including separately submitted
 runs. For a run with approved destination writes, the Orchestrator publishes a durable job and dispatch proof
 under the setup work gate. The proof reserves the physical source and destination roots for the
-approved writes. A conflicting run becomes a failed job before it can dispatch endpoint work.
-Shared reads can proceed when the approved writes are disjoint and stay outside the other runs'
-source roots. The reservation survives pause, deferment, and restart and ends at a terminal state.
+approved writes. Dispatch rechecks ownership, capacity and path conflicts for every child.
+Within a launch, shared reads can proceed when the approved writes are disjoint and stay
+outside the other pairs' source roots. The reservation survives pause, deferment and restart.
+Release requires terminal evidence or acknowledged cessation for every possible writer.
 
 The Orchestrator records skipped actions as skipped. A saved one-way pair has an exclusive receiving
 tree for its approved writes. The Orchestrator runs the approved copies
 first, checks the mirror actions on the authoritative endpoint, and then signs and dispatches changes
-to the receiving endpoint. File removal uses destination-local checksum and identity verification. Mirror removal
+to the receiving endpoint. File removal checks destination size, timestamp and filesystem identity.
+The reviewed plan binds `metadataOnlyRemovals` and the signed delete item binds `metadataOnlyRemoval`.
+Absent flags retain the legacy checksum requirement. Deploy matching service builds. Mirror removal
 does not credit capacity to the copy batch.
 
 Admission also checks each write parent in the Orchestrator's filesystem view and rejects a
@@ -381,6 +506,8 @@ Endpoint recovery:
 - recovers a destination rename using the verified file identity recorded before the move;
 - recovers valid claimed work without counting process-down recovery as a row failure attempt;
 - skips rows already durably completed;
+- schedules locked rows locally, preserving the first observation across restart and
+  reporting expiry from stored evidence without further file access
 - retries real per-row processing failures up to three total attempts before marking the row failed;
 - revalidates trust and path policy before local I/O;
 - publishes terminal failure when work cannot safely resume.

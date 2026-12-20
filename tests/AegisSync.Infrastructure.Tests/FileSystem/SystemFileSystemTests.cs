@@ -37,6 +37,34 @@ public sealed class SystemFileSystemTests : IDisposable
     }
 
     [Fact]
+    public async Task RestrictedIdentityAndTransferRecordsExposeTheActualLockedPath()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var path = _dir.CreateFile("held.txt", "locked");
+        var policy = new WindowsEndpointPathPolicy([_dir.Root]);
+        var store = new JsonEndpointWorkArtifactStore();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(path, Assert.Throws<FileBusyException>(() => _fs.TryGetFileIdentity(path)).FilePath);
+            // Windows may allow read-attributes-only handles even under FileShare.None.
+            Assert.Equal(path, Assert.Throws<FileBusyException>(() => policy.OpenPayload(path, false, 4096)).FilePath);
+            var held = await Assert.ThrowsAsync<FileBusyException>(() => store.TryReadFinalizationIntentAsync(path, stop.Token));
+            Assert.True(held.TransferRecord);
+            Assert.Equal(path, held.FilePath);
+            Assert.True((await Assert.ThrowsAsync<FileBusyException>(() =>
+                store.TryReadSourceProofAsync(path, stop.Token))).TransferRecord);
+            var source = _dir.CreateFile("source.txt", "source");
+            Assert.Equal(path, (await Assert.ThrowsAsync<FileBusyException>(() =>
+                _fs.CopyWithHashAsync(source, path, stop.Token))).FilePath);
+        }
+        Assert.True(policy.IsAllowed(path));
+        Assert.False(policy.IsAllowed(Path.Combine(_dir.Root, "..", "unapproved")));
+        Assert.Equal("locked", await File.ReadAllTextAsync(path, stop.Token));
+    }
+
+    [Fact]
     public void Exists_TrueForRealFile()
     {
         var path = _dir.CreateFile("a.txt", "hello");

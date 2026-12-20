@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Ordinary commits, including Visual Studio checkpoints, do not request engineering acceptance.
+if [ "${AEGISSYNC_VERIFY_COMMIT:-}" != "1" ]; then
+    exit 0
+fi
+unset AEGISSYNC_VERIFY_COMMIT
+exec pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Commit

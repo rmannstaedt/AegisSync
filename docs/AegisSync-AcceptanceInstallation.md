@@ -13,22 +13,25 @@ the services. Run the desktop app under the authorized operator's Windows accoun
 2. On the other machine select **FIREBIRD endpoint** or **AEGIS endpoint**, matching the endpoint it hosts.
 3. Setup installs under `C:\Program Files\AegisSync Acceptance` on a default Windows installation.
    Compare `build-info.json` on both hosts. The build identifier should be identical.
-4. Open **Start → AegisSync Acceptance**. Check **Installation Guide**, **User Manual** and
-   **Administrator's Guide** on both machines. Every component selection includes the three
-   illustrated PDFs, even on an endpoint without the desktop app. A local PDF reader opens them.
+4. Open **Start → AegisSync Acceptance**. Check **Installation Guide**, **User Manual**,
+   **User Reference** and **Administrator's Guide** on both machines. Every component selection
+   includes all four illustrated PDFs, even on an endpoint without the desktop app. A local PDF reader opens them.
    The installed copies are in the `docs` folder next to the existing Markdown references.
 
 To check the installed PDFs against the kit's recorded SHA-256 values, run the following in
-PowerShell on each machine. Expect three matching files.
+PowerShell on each machine. The RC1 guide edition should list four matching files.
 
 ```powershell
 $root = Join-Path $env:ProgramFiles 'AegisSync Acceptance'
 $info = Get-Content -Raw -LiteralPath (Join-Path $root 'build-info.json') | ConvertFrom-Json
-foreach ($guide in 'Installation-Guide', 'User-Manual', 'Administrators-Guide') {
-    $file = "docs\AegisSync-$guide.pdf"
-    $actual = Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256 -ErrorAction Stop
-    if ($actual.Hash -ne $info.guideSha256.$file) { throw "Guide mismatch for $file" }
-    "Verified $file"
+$guides = @($info.guideSha256.PSObject.Properties)
+if ($info.guideEdition -ne '1.0-RC1' -or $guides.Count -ne 4) {
+    throw 'Expected the four RC1 guides in build-info.json.'
+}
+foreach ($guide in $guides) {
+    $actual = Get-FileHash -LiteralPath (Join-Path $root $guide.Name) -Algorithm SHA256 -ErrorAction Stop
+    if ($actual.Hash -ne $guide.Value) { throw "Guide mismatch for $($guide.Name)" }
+    "Verified $($guide.Name)"
 }
 ```
 
@@ -136,6 +139,8 @@ From the repository root on Windows with .NET 11 SDK and Inno Setup 6 installed:
 
 Each build creates a new directory under `artifacts\acceptance-installer` with the setup executable,
 its SHA-256 sidecar, build metadata, staged PDFs and the published payloads for inspection.
-The build takes the three reviewed PDFs from `output\pdf`. When publishing a new guide edition,
-update `$guideEdition` in the build script and the links in the README and solution. The installed
-filenames stay the same across upgrades. The build records the edition and hashes in `build-info.json`.
+The build takes the four reviewed PDFs listed in [the guide manifest](../installer/guides.json)
+from `output\pdf` and records their edition and SHA-256
+hashes in `build-info.json`. Setup keeps their versioned filenames together in `docs` so links between
+the PDFs resolve offline. The four Start menu shortcuts use the guide titles. On upgrade from the prior
+bundle Setup removes the three older, unversioned guide files from its `docs` folder.

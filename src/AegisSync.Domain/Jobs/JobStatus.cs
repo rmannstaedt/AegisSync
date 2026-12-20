@@ -15,12 +15,14 @@ public enum JobStatus
     Failed,
     // User cancelled the job via the control channel. Terminal — recovery does not re-run
     // cancelled jobs.
-    Cancelled
+    Cancelled,
+    // All writers have stopped but required completion evidence is missing or contradictory.
+    Unverified
 }
 
 // Identifies the lifecycle states after which the job no longer accepts execution controls.
 public static class JobStatuses
 {
     public static bool IsTerminal(JobStatus status) =>
-        status is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled;
+        status is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled or JobStatus.Unverified;
 }

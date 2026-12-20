@@ -7,8 +7,11 @@ using Microsoft.Win32.SafeHandles;
 namespace AegisSync.Infrastructure;
 
 // Implements streaming copy, Windows identity and durable filesystem operations for application workflows.
-public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem
+public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem, IFileLockInspector
 {
+    bool IFileLockInspector.IsFileLocked(Exception error) => FileContention.IsLock(error);
+    string? IFileLockInspector.DescribeFileUsers(string path) => WindowsFileUsers.Describe(path);
+
     private const int BufferSize = 1024 * 1024;
     private static readonly WindowsVolumeIdentityResolver WindowsVolumes = new();
 
@@ -20,10 +23,15 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
     {
         using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: true);
         var info = new FileInfo(absolutePath);
-        if (!info.Exists) return null;
-        return new FileMetadataSnapshot(
-            info.Length,
-            new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        // FileInfo.Exists hides access errors. Only a genuinely missing path is absent.
+        try
+        {
+            return new FileMetadataSnapshot(info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(absolutePath, ex); }
+        catch (IOException ex) when (IsStorageUnavailable(ex, absolutePath)) { throw new FileStorageUnavailableException(ex); }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     public FileObjectIdentity? TryGetFileIdentity(string absolutePath)
@@ -38,6 +46,8 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
             return ReadIdentity(handle);
         }
         catch (FileNotFoundException) { return null; }
+        catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(absolutePath, ex); }
+        catch (IOException ex) when (IsStorageUnavailable(ex, absolutePath)) { throw new FileStorageUnavailableException(ex); }
         catch (DirectoryNotFoundException) { return null; }
     }
 
@@ -142,7 +152,12 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
         try
         {
             if (source.IsInvalid)
-                throw WindowsIoError("Opening the verified file for rename failed", Marshal.GetLastWin32Error());
+            {
+                var error = Marshal.GetLastWin32Error();
+                if (error is 32 or 33)
+                    throw new FileBusyException(path, new Win32Exception(error));
+                throw WindowsIoError("Opening the verified file for rename failed", error);
+            }
             if (ReadIdentity(source) != expected || (File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0 ||
                 (metadata is not null && (RandomAccess.GetLength(source) != metadata.SizeBytes ||
                     File.GetLastWriteTimeUtc(source) != metadata.LastModifiedUtc.UtcDateTime)))
@@ -170,6 +185,8 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
         var error = Marshal.GetLastWin32Error();
         if (error == 17)
             throw new NotSupportedException("The staged payload and final destination are on different volumes.");
+        if (error is 32 or 33)
+            throw new FileBusyException(toPath, new Win32Exception(error));
         throw WindowsIoError("Renaming the verified stage failed", error);
     }
 
@@ -280,7 +297,7 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
         }
     }
 
-    private static bool IsStorageUnavailable(IOException error, string path)
+    internal static bool IsStorageUnavailable(IOException error, string path)
     {
         // A missing child path alone can mean a real source change. A missing volume/share can recover.
         if (error is DirectoryNotFoundException && Path.GetPathRoot(path) is { Length: > 0 } root &&
@@ -327,12 +344,20 @@ public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrict
             int read;
             while ((read = await source.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
             {
-                await dest.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                try { await dest.WriteAsync(buffer.AsMemory(0, read), cancellationToken); }
+                catch (IOException ex) when (FileContention.IsLock(ex))
+                {
+                    throw new FileBusyException(destinationStagingPath, ex);
+                }
                 incremental?.AppendData(buffer, 0, read);
                 totalWritten += read;
                 progress?.Report(new CopyProgress(totalWritten, beforeSize));
             }
-            await dest.FlushAsync(cancellationToken);
+            try { await dest.FlushAsync(cancellationToken); }
+            catch (IOException ex) when (FileContention.IsLock(ex))
+            {
+                throw new FileBusyException(destinationStagingPath, ex);
+            }
         }
 
         var afterInfo = new FileInfo(sourcePath);

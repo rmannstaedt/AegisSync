@@ -1,8 +1,42 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-17
+Updated: 2026-12-20
 
 ## Current state
+
+The [whole-solution remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
+is complete for local engineering acceptance. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
+Stage 2 closed H2 by requiring consistent transfer evidence on live and recovery paths.
+Stage 3 closed H3 by binding pending reports and baseline publication to the reviewed outcomes.
+Stage 4 addressed overlapping writers in `9eb3f3b0`. Verified settlement chronology in `1ba0f9b4`. Commit `7aec1200` closed the remaining H1 and H10 cases for expired recovery and historical copy evidence.
+Stage 5 closed M3, M4 and R1. Live waits and published terminal counts survive checkpoint loss.
+Stage 6 closed H4, M1 and M2. Endpoints distinguish file locks and blocked transfer records.
+Stage 7 closed H6, M8. Parked scans release capacity and transfer retries revisit pending rows.
+Stage 8 closed M9, M14. Admission rechecks busy definitions and writes reject unsupported schemas.
+Stage 9 closed H5, M13. Editor windows own independent revisions. Every listed pair participates in fresh preparation and Skip applies to the current Review.
+Stage 10 closed H7, H8, M6. Desktop ownership, conservative recovery and identity-checked cleanup now protect preparation and Review. A rejected Refresh preserves the visible draft.
+Stage 11 closed H9, M10, L1. Definite rejection unlocks editing. An uncertain reply retains the same request and a published report records the actual job outcome. The ownership refusal fix in `ed613c93` applies to single and grouped Review submissions.
+Stage 12 closed M5, M7. Sound settings are restored for both observers and incomplete scans return exit code 2.
+Stage 13 closed M11, M12, L2. Recovery and dispatch require evidence. Desktop components use narrower control contracts. The unpaired authorization substitute has been removed.
+The [completion log](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#completion-log)
+records direct read-only reviews and the per-interruption recovery setting. All 14 stages passed the local checks. Matched two-machine and installed-service acceptance remain pending. Ruben authorized the RC1 acceptance installer build. See [ADR-030](decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery).
+
+Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
+The architectural starting measurements are separate from the remediation evidence.
+
+Endpoints own lock waits for preparation, transfers and Mirror. Waits are scoped to one
+action in one batch. Never access a file for an expired action. A known job journal with
+temporarily unavailable metadata continues to protect reservations. See
+[ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry).
+
+Fast uses metadata only across preparation, direction changes, Refresh and history. The
+receiver verifies the staged payload for every copy and overwrite. See
+[ADR-027](decisions.md#adr-027---keep-fast-review-independent-of-transfer-verification).
+
+On 17 December the owner refined the comparison and removal rules after the scan plan.
+Deep hashes only same-size counterparts. New one-way and two-way removals verify path
+and metadata and retain identity and recovery checks. Transfers always require SHA-256.
+See [ADR-026](decisions.md#adr-026---approve-file-removals-by-path-and-metadata).
 
 On 17 December, `e532563d` captured the Jobs and Review changes, shared run folders, guides
 and regression tests. The standard Release suite passed 1,356 tests with 15 opt-in skips.
@@ -10,7 +44,7 @@ The [scan efficiency and progress accuracy plan](../implementation-plans/complet
 is complete. Each affected checksum pass uses one fewer recursive walk. The preparation summary
 shows confirmed hash counts and bytes. The standard Release suite passed 1,376 tests with 16 opt-in
 skips. The full suite passed 1,392 tests with desktop, performance and extended disk timing enabled.
-A fresh installer and attended two-host acceptance remain pending. See the [handoff](HANDOFF.md).
+Attended two-host acceptance remains pending. See the [handoff](HANDOFF.md).
 
 On 16 December the desktop Run buttons took over comparison selection for the whole job.
 Both modes now build two-way baselines from selection inventories and verified action results.
@@ -23,15 +57,17 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-The current application version is **0.98 beta** (`0.98.0-beta` package metadata).
+The current source version is **1.0 RC1** (`1.0.0-rc.1`).
 
-The [User Manual](../../docs/AegisSync-UserManual.md), [Installation Guide](../../docs/AegisSync-InstallationGuide.md)
-and [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) cover this beta.
-The illustrated edition uses [screenshots](../../docs/screenshots/0.98-beta) of the WPF views
-with practice data. Its local copy exercise used isolated console roles.
-The [README](../../README.md#guides-for-098-beta) links the corresponding PDFs. The current
-[licenses](../../LICENSE) apply to the beta and accompanying guides. The 0.98 beta installer
-ships the three PDFs and their shortcuts for every role. Local placement checks covered
+The [RC1 User Manual](../../docs/AegisSync-UserManual.md) explains when to use AegisSync,
+how to match it to your computers and how to prove a first job. The
+[RC1 User Reference](../../docs/AegisSync-UserReference.md) covers controls, states, reports
+and recovery. Both use [WPF captures](../../docs/screenshots/1.0-rc1) from a disposable practice run.
+The [README guide index](../../README.md#user-guides-for-10-rc1) links the printable editions.
+The [Installation Guide](../../docs/AegisSync-InstallationGuide.md) covers a two-PC setup.
+The [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) explains how to
+operate and troubleshoot RC1. The installer with guide edition `1.0-RC1`
+ships all four PDFs and their shortcuts for every role. Local placement checks covered
 the three presets and a custom selection. Installed Windows services and separate hosts
 still need acceptance.
 
@@ -218,19 +254,9 @@ still uses the fixed pair. Storefront selection is independent of Phase 16.
 
 ## Verification expectations
 
-After meaningful source changes run:
-
-```powershell
-dotnet build AegisSync.slnx -nodeReuse:false
-dotnet test AegisSync.slnx -nodeReuse:false
-```
-
-Run CLI tests explicitly when CLI code changes, because the solution file may not include every CLI
-test project:
-
-```powershell
-dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
-```
+Codex follows [automated acceptance](../standards/automated-review.md) for its own work.
+Local checks select affected suites. Ordinary Git and Visual Studio commits stay independent
+of verification. Windows CI retains full coverage.
 
 Opt-in WPF smoke tests require:
 

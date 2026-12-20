@@ -18,6 +18,17 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
         AttributesToSkip = 0
     };
 
+    public FileSystemEntry RetryLockedMetadata(FileSystemEntry entry)
+    {
+        var path = entry.AbsolutePath;
+        using var pin = (restrictedPaths ?? (OperatingSystem.IsWindows()
+            ? new WindowsEndpointPathPolicy([Path.GetPathRoot(path)!]) : null))?.Pin(path, holdLeaf: true);
+        var info = new FileInfo(path);
+        if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("A locked inventory path changed to a reparse point.");
+        return new FileSystemEntry(entry.RelativePath, path, info.Length, new DateTimeOffset(info.LastWriteTimeUtc));
+    }
+
     public IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
         string rootPath, CancellationToken cancellationToken = default) =>
         EnumerateCoreAsync(rootPath, includeDirectories: false, cancellationToken);
@@ -88,7 +99,7 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
                         }
                         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
                         {
-                            fileError = ErrorEntry(rootPath, fullPath!, ex.Message);
+                            fileError = ErrorEntry(rootPath, fullPath!, ex.Message) with { Locked = FileContention.IsLock(ex) };
                         }
                         if (fileError is not null)
                         {

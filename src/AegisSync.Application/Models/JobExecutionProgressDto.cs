@@ -28,7 +28,18 @@ public sealed record JobExecutionProgressDto(
     long RemainingVerifyFiles = 0,
     bool IsWritingFinalReports = false,
     ProgressEstimateSource CopyEstimateSource = ProgressEstimateSource.None,
-    ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None);
+    ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None,
+    string? FileWait = null,
+    bool IsTelemetryUnavailable = false)
+{
+    // Missing measurement must not hide an independently observed file lock.
+    internal static JobExecutionProgressDto? Notice(string? wait, bool writing) =>
+        wait is null && !writing ? null : Unavailable(wait, writing);
+
+    internal static JobExecutionProgressDto Unavailable(string? wait, bool writing) =>
+        new(0, 0, 0, null, null, null, null,
+            IsWritingFinalReports: writing, FileWait: wait, IsTelemetryUnavailable: true);
+}
 
 // Expresses how much evidence supports a time estimate.
 public enum EstimateConfidence

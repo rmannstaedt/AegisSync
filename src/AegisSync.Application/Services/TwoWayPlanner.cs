@@ -4,14 +4,17 @@ namespace AegisSync.Application;
 internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? baseline)
 {
     private readonly TwoWaySnapshotMetadata _metadata = captured.Metadata;
-    private readonly TwoWayInventory _left = new(captured.Left, captured.Metadata.CompareMode);
-    private readonly TwoWayInventory _right = new(captured.Right, captured.Metadata.CompareMode);
-    private readonly TwoWayInventory? _previousLeft = baseline is null ? null : new(baseline.Left, baseline.Metadata.CompareMode);
-    private readonly TwoWayInventory? _previousRight = baseline is null ? null : new(baseline.Right, baseline.Metadata.CompareMode);
+    private readonly HashSet<RelativeFilePath>? _incompleteHistory =
+        captured.IncompleteHistoryPaths?.Select(RelativeFilePath.Parse).ToHashSet();
+    private readonly bool _startingChecksumHistory =
+        captured.Metadata.CompareMode == CompareMode.Checksum && baseline?.Metadata.CompareMode == CompareMode.Fast;
+    private readonly TwoWayInventory _left = new(captured.Left);
+    private readonly TwoWayInventory _right = new(captured.Right);
+    private readonly TwoWayInventory? _previousLeft = baseline is null ? null : new(baseline.Left);
+    private readonly TwoWayInventory? _previousRight = baseline is null ? null : new(baseline.Right);
     private readonly Dictionary<RelativeFilePath, OneWayCopyProof>? _priorOneWayCopies =
         captured.PriorOneWayCopies?.ToDictionary(proof => RelativeFilePath.Parse(proof.Path));
-    private readonly bool _useCurrentContentProof =
-        Guid.TryParseExact(captured.Metadata.Id, "N", out var id) && id.Version == 7;
+    private readonly TwoWayComparison _comparison = new(captured.Metadata);
 
     public TwoWayResolution[] ReuseChoices(SyncPlan previous, SyncPlan current)
     {
@@ -146,8 +149,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         {
             var left = _left.Files.GetValueOrDefault(path);
             var right = _right.Files.GetValueOrDefault(path);
-            var contentMatch = _useCurrentContentProof ? ManifestComparison.MatchContentProof(left, right) : null;
-            if (contentMatch ?? TwoWayInventory.Matches(left, right, _metadata.CompareMode))
+            if (_comparison.Matches(left, right))
             {
                 KeepParents(path, keep);
                 continue;
@@ -157,7 +159,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             var selection = ChoiceFor(path, isFolder: false, choices);
             var skipped = selection?.Choice == TwoWayChoice.Skip;
             var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
-            var useDefault = _metadata.Defaults is not null && direction is null;
+            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices &&
+                _incompleteHistory?.Contains(path) != true;
             var source = direction is null or TwoWayChoice.TwoWay
                 ? resolution.AutomaticSource
                 : ResolveFileDirection(direction, left, right);
@@ -199,7 +202,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             var direction = skipped ? selection!.RetainedChoice : selection?.Choice;
             var defaultSource = DefaultDirectorySource(path, existing);
             var needed = (left ? rightNeeds : leftNeeds).Contains(path);
-            var useDefault = _metadata.Defaults is not null && direction is null;
+            var useDefault = _metadata.Defaults is not null && direction is null && !_metadata.RequiresFreshChoices;
             if (useDefault)
             {
                 if (_metadata.Defaults!.DeletePolicy != DeletePolicy.Delete && !needed)
@@ -218,11 +221,15 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                     KeepParents(path, keep);
                     continue;
                 }
-                source = existing;
+                // A retained child rules out removal. Only an approved child or an
+                // explicit choice can require creation after disputed settlement.
+                source = _metadata.RequiresFreshChoices && source != existing ? null : existing;
             }
 
             var creates = source == existing;
             skipped &= !needed;
+            if (creates && !skipped && _metadata.RequiresFreshChoices)
+                KeepParents(path, left ? rightNeeds : leftNeeds);
             if (creates || source is null || skipped)
                 KeepParents(path, keep);
             actions.Add(new SyncAction
@@ -233,7 +240,9 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                     creates ? SyncActionType.CreateDirectory : SyncActionType.RemoveEmptyDirectory,
                 Reason = existing.Opposite().MissingReason(),
                 Approval = skipped ? PlanActionApproval.Ignore : PlanActionApproval.Process,
-                Message = source is null ? "This folder was added inside a tree deleted on the other side. Choose a direction." :
+                Message = source is null && _metadata.RequiresFreshChoices ?
+                    "The previous settlement could not be verified. Choose how to resolve this folder." :
+                    source is null ? "This folder was added inside a tree deleted on the other side. Choose a direction." :
                     creates ? "The receiving side needs this folder." : "Remove this folder after its approved contents are settled.",
                 TwoWayReview = new(source, source is null, true, selection?.Choice, $"directory:{existing}:{defaultSource}")
             });
@@ -252,8 +261,9 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             CompareMode = _metadata.CompareMode,
             SyncMode = SyncMode.TwoWay,
             ReviewedDeletePolicy = _metadata.Defaults?.DeletePolicy,
+            MetadataOnlyRemovals = _metadata.SelectiveComparison && actions.Any(action => action.Type == SyncActionType.Delete),
             GeneratedAt = _metadata.CapturedAt,
-            TwoWayReview = new(_metadata.Id, _metadata.PreviousGeneration, baseline is null, RootRevision(), resolutions),
+            TwoWayReview = new(_metadata.Id, _metadata.PreviousGeneration, baseline is null || _startingChecksumHistory, RootRevision(), resolutions),
             Actions = actions.OrderBy(action => action.RelativePath).ToArray()
         };
     }
@@ -265,11 +275,18 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
 
     private FileResolution Classify(RelativeFilePath path, ManifestFileEntry? left, ManifestFileEntry? right)
     {
+        if (_metadata.RequiresFreshChoices)
+            return new(null, "The previous settlement could not be verified. Choose how to resolve this difference.");
+        if (_incompleteHistory?.Contains(path) == true)
+            return new(null, "The copy history is incomplete. Choose how to resolve this difference.");
         if (_priorOneWayCopies?.GetValueOrDefault(path) is { } prior &&
             ClassifyPriorCopy(left, right, prior) is { } known)
             return known;
 
-        if (_previousLeft is null || _previousRight is null)
+        // A Fast baseline cannot explain a newly discovered content mismatch. It still records
+        // the size and time needed to classify a missing or differently sized counterpart.
+        if (_previousLeft is null || _previousRight is null ||
+            (_startingChecksumHistory && left is not null && left.SizeBytes == right?.SizeBytes))
         {
             return new(null, left is null ? "Initial comparison found this file on the right only." :
                 right is null ? "Initial comparison found this file on the left only." :
@@ -279,8 +296,9 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         }
         var oldLeft = _previousLeft.Files.GetValueOrDefault(path);
         var oldRight = _previousRight.Files.GetValueOrDefault(path);
-        var leftChanged = !TwoWayInventory.Matches(left, oldLeft, _metadata.CompareMode);
-        var rightChanged = !TwoWayInventory.Matches(right, oldRight, _metadata.CompareMode);
+        var historicalMode = _comparison.HistoryMode(left, right);
+        var leftChanged = !TwoWayInventory.Matches(left, oldLeft, historicalMode);
+        var rightChanged = !TwoWayInventory.Matches(right, oldRight, historicalMode);
         if ((left is null && oldRight is null && LostParent(path, _left, _previousLeft)) ||
             (right is null && oldLeft is null && LostParent(path, _right, _previousRight)))
             return new(null, "A new file is inside a tree deleted on the other side.");
@@ -300,34 +318,32 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             : "Both sides changed this file since the verified baseline.");
     }
 
-    private static FileResolution? ClassifyPriorCopy(ManifestFileEntry? left, ManifestFileEntry? right, OneWayCopyProof prior)
+    private FileResolution? ClassifyPriorCopy(ManifestFileEntry? left, ManifestFileEntry? right, OneWayCopyProof prior)
     {
+        if (!_comparison.CanUsePriorCopy(left, right, prior))
+            return null;
         if (left is null || right is null)
         {
-            if (!prior.SameFolders || (left ?? right) is not { } surviving ||
-                !MirrorActions.IsSha256(surviving.Checksum, surviving.ChecksumAlgorithm))
+            if (!prior.SameFolders || (left ?? right) is not { } surviving)
                 return null;
-            if (!MatchesPriorCopy(surviving, prior))
+            if (!_comparison.MatchesPriorCopy(surviving, prior))
                 return new(null, "One side removed the file while the other side edited it since the verified one-way copy.", prior);
             var missing = left is null ? EndpointSide.Left : EndpointSide.Right;
             return new(missing, $"The {missing.ToString().ToLowerInvariant()} side deleted this file since the verified one-way copy. Copy it back to keep it.", prior);
         }
 
-        if (ManifestComparison.MatchContentProof(left, right) != false)
-            return null;
-        var leftMatches = MatchesPriorCopy(left, prior);
-        var rightMatches = MatchesPriorCopy(right, prior);
+        var leftMatches = _comparison.MatchesPriorCopy(left, prior);
+        var rightMatches = _comparison.MatchesPriorCopy(right, prior);
         if (leftMatches == rightMatches)
             return new(null, "Both sides differ from the last verified one-way copy.", prior);
         var source = leftMatches ? EndpointSide.Right : EndpointSide.Left;
         return new(source, $"Only the {source.ToString().ToLowerInvariant()} side changed since the verified one-way copy.", prior);
     }
 
-    private static bool MatchesPriorCopy(ManifestFileEntry file, OneWayCopyProof prior) =>
-        file.SizeBytes == prior.SizeBytes && string.Equals(file.Checksum, prior.Sha256, StringComparison.OrdinalIgnoreCase);
-
     private EndpointSide? DefaultDirectorySource(RelativeFilePath path, EndpointSide present)
     {
+        if (_metadata.RequiresFreshChoices)
+            return null;
         var previousMissing = present == EndpointSide.Left ? _previousRight : _previousLeft;
         var previousPresent = present == EndpointSide.Left ? _previousLeft : _previousRight;
         var missing = present == EndpointSide.Left ? _right : _left;
@@ -345,13 +361,15 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
         return false;
     }
 
-    private static SyncAction FileAction(
+    private SyncAction FileAction(
         RelativeFilePath path, ManifestFileEntry? left, ManifestFileEntry? right, FileResolution resolution,
         EndpointSide? source, TwoWayChoice? choice, bool tie)
     {
         var from = source == EndpointSide.Right ? right : left;
         var to = source == EndpointSide.Right ? left : right;
-        if (source is not null && to is not null && !MirrorActions.IsSha256(to.Checksum, to.ChecksumAlgorithm))
+        var requiresDigest = from is null ? !_metadata.SelectiveComparison :
+            !_comparison.MetadataOnly && from.SizeBytes == to?.SizeBytes;
+        if (source is not null && to is not null && requiresDigest && !MirrorActions.IsSha256(to.Checksum, to.ChecksumAlgorithm))
             throw new InvalidDataException($"Missing reviewed SHA-256 evidence for changing '{path}'. Select Refresh in Review.");
 
         return new SyncAction
@@ -360,7 +378,7 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
             RelativePath = path,
             Type = FileActionType(source, from, to),
             Reason = source is null ? ActionReason.SyncConflict :
-                left is null ? ActionReason.MissingLeft : right is null ? ActionReason.MissingRight : ActionReason.HashDiffers,
+                left is null ? ActionReason.MissingLeft : right is null ? ActionReason.MissingRight : _comparison.DifferenceReason(left, right),
             Message = tie ? "The files differ and have the same modification time. Choose a direction." : resolution.Message,
             ExpectedSizeBytes = from?.SizeBytes,
             ExpectedLastModifiedUtc = from?.LastModifiedUtc,
@@ -474,6 +492,8 @@ internal sealed class TwoWayPlanner(TwoWaySnapshot captured, TwoWaySnapshot? bas
                 writer.Write(proof.RunId);
                 writer.Write(proof.SizeBytes);
                 writer.Write(proof.Sha256);
+                if (proof.LastModifiedUtc is { } modified)
+                    writer.Write(modified.UtcTicks);
             }
             Write(left);
             Write(right);

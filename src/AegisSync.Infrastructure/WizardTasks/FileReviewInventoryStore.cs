@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class FileReviewInventoryStore(WizardWorkspaceOptions workspace) : IReviewInventoryStore
+public sealed class FileReviewInventoryStore(WizardWorkspaceOptions workspace, IReviewArtifacts? artifacts = null) : IReviewInventoryStore
 {
     public async Task SaveAsync(string planPath, string revision, ReviewInventory inventory, CancellationToken cancellationToken)
     {
@@ -13,6 +13,7 @@ public sealed class FileReviewInventoryStore(WizardWorkspaceOptions workspace) :
                 await JsonSerializer.SerializeAsync(stream, inventory, cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, path);
+            artifacts?.Register(path, artifacts.ReviewTask(planPath));
         }
         finally
         {
@@ -25,7 +26,8 @@ public sealed class FileReviewInventoryStore(WizardWorkspaceOptions workspace) :
         try
         {
             await using var stream = File.OpenRead(GetPath(planPath, revision));
-            return await JsonSerializer.DeserializeAsync<ReviewInventory>(stream, cancellationToken: cancellationToken);
+            return await JsonSerializer.DeserializeAsync<ReviewInventory>(stream, cancellationToken: cancellationToken)
+                ?? throw new InvalidDataException("A Review inventory cannot be empty.");
         }
         catch (FileNotFoundException)
         {

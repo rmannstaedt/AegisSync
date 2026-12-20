@@ -4,12 +4,12 @@ namespace AegisSync.Cli.Commands;
 public static class ReportCommand
 {
     public static Command Build(
-        IJobStore jobStore,
+        IJobReportReader jobStore,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter,
         IClock? clock = null,
-        IJobStore? diagnosticStore = null)
+        IJobReportReader? diagnosticStore = null)
     {
         var jobOption = new Option<string>("--job", [])
         {
@@ -37,7 +37,7 @@ public static class ReportCommand
             var format = pr.GetRequiredValue(formatOption);
 
             JobHandle job;
-            IJobStore selected = jobStore;
+            IJobReportReader selected = jobStore;
             try
             {
                 if (pr.GetValue(jobsRootOption) is { } root)

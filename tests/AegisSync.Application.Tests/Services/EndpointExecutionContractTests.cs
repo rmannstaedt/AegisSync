@@ -168,18 +168,14 @@ public sealed class EndpointExecutionContractTests
 
         Assert.Equal(
         [
-            "CancelExecutionAsync",
             "DeliverCopyBatchAsync",
             "DeliverMirrorBatchAsync",
             "GetExecutionStatusAsync",
             "GetSourceProofPath",
             "NeedsCopyBatchDelivery",
-            "SubmitDestinationVerifyFinalizeAsync",
-            "SubmitDestinationVerifyFinalizeBatchAsync",
-            "SubmitSourcePushAsync",
-            "SubmitSourceTransferBatchAsync",
             "TryResumeMirrorObservationAsync"
         ], methodNames);
+        Assert.All(typeof(IEndpointExecutionWorkClient).GetMethods(), method => Assert.True(method.IsAbstract));
         Assert.DoesNotContain(methodNames, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
     }
 

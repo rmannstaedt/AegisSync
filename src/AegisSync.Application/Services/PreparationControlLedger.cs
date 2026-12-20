@@ -20,8 +20,10 @@ public interface IPreparationControlStore
 public sealed class PreparationControlLedger(IPreparationControlStore store, IClock clock)
 {
     private readonly object _gate = new();
-    private Dictionary<string, PreparationControlTask> _tasks =
-        store.ReadPreparationControls().ToDictionary(task => task.TaskId, StringComparer.Ordinal);
+    // Startup recovery can retry a busy ledger. Never turn a failed read into an empty registration set.
+    private Dictionary<string, PreparationControlTask>? _loaded;
+    private Dictionary<string, PreparationControlTask> Tasks =>
+        _loaded ??= store.ReadPreparationControls().ToDictionary(task => task.TaskId, StringComparer.Ordinal);
 
     public void Register(
         string taskId, EndpointIdentity endpoint, EndpointOperationId operation, CancellationToken cancellationToken)
@@ -52,7 +54,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     public bool IsCancelling(string taskId)
     {
         lock (_gate)
-            return _tasks.GetValueOrDefault(taskId)?.CancellationRequestedAt is not null;
+            return Tasks.GetValueOrDefault(taskId)?.CancellationRequestedAt is not null;
     }
 
     public void RequestTargetCancellation(string taskId, EndpointIdentity endpoint, EndpointOperationId operation)
@@ -60,7 +62,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
         lock (_gate)
         {
             var target = new PreparationControlTarget(endpoint.Value, operation.Value);
-            if (_tasks.TryGetValue(taskId, out var task))
+            if (Tasks.TryGetValue(taskId, out var task))
                 Save(task with
                 {
                     Targets = task.Targets.Select(current => SameOperation(current, target)
@@ -73,19 +75,26 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     public bool HasPendingTargets(string taskId)
     {
         lock (_gate)
-            return _tasks.TryGetValue(taskId, out var task) && task.Targets.Any(target => NeedsCancellation(task, target));
+            return Tasks.TryGetValue(taskId, out var task) && task.Targets.Any(target => NeedsCancellation(task, target));
     }
 
     public bool HasRegisteredTargets(string taskId)
     {
         lock (_gate)
-            return _tasks.GetValueOrDefault(taskId)?.Targets.Count is > 0;
+            return Tasks.GetValueOrDefault(taskId)?.Targets.Count is > 0;
+    }
+
+    // A registration can precede both cancellation and the next task snapshot.
+    public IReadOnlyList<string> RegisteredTaskIds()
+    {
+        lock (_gate)
+            return Tasks.Keys.ToArray();
     }
 
     public IReadOnlyList<PreparationControlTask> Pending()
     {
         lock (_gate)
-            return _tasks.Values
+            return Tasks.Values
                 .Where(task => task.CancellationRequestedAt is not null || task.Targets.Any(target => NeedsCancellation(task, target)))
                 .Select(task => task.CancellationRequestedAt is not null ? task : task with
                 {
@@ -97,7 +106,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     {
         lock (_gate)
         {
-            if (!_tasks.TryGetValue(taskId, out var task) ||
+            if (!Tasks.TryGetValue(taskId, out var task) ||
                 !task.Targets.Any(current => SameOperation(current, target) && NeedsCancellation(task, current)))
                 return;
 
@@ -116,7 +125,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     public bool IsSettled(string taskId)
     {
         lock (_gate)
-            return _tasks.TryGetValue(taskId, out var task) && task.CancellationRequestedAt is not null &&
+            return Tasks.TryGetValue(taskId, out var task) && task.CancellationRequestedAt is not null &&
                 task.Targets.All(target => target.Acknowledged);
     }
 
@@ -124,7 +133,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     {
         lock (_gate)
         {
-            if (!_tasks.TryGetValue(taskId, out var task))
+            if (!Tasks.TryGetValue(taskId, out var task))
                 return;
 
             var pending = task.Targets.Where(target => NeedsCancellation(task, target)).ToArray();
@@ -144,20 +153,20 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
 
     private void Remove(string taskId)
     {
-        var next = new Dictionary<string, PreparationControlTask>(_tasks, StringComparer.Ordinal);
+        var next = new Dictionary<string, PreparationControlTask>(Tasks, StringComparer.Ordinal);
         next.Remove(taskId);
         Commit(next);
     }
 
     private PreparationControlTask GetOrCreate(string taskId) =>
-        _tasks.GetValueOrDefault(EndpointJobLayout.EnsureSafeSegment(taskId)) ?? new(taskId, null, []);
+        Tasks.GetValueOrDefault(EndpointJobLayout.EnsureSafeSegment(taskId)) ?? new(taskId, null, []);
 
     private void Save(PreparationControlTask task) =>
-        Commit(new Dictionary<string, PreparationControlTask>(_tasks, StringComparer.Ordinal) { [task.TaskId] = task });
+        Commit(new Dictionary<string, PreparationControlTask>(Tasks, StringComparer.Ordinal) { [task.TaskId] = task });
 
     private void Commit(Dictionary<string, PreparationControlTask> next)
     {
         store.SavePreparationControls(next.Values);
-        _tasks = next;
+        _loaded = next;
     }
 }

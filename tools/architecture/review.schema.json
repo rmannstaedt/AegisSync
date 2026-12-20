@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "scope",
+    "verdict",
+    "ownership",
+    "singleResponsibility",
+    "openClosed",
+    "substitution",
+    "segregation",
+    "dependencyDirection",
+    "safetyAndTests",
+    "signals",
+    "blockers",
+    "advice"
+  ],
+  "properties": {
+    "scope": {
+      "type": "string"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "block"
+      ]
+    },
+    "ownership": {
+      "type": "string"
+    },
+    "singleResponsibility": {
+      "type": "string"
+    },
+    "openClosed": {
+      "type": "string"
+    },
+    "substitution": {
+      "type": "string"
+    },
+    "segregation": {
+      "type": "string"
+    },
+    "dependencyDirection": {
+      "type": "string"
+    },
+    "safetyAndTests": {
+      "type": "string"
+    },
+    "signals": {
+      "type": "string"
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "advice": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -9,10 +9,9 @@ namespace AegisSync.Application;
 //      explicit, then hands the action back to the inner executor (SR-JOB-004: interrupted
 //      transfers redo the file from the beginning — no partial-file resume).
 //
-// The inner executor is invoked with a JobHandle whose Plan.Actions has been filtered to the
-// remaining set. The event log is shared, so events emitted by the inner executor accumulate
-// onto the same durable log.
-public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
+// One-way execution receives just the pending actions. Two-way execution needs all
+// phase boundaries. Both paths reuse the journal and the validated dispatch evidence.
+public sealed class ResumableStagedExecutor : IStagedPlanExecutor
 {
     private readonly IStagedPlanExecutor _inner;
     private readonly IClock _clock;
@@ -24,17 +23,7 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
     }
 
     public bool NeedsCopyBatchDelivery(string runId) =>
-        _inner is IEndpointPreconditionedStagedPlanExecutor endpoint && endpoint.NeedsCopyBatchDelivery(runId);
-
-    public async Task ExecuteAsync(
-        JobHandle job,
-        string endpointJobsFolder,
-        CancellationToken cancellationToken = default) =>
-        await ExecuteCoreAsync(
-            job,
-            endpointJobsFolder,
-            (filteredJob, folder, ct) => _inner.ExecuteAsync(filteredJob, folder, ct),
-            cancellationToken);
+        _inner.NeedsCopyBatchDelivery(runId);
 
     public async Task ExecuteAsync(
         JobHandle job,
@@ -45,22 +34,6 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
         ArgumentNullException.ThrowIfNull(dispatchPreconditions);
         dispatchPreconditions.Validate();
 
-        await ExecuteCoreAsync(
-            job,
-            endpointJobsFolder,
-            (filteredJob, folder, ct) =>
-                _inner is IEndpointPreconditionedStagedPlanExecutor preconditioned
-                    ? preconditioned.ExecuteAsync(filteredJob, folder, dispatchPreconditions, ct)
-                    : _inner.ExecuteAsync(filteredJob, folder, ct),
-            cancellationToken);
-    }
-
-    private async Task ExecuteCoreAsync(
-        JobHandle job,
-        string endpointJobsFolder,
-        Func<JobHandle, string, CancellationToken, Task> executeInnerAsync,
-        CancellationToken cancellationToken)
-    {
         var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
 
@@ -101,7 +74,7 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
         // Two-way phase boundaries also need the typed effects of already settled rows.
         if (pending.Count == job.Plan.Actions.Count || job.Plan.SyncMode == SyncMode.TwoWay)
         {
-            await executeInnerAsync(job, endpointJobsFolder, cancellationToken);
+            await _inner.ExecuteAsync(job, endpointJobsFolder, dispatchPreconditions, cancellationToken);
             return;
         }
 
@@ -114,6 +87,6 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
             EventLog = job.EventLog
         };
 
-        await executeInnerAsync(filteredJob, endpointJobsFolder, cancellationToken);
+        await _inner.ExecuteAsync(filteredJob, endpointJobsFolder, dispatchPreconditions, cancellationToken);
     }
 }

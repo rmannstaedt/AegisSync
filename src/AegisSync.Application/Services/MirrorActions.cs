@@ -13,8 +13,22 @@ internal static class MirrorActions
         action.Type is SyncActionType.Delete or SyncActionType.RemoveEmptyDirectory;
 
     public static bool IsSha256(string? hash, string? algorithm) =>
-        hash is { Length: 64 } && hash.All(Uri.IsHexDigit) &&
-        string.Equals(algorithm, "SHA-256", StringComparison.OrdinalIgnoreCase);
+        EndpointCompletionEvidence.IsSha256(hash, algorithm);
+
+    public static bool HasDestinationEvidence(SyncPlan plan, SyncAction action) =>
+        action.ExpectedDestinationSizeBytes is >= 0 && action.ExpectedDestinationLastModifiedUtc is not null &&
+        (IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm) ||
+         (action.Type == SyncActionType.Delete && plan.MetadataOnlyRemovals ||
+          action.Type == SyncActionType.CopyOverwrite &&
+          (plan.CompareMode == CompareMode.Fast || action.ExpectedSizeBytes != action.ExpectedDestinationSizeBytes)) &&
+         action.ExpectedDestinationChecksum is null && action.ExpectedDestinationChecksumAlgorithm is null);
+
+    // A Deep scan digest belongs to the comparison. A new removal proves disposition through its holding path.
+    public static bool MatchesRemovalResult(SyncPlan plan, SyncAction action, string? actualChecksum, string? holdingPath) =>
+        plan.MetadataOnlyRemovals
+            ? actualChecksum is null && !string.IsNullOrWhiteSpace(holdingPath)
+            : IsSha256(action.ExpectedDestinationChecksum, action.ExpectedDestinationChecksumAlgorithm) &&
+              string.Equals(action.ExpectedDestinationChecksum, actualChecksum, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, string> EventDetails(
         SyncPlan plan, string? checksum = null, string? holdingPath = null, bool retainedParent = false,

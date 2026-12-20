@@ -47,7 +47,8 @@ public sealed class NewJobWizardViewModelTests
         var target = Assert.IsType<FileSyncRowViewModel>(vm.PlanReviewStep.SelectedReviewRow);
         Assert.Contains(vm.GetReviewActionOptions([target]), option => option.Choice == ReviewActionChoice.RightToLeft);
         await vm.ApplyReviewActionAsync([target], ReviewActionChoice.RightToLeft);
-        var approval = Assert.Single(client.PlanApprovalCalls);
+        Assert.Empty(client.PlanApprovalCalls);
+        var approval = Assert.Single(client.DirectionChangeCalls);
         Assert.Equal("initial", approval.PlanRevision);
         Assert.Equal("song.flac", Assert.Single(approval.TwoWayChoices!).Path);
         Assert.True(Assert.Single(vm.PlanReviewStep.Actions).IsRightToLeft);
@@ -90,7 +91,7 @@ public sealed class NewJobWizardViewModelTests
         {
             PlanPath = plan.PlanPath + ".revised",
             PlanRevision = "new-revision",
-            Actions = plan.Actions.Select(action => client.PlanApprovalCalls.Last().TwoWayChoices!.Any(choice =>
+            Actions = plan.Actions.Select(action => client.DirectionChangeCalls.Last().TwoWayChoices!.Any(choice =>
                     choice.IsFolder ? action.RelativePath.StartsWith(choice.Path + "/", StringComparison.Ordinal) :
                     action.RelativePath == choice.Path)
                 ? action with { Type = "CopyOverwrite", NeedsResolution = false, ReviewedSourceSide = "Right" }
@@ -103,12 +104,13 @@ public sealed class NewJobWizardViewModelTests
 
         await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.RightToLeft);
 
-        Assert.Equal(2, client.PlanApprovalCalls.Count);
-        Assert.Equal(new TwoWayChoiceDto("album", true, "RightToLeft"), Assert.Single(client.PlanApprovalCalls[0].TwoWayChoices!));
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(2, client.DirectionChangeCalls.Count);
+        Assert.Equal(new TwoWayChoiceDto("album", true, "RightToLeft"), Assert.Single(client.DirectionChangeCalls[0].TwoWayChoices!));
         Assert.Equal(new TwoWayChoiceDto("album/first.flac", false, "RightToLeft"),
-            Assert.Single(client.PlanApprovalCalls[1].TwoWayChoices!));
-        Assert.Equal(first.PlanPath, client.PlanApprovalCalls[0].PlanPath);
-        Assert.Equal(second.PlanPath, client.PlanApprovalCalls[1].PlanPath);
+            Assert.Single(client.DirectionChangeCalls[1].TwoWayChoices!));
+        Assert.Equal(first.PlanPath, client.DirectionChangeCalls[0].PlanPath);
+        Assert.Equal(second.PlanPath, client.DirectionChangeCalls[1].PlanPath);
         Assert.Equal(3, wizard.PlanReviewStep.Actions.Count(row => row.IsRightToLeft));
         Assert.True(Assert.Single(wizard.PlanReviewStep.ReviewRows.OfType<FolderTreeHeaderRowViewModel>(),
             row => row.PlanIndex == 0 && row.RelativeFolderPath == "album").IsRightToLeft);
@@ -117,7 +119,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.Submissions);
 
         await wizard.ApplyReviewActionAsync([folder, file], ReviewActionChoice.LeftToRight);
-        Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(2, client.DirectionChangeCalls.Count);
 
         static PlanActionDto Conflict(string id, string path) => new(id, path, "Conflict", "SyncConflict", 10,
             NeedsResolution: true);
@@ -197,6 +200,11 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.RefreshReviewCommand.ExecuteAsync(null);
         Assert.False(vm.CanSubmit);
+        Assert.True(vm.ShowPlanReviewRows);
+        Assert.True(vm.PlanReviewStep.Actions.Single(action => action.ActionId == "old-2").IsSkipped);
+        Assert.Equal("keep.flac", vm.PlanReviewStep.FilterText);
+        await vm.SubmitAsync();
+        Assert.Empty(client.GroupSubmissions);
         Assert.True(vm.RefreshReviewCommand.CanExecute(null));
         client.ProfilesByName["backup"] = client.ProfilesByName["backup"] with { FolderPairs = [photos, music] };
         await vm.RefreshReviewCommand.ExecuteAsync(null);
@@ -314,7 +322,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.IsPreparingPlanReview);
         Assert.True(vm.ShowPreparationReviewSurface);
         Assert.Single(client.RunPreparationCalls);
-        Assert.Contains(Assert.Single(client.PlanApprovalCalls).TwoWayChoices!,
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Contains(Assert.Single(client.DirectionChangeCalls).TwoWayChoices!,
             choice => choice.Path == "album" && choice.IsFolder && choice.Choice == "RightToLeft");
 
         await vm.RefreshReviewCommand.ExecuteAsync(null);
@@ -351,6 +360,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("song", wizard.PlanReviewStep.FilterText);
         Assert.Single(client.RunPreparationCalls);
         Assert.Empty(client.PlanApprovalCalls);
+        Assert.Empty(client.DirectionChangeCalls);
     }
 
     [Fact]
@@ -1077,6 +1087,90 @@ public sealed class NewJobWizardViewModelTests
         Assert.Null(sent.JobDefinitionName);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Submit_WhenServiceIsDownCanRetryRunWithoutLosingReview(bool timeout)
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview, JobName = "Photos" };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\current.plan.json", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Fast", TotalActions: 1,
+            CopyNew: 1, CopyOverwrite: 0, Skipped: 0, TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)],
+            PlanRevision: "same-revision"));
+        client.DestinationSpaceCheckResultFactory = _ => timeout
+            ? throw new TaskCanceledException("Transport timeout")
+            : throw new HttpRequestException("Service offline");
+
+        await vm.SubmitAsync();
+        Assert.True(vm.IsSubmitMessageFailure);
+        Assert.Contains("Orchestrator", vm.SubmitMessage);
+        Assert.Contains("Run", vm.SubmitMessage);
+        Assert.Empty(client.Submissions);
+        Assert.Empty(client.PlanApprovalCalls);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.SubmitCommand.CanExecute(null));
+
+        client.DestinationSpaceCheckResultFactory = null;
+        await vm.SubmitCommand.ExecuteAsync(null);
+        Assert.Equal(2, client.DestinationSpaceCheckCalls.Count);
+        Assert.Equal("same-revision", Assert.Single(client.Submissions).PlanRevision);
+        Assert.NotNull(vm.LastSubmittedRunId);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Submit_OnlyConfirmedRefusalReleasesTheReviewedRequest(bool group, bool confirmed)
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            PlanResultFactory = req => new($@"C:\scratch\{Guid.NewGuid():N}.plan.json", "L", "R",
+                req.SyncMode, req.CompareMode, 1, 1, 0, 0, 100,
+                [new("act", "a.bin", "CopyNew", "MissingRight", 100)], PlanRevision: "revision"),
+            RefuseRun = id => new HttpRequestException("Review changed",
+                new SubmissionRejection(confirmed ? id : new(Guid.NewGuid(), group), "plan-revision-changed", "Review changed"),
+                System.Net.HttpStatusCode.Conflict)
+        };
+        var pairs = new[] { Pair("a", "A", @"D:\A", @"H:\A"), Pair("b", "B", @"D:\B", @"H:\B") }
+            .Take(group ? 2 : 1).ToArray();
+        client.ProfilesByName["backup"] = new("1", "p1", "Backup", pairs, []);
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(new("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", pairs.Length));
+        await vm.SubmitAsync();
+        Guid LastId() => group ? client.GroupSubmissions[^1].RequestId : client.Submissions[^1].RequestId;
+        var first = LastId();
+        Assert.Null(vm.LastSubmittedRunId);
+        Assert.Equal(confirmed, vm.RefreshReviewCommand.CanExecute(null));
+        Assert.Equal(confirmed, vm.CanChangeReviewActions);
+        Assert.True(vm.IsSubmitMessageFailure);
+        if (confirmed)
+        {
+            Assert.Contains("Refresh", vm.SubmitMessage);
+            await vm.RefreshReviewCommand.ExecuteAsync(null);
+            Assert.Equal(2, client.RunPreparationCalls.Count);
+        }
+        else
+        {
+            Assert.Contains(first.ToString("D"), vm.SubmitMessage);
+            vm.JobName = "Changed locally";
+        }
+        client.RefuseRun = null;
+        await vm.SubmitAsync();
+        Assert.Equal(confirmed, first != LastId());
+        Assert.NotNull(vm.LastSubmittedRunId);
+        if (!confirmed)
+        {
+            if (group) Assert.Same(client.GroupSubmissions[0], client.GroupSubmissions[1]);
+            else Assert.Equal(client.Submissions[0], client.Submissions[1]);
+            Assert.Equal(pairs.Length, client.PlanApprovalCalls.Count);
+        }
+    }
+
     [Fact]
     public async Task Submit_RetrySingleRunReusesTheReviewedRequestId()
     {
@@ -1130,6 +1224,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(assessment, sent.SafetyAssessmentRevision);
         Assert.Equal("reviewed-revision", sent.PlanRevision);
         Assert.Equal("reviewed-revision", Assert.Single(client.PlanApprovalCalls).PlanRevision);
+        Assert.Empty(client.DirectionChangeCalls);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
@@ -1521,7 +1616,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task InitializeFreshDefinition_ClearsAllWizardTasksAndLocalDefinition()
+    public async Task InitializeFreshDefinition_ResetsOnlyThisWindowAndPreservesOtherPreparations()
     {
         var client = new FakeOrchestratorControlClient();
         client.WizardTasks.Add(new WizardTaskDto(
@@ -1543,8 +1638,8 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.InitializeFreshDefinitionAsync();
 
-        Assert.Equal(1, client.ClearWizardTaskCalls);
-        Assert.Empty(client.WizardTasks);
+        Assert.Equal(0, client.ClearWizardTaskCalls);
+        Assert.Equal(["old-completed", "still-running"], client.WizardTasks.Select(task => task.TaskId));
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
         Assert.Null(vm.JobName);
         Assert.Null(vm.PairsStep.LeftPath);
@@ -1849,12 +1944,19 @@ public sealed class NewJobWizardViewModelTests
         await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.True(vm.IsPreparingPlanReview);
+        client.CancelWizardFailure = new TaskCanceledException("Cancellation timed out");
+        await vm.CloseFocusedSurfaceAsync();
+        Assert.False(returnedToJobs);
+        Assert.Contains("Cancellation timed out", vm.SubmitMessage);
+        Assert.Equal(0, client.DiscardReviewCalls);
+        Assert.True(vm.CanCloseFocusedSurface);
 
+        client.CancelWizardFailure = null;
         await vm.CloseFocusedSurfaceAsync();
         await startTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         Assert.True(returnedToJobs);
-        Assert.Equal(["prep-still-cancelling"], client.WizardTaskCancelCalls);
+        Assert.Equal(["prep-still-cancelling", "prep-still-cancelling"], client.WizardTaskCancelCalls);
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
     }
 
@@ -1964,6 +2066,7 @@ public sealed class NewJobWizardViewModelTests
             Assert.Same(originalRequest, client.GroupSubmissions[1]);
         }
 
+        Assert.Empty(client.DirectionChangeCalls);
         Assert.Equal(2, client.PlanApprovalCalls.Count);
         Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
         Assert.Empty(client.Submissions);
@@ -2260,6 +2363,22 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
+        var sample = Assert.IsType<JobExecutionProgressDto>(vm.PlanReviewStep.RunExecutionProgress);
+        const string waiting = "1 temporarily locked. Waiting for access to example.bin";
+        vm.PlanReviewStep.SetRunExecutionProgress(sample with { FileWait = waiting });
+        Assert.Equal(waiting, vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        vm.PlanReviewStep.SetRunExecutionProgress(new(0, 0, 0, null, null, null, null,
+            FileWait: waiting, IsTelemetryUnavailable: true));
+        Assert.Equal(waiting, vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.True(vm.PlanReviewStep.IsRunProgressIndeterminate);
+        Assert.Contains("unavailable", vm.PlanReviewStep.RunExecutionCopyProgressText);
+        Assert.Contains("unavailable", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        vm.PlanReviewStep.SetRunExecutionProgress(null);
+        Assert.False(vm.PlanReviewStep.IsRunProgressIndeterminate);
+        Assert.Equal("Overall 25% · Last reported", vm.PlanReviewStep.RunExecutionProgressText);
+        vm.PlanReviewStep.SetRunExecutionProgress(sample);
         Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionCopyProgressText);
@@ -2634,7 +2753,9 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(ActionState.Finalized, photoAction.ExecutionState);
         Assert.Equal("Done", photoAction.ExecutionStateText);
-        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 1);
+        var firstPage = FakeOrchestratorControlClient.NextPosition(client.EventsByRun["child-1"][0]);
+        Assert.True(firstPage > 1);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == firstPage);
         Assert.NotEqual("Run succeeded.", vm.SubmitMessage);
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);

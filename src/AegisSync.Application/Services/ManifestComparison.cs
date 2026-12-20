@@ -43,7 +43,7 @@ public static class ManifestComparison
         return new DiffResult(mode, entries);
     }
 
-    // Fast preparation can have hashes from a selective proof pass or a supplied manifest.
+    // Used by Deep comparison and replay of older approvals that explicitly compared content.
     internal static bool? MatchContentProof(ManifestFileEntry? left, ManifestFileEntry? right)
     {
         if (left?.Status != FileStatus.Ok || right?.Status != FileStatus.Ok ||

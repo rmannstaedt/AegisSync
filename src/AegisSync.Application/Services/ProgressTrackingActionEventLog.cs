@@ -17,9 +17,11 @@ public sealed class ProgressTrackingActionEventLog(
 
     public void InvalidateProgressCheckpoint() => _checkpoint = null;
 
-    internal async Task RebuildAsync(CancellationToken cancellationToken)
+    internal async Task RebuildAsync(JobMetadata metadata, CancellationToken cancellationToken)
     {
-        await RestoreAsync(cancellationToken);
+        await RestoreAsync(cancellationToken, rebuild: true);
+        if (JobStatuses.IsTerminal(metadata.Status))
+            _checkpoint = _checkpoint!.Settled(metadata);
         await store.WriteAsync(_checkpoint!, cancellationToken);
     }
 
@@ -42,13 +44,13 @@ public sealed class ProgressTrackingActionEventLog(
             await PublishAsync(cancellationToken);
     }
 
-    private async Task RestoreAsync(CancellationToken cancellationToken)
+    private async Task RestoreAsync(CancellationToken cancellationToken, bool rebuild = false)
     {
         if (_checkpoint is not null)
             return;
 
         _actions ??= plan.Actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
-        _checkpoint = await store.ReadAsync(cancellationToken) ?? NewCheckpoint();
+        _checkpoint = rebuild ? NewCheckpoint() : await store.ReadAsync(cancellationToken) ?? NewCheckpoint();
         while (true)
         {
             var page = await journal.ReadPageAsync(_checkpoint.Position, 256, cancellationToken);
