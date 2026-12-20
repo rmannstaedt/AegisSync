@@ -157,6 +157,9 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - After each meaningful code change or plan stage, run `pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1`
   automatically. Resolve blockers and rerun after corrections. Require matching fresh acceptance evidence before
   completion. Never delegate code review to the user. Raise unresolved material design decisions only.
+- Ordinary Git and Visual Studio commits run no AegisSync checks. Codex verifies its own work.
+  For an authorized commit, use the [staged verification instructions](.agents/standards/automated-review.md#local-test-selection)
+  once in place of duplicate working-tree verification. Keep the user's default commit behavior unchanged.
 - Independent reviewers are read-only. Do not run a gate inside a reviewer. Standalone review requests remain diagnostic.
   Builds, deterministic CI and earlier reviews cannot replace the independent acceptance result.
 

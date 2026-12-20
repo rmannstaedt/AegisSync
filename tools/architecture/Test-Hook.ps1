@@ -1,5 +1,6 @@
 # Verify both entry points with a disposable repository and its own index and parent.
 $fixture = [IO.Directory]::CreateTempSubdirectory('AegisHook-')
+$previousOptIn = $env:AEGISSYNC_VERIFY_COMMIT
 try {
     $repository = $fixture.FullName
     foreach ($key in Invoke-GateGit rev-parse --local-env-vars) {
@@ -16,6 +17,11 @@ try {
     Set-Content -LiteralPath "$repository/tools/architecture/Snapshot.ps1","$repository/tools/architecture/Verification.ps1" -Value '# Fixture'
     Invoke-GateGit -C $repository add --chmod=+x -- .githooks/pre-commit
     Invoke-GateGit -C $repository add -- tools/architecture
+    # The fixture has no working gate. A normal Git commit must succeed without invoking it.
+    Remove-Item Env:AEGISSYNC_VERIFY_COMMIT -ErrorAction SilentlyContinue
+    Invoke-GateGit -C $repository -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgSign=false commit -qm 'Checkpoint'
+    if (Test-Path "$repository/artifacts/architecture") { throw 'A normal commit ran verification.' }
+    $env:AEGISSYNC_VERIFY_COMMIT = '1'
     foreach ($flag in 'normal','assume-unchanged','skip-worktree') {
         Set-Content -LiteralPath $helper -Value '# Staged implementation'
         if ($flag -ne 'normal') { Invoke-GateGit -C $repository update-index "--$flag" -- tools/architecture/Review.ps1 }
@@ -190,8 +196,10 @@ try {
         # A harmless docs change exercises the whole bootstrap without invoking a nested reviewer.
         Invoke-GateGit update-index --no-skip-worktree -- tests/Consumer.cs
         Copy-Item -LiteralPath "$PSScriptRoot/Snapshot.ps1" -Destination $tools.FullName
+        Copy-Item -LiteralPath "$PSScriptRoot/Verification.ps1" -Destination $tools.FullName
         Set-Content -LiteralPath $helper -Value '# Working helper'
-        Invoke-GateGit add -- tools/architecture
+        New-TestGuideSet $repository
+        Invoke-GateGit add -- tools/architecture installer output/pdf
         $tree = Invoke-GateGit write-tree
         $initial = Invoke-GateGit -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree $tree -m 'Fixture parent'
         Invoke-GateGit update-ref HEAD $initial
@@ -213,6 +221,7 @@ try {
         }
     } finally { Pop-Location }
 } finally {
+    [Environment]::SetEnvironmentVariable('AEGISSYNC_VERIFY_COMMIT', $previousOptIn)
     $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
     if ($fixture.Parent.FullName.TrimEnd('\','/') -eq $root -and $fixture.Name.StartsWith('AegisHook-')) {
         Get-ChildItem -LiteralPath $fixture.FullName -Recurse -File -Force -Attributes ReadOnly |

@@ -427,7 +427,7 @@ between attempts. Always protect reservations when a journal cannot be read.
 ## ADR-029 - Automate engineering acceptance
 
 The owner chose automatic compiler checks, an independent read-only Codex review and
-a local pre-commit hook for the proposed index. Missing or incomplete review blocks
+an optional local hook for the proposed index. Missing or incomplete review blocks
 acceptance. The implementing agent resolves findings and repeats the checks. The
 owner decides material design changes and has no routine reviewer role.
 Windows CI repeats build and test checks without a reviewer credential.
@@ -445,6 +445,11 @@ On 2026-12-19 Ruben requested focused checks by default for local incremental up
 The gate selects affected suites and checks version-only edits in the compiled hosts.
 Core sync changes, shared configuration, gate changes, unknown scope, final integration
 and CI still require the full suite. See the [selection rules](../standards/automated-review.md#local-test-selection).
+
+On 2026-12-20 Ruben separated saving a revision from engineering acceptance. Git and
+Visual Studio commits run no AegisSync checks by default. Codex verifies its own work
+and may opt in for a single authorized commit. Installer and illustrated guide changes
+use focused checks. Windows CI retains full coverage on push and pull request.
 
 On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
 diff. Keep the clean export matched to the build. Include unchanged files and dependencies

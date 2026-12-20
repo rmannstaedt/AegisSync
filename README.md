@@ -13,19 +13,23 @@ verifiable synchronization jobs so copied files can be trusted after transfer.
 The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for
 large multi-terabyte file sets where ordinary network-based verification is too slow or unreliable.
 
+## User guides for 1.0 RC1
+
+| What you need | Printable guide | Markdown |
+| --- | --- | --- |
+| Decide if AegisSync fits your work and get your first job running on your computers | [User Manual](output/pdf/AegisSync-1.0-RC1-User-Manual-Getting-Started.pdf) | [User Manual](docs/AegisSync-UserManual.md) |
+| Look up a control, Review choice, status, report or recovery setting | [User Reference](output/pdf/AegisSync-1.0-RC1-User-Reference.pdf) | [User Reference](docs/AegisSync-UserReference.md) |
+| Install AegisSync on two Windows PCs and prove a copy in both directions | [Installation Guide](output/pdf/AegisSync-1.0-RC1-Installation-Guide.pdf) | [Installation Guide](docs/AegisSync-InstallationGuide.md) |
+| Deploy, operate, maintain and troubleshoot the services | [Administrator’s Guide](output/pdf/AegisSync-1.0-RC1-Administrators-Guide.pdf) | [Administrator’s Guide](docs/AegisSync-AdministratorsGuide.md) |
+
+The RC1 guides use disposable files. Some screenshots use local console roles to show the app’s controls.
+Follow the Installation Guide for the two-PC checks. The installer with guide edition `1.0-RC1`
+includes all four PDFs in every component selection.
+
 ## Guides for 0.98 beta
 
-| I want to… | Printable guide | Editable source |
-| --- | --- | --- |
-| Install and pair the services on two computers | [Installation Guide](output/pdf/AegisSync-0.98-beta-Installation-Guide.pdf) | [Markdown](docs/AegisSync-InstallationGuide.md) |
-| Make a first verified copy and review changes | [User Manual](output/pdf/AegisSync-0.98-beta-User-Manual.pdf) | [Markdown](docs/AegisSync-UserManual.md) |
-| Monitor jobs, investigate failures and recover safely | [Administrator's Guide](output/pdf/AegisSync-0.98-beta-Administrators-Guide.pdf) | [Markdown](docs/AegisSync-AdministratorsGuide.md) |
-
-The guides use the same practice exercise. The [screenshots](docs/screenshots/0.98-beta)
-show the 0.98 beta desktop. Some examples use local folders on H: to demonstrate a run.
-Use your own paths, disposable files and the same complete acceptance kit on both computers.
-The RC1 acceptance installer includes these 0.98 beta guides in every selection, including endpoint-only installs.
-Open them under **Start → AegisSync Acceptance** or in the installation's `docs` folder.
+The original RC1 acceptance kit bundles the 0.98 beta PDFs under **Start → AegisSync Acceptance**
+and in the installed `docs` folder.
 
 ## Licensing
 
@@ -247,7 +251,8 @@ dotnet build AegisSync.slnx -nodeReuse:false
 
 The solution's tests use xUnit v3 with the Visual Studio test adapter.
 Production builds run architectural checks. See [automated engineering checks](docs/PROJECT-GUIDE.md#automated-engineering-checks)
-for local hook setup, independent review and CI.
+for Codex verification, optional staged checks and CI. Ordinary Git and Visual Studio commits
+run no AegisSync checks.
 
 ```powershell
 dotnet test AegisSync.slnx -nodeReuse:false
@@ -313,7 +318,8 @@ aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 ```
 
-See the [User Manual](docs/AegisSync-UserManual.md) for the desktop workflow, the
+See the [User Manual](docs/AegisSync-UserManual.md) to plan your setup and get your first job running,
+the [User Reference](docs/AegisSync-UserReference.md) for controls and results, the
 [Project Guide](docs/PROJECT-GUIDE.md) for development setups and the
 [CLI Reference](docs/AegisSync-CliReference.md) for commands.
 

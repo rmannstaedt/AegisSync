@@ -16,7 +16,9 @@ Apply this to a one-line fix, a refactor, a plan stage, tooling and test changes
 
 ## Acceptance
 
-Use [the gate](../../tools/architecture/Invoke-Gate.ps1) after each meaningful code change or implementation stage.
+Codex uses [the gate](../../tools/architecture/Invoke-Gate.ps1) after each meaningful code change or implementation stage.
+Ordinary Git and Visual Studio commits are checkpoints and run no AegisSync verification.
+Windows CI still checks pushes and pull requests. Codex remains responsible for verifying its work.
 Run it in a separate PowerShell process. The default `Accept` checks the current working tree against HEAD, including
 nonignored new files. Inspect preflight scope first. Keep unrelated work and private files out of the proposal.
 For a selected staged subset, `Commit` verifies only the index. Never stage unrelated work for a review.
@@ -66,15 +68,22 @@ For a selected staged subset, `Commit` verifies only the index. Never stage unre
   An exclusive file handle covers the history check through disposition, final verification and receipt.
   A byte-identical commit of accepted work receives fresh independent confirmation. Build, test and final
   identity checks always run for the current proposal.
-- Ordinary README, top-level documentation, individual plan, progress and handoff Markdown changes alone require link and consistency checks.
+- Ordinary README, top-level documentation, individual plan, progress and handoff Markdown changes,
+  guide PDFs and screenshot changes alone require link and consistency checks. The local gate checks
+  simple relative guide and image links in the README and top-level docs, and solution PDF references.
+  The installer and the gate share [the guide list](../../installer/guides.json). The gate checks
+  the required PDFs and their headers, plus the matching setup entries and shortcuts.
   Decision records, architecture context, nested agent instructions and templates always require the gate.
   Governance, standards, skill, template, hook, build and CI changes require the code gate.
 - Builds and tests provide evidence for specific cases. Release and live two-machine acceptance remain separate.
 
 ## Local test selection
 
-Use the commit hook once for each authorized commit. A separate working-tree acceptance before the
-same commit duplicates the independent review.
+When authorized to commit its work, Codex verifies the staged proposal once. Use
+`pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Commit` before committing,
+or opt into the configured hook by setting `AEGISSYNC_VERIFY_COMMIT=1` for that Git process only.
+Check the fresh receipt against the actual parent and tree for code changes. A separate working-tree
+acceptance of the same proposal duplicates the independent review. Never set the opt-in persistently.
 
 - Changes confined to a recognized desktop, CLI, infrastructure or service project select its
   affected suites, including known downstream consumers. Changes confined to a test project
@@ -84,6 +93,12 @@ same commit duplicates the independent review.
   `AssemblyVersion`, `FileVersion` and `InformationalVersion`. The gate compares the rest of the
   file against the parent. It checks compiled versions and package metadata for the desktop,
   CLI, Orchestrator and both endpoint projects, and runs the CLI, desktop and architecture suites.
+- The Inno definition, guide manifest, installer build and service configuration scripts and three role templates
+  select the CLI, desktop and architecture suites. The gate checks script syntax, template identities,
+  blank pairing keys and literal repository sources without running setup. These checks leave
+  installed-service verification and release testing separate. A solution change confined to plain
+  documentation file entries selects architecture tests. Project and configuration changes still
+  require full coverage.
 - Core Application and Domain changes, shared build or test configuration, the shared Service host,
   gate changes and unrecognized paths require all suites. Mixed changes take the broadest required
   coverage. Windows CI and final integration run all suites. Use `-FullSuite` for a local integrated check

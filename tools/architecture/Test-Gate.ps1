@@ -11,6 +11,35 @@ function Assert-Blocked {
     throw 'The gate accepted invalid review evidence.'
 }
 
+function New-TestGuideSet {
+    param([string] $Root)
+    $null = New-Item -ItemType Directory -Force -Path "$Root/installer","$Root/output/pdf"
+    Set-Content -LiteralPath "$Root/installer/guides.json" -Value '{"edition":"test","guides":["Manual"]}'
+    Set-Content -LiteralPath "$Root/output/pdf/AegisSync-test-Manual.pdf" -Value '%PDF-1.7'
+    Set-Content -LiteralPath "$Root/installer/AegisSync.iss" -Value @(
+        'Source: "{#BuildDir}\docs\{#GuidePrefix}Manual.pdf"'
+        'Name: "{group}\Manual"; Filename: "{app}\docs\{#GuidePrefix}Manual.pdf"'
+    )
+}
+
+function Test-DiscoveryEncoding {
+    # Emit the bytes VSTest writes for truncated xUnit arguments, even with no UTF-8 terminal.
+    function dotnet {
+        if ($args[1] -eq 'failure') { & pwsh -NoProfile -Command 'exit 1'; return }
+        & pwsh -NoProfile -Command '[Console]::OpenStandardOutput().Write([Text.Encoding]::UTF8.GetBytes("    Prøve···"))'
+    }
+    $previous = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+        $line = Get-TestList 'example.dll'
+        if ($line -cne '    Prøve···' -or [Console]::OutputEncoding.CodePage -ne 437) {
+            throw 'Test discovery corrupted a UTF-8 name or changed the caller encoding.'
+        }
+        Assert-Blocked { Get-TestList 'failure' }
+        if ([Console]::OutputEncoding.CodePage -ne 437) { throw 'Discovery failure left a changed encoding.' }
+    } finally { [Console]::OutputEncoding = $previous }
+}
+
 # Model two successive review corrections. No previous verdict or TRX is counted
 # toward the new proposal, only evidence that this exact shared host ran in full.
 function Test-HostRetry {
@@ -299,6 +328,27 @@ if ((Get-StageSelection @() $planText $inventory) -or
 }
 
 $localCases = @($suites.Keys | ForEach-Object { Get-CaseIdentity $_ "$_.Passing" })
+Test-DiscoveryEncoding
+$oldSolution = '<Solution><Folder Name="/Guides/"><File Path="output/pdf/old.pdf"/></Folder><Project Path="App.csproj"/></Solution>'
+$newSolution = $oldSolution.Replace('old.pdf','new.pdf')
+$guides = Test-GuideItemsOnly $oldSolution $newSolution
+if (!$guides) { throw 'Updating guide entries should keep the check focused.' }
+foreach ($other in $newSolution.Replace('App.csproj','Other.csproj'), $newSolution.Replace('new.pdf','new.targets'),
+        $newSolution.Replace('<File ', '<File Extra="true" '), '<broken>') {
+    if (Test-GuideItemsOnly $oldSolution $other) { throw 'A solution change was mistaken for a guide update.' }
+}
+$docs = @('README.md', 'docs/Manual.md', 'docs/screenshots/1.0-rc1/about.png', 'output/pdf/old.pdf', 'output/pdf/new.pdf')
+if (Test-ReviewRequired $docs) { throw 'Illustrated guides need documentation checks only.' }
+$package = $docs + @('installer/build-installer.ps1','installer/AegisSync.iss','installer/guides.json','installer/Configure-Service.ps1',
+    'installer/roles/Firebird.json','installer/roles/Aegis.json','installer/roles/Orchestrator.json','AegisSync.slnx')
+if (!(Test-ReviewRequired $package)) { throw 'Installer edits still require review.' }
+$packScope = Get-LocalSelection $package @() $localCases -GuideItemsOnly $guides
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Cli.Tests','AegisSync.Presentation.Wpf.Tests') $packScope.Selection.Suites
+if (!(Get-LocalSelection $package @() $localCases).Selection.Full) { throw 'An unclassified solution edit requires all suites.' }
+foreach ($extraPath in 'installer/new.ps1','src/AegisSync.Domain/Job.cs','tools/architecture/Verification.ps1','docs/AGENTS.md') {
+    $mixed = Get-LocalSelection ($package + $extraPath) @() $localCases -GuideItemsOnly $true
+    if (!$mixed.Selection.Full) { throw "Packaging changes narrowed $extraPath." }
+}
 $localScope = Get-LocalSelection @('src/AegisSync.Presentation/ViewModels/Jobs.cs', 'README.md') @() $localCases
 Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Presentation.Tests','AegisSync.Presentation.Wpf.Tests') $localScope.Selection.Suites
 Assert-Discovery @($localCases | Where-Object { $_ -match '^aegissync\.(architecture|presentation(\.wpf)?)\.tests\|' }) $localScope.Cases
@@ -372,6 +422,31 @@ try {
     Assert-ReviewResult $path 'expected' $schema
     $output = [IO.Directory]::CreateTempSubdirectory('AegisOutput-')
     try {
+        $guidesRoot = (New-Item -ItemType Directory -Path "$($output.FullName)/guides").FullName
+        Copy-Item -LiteralPath "$PSScriptRoot/../../installer" -Destination $guidesRoot -Recurse
+        New-TestGuideSet $guidesRoot
+        Set-Content -LiteralPath "$guidesRoot/README.md" -Value '[Guide](missing.pdf)'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        Set-Content -LiteralPath "$guidesRoot/README.md" -Value '[Guide](README.md#overview)'
+        Assert-GuideFiles $guidesRoot
+        Set-Content -LiteralPath "$guidesRoot/installer/guides.json" -Value '{"edition":"missing","guides":["Manual"]}'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        New-TestGuideSet $guidesRoot
+        Set-Content -LiteralPath "$guidesRoot/output/pdf/AegisSync-test-Manual.pdf" -Value 'damaged'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        New-TestGuideSet $guidesRoot
+        Add-Content -LiteralPath "$guidesRoot/installer/AegisSync.iss" -Value 'Filename: "{app}\docs\{#GuidePrefix}Unknown.pdf"'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        New-TestGuideSet $guidesRoot
+        Set-Content -LiteralPath "$guidesRoot/AegisSync.slnx" -Value $oldSolution
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        Add-Content -LiteralPath "$guidesRoot/installer/AegisSync.iss" -Value 'Source: "{#RepoDir}\README.md"'
+        Assert-InstallerInputs $guidesRoot
+        Add-Content -LiteralPath "$guidesRoot/installer/AegisSync.iss" -Value 'Source: "{#RepoDir}\missing.md"'
+        Assert-Blocked { Assert-InstallerInputs $guidesRoot }
+        New-TestGuideSet $guidesRoot
+        Set-Content -LiteralPath "$guidesRoot/installer/roles/Firebird.json" -Value '{"Role":"endpoint","EndpointId":"firebird","PairingKey":"example"}'
+        Assert-Blocked { Assert-InstallerInputs $guidesRoot }
         Test-HostRetry "$($output.FullName)/host" $schema $ok $inputs $planText $inventory
         Test-ReviewerProcess $output.FullName
         # Even a multi-megabyte correction must stay on disk and outside the CLI message.

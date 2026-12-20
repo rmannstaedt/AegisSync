@@ -136,9 +136,10 @@ function Get-GateSnapshot {
 
 function Test-ReviewRequired {
     param([string[]] $Paths)
-    # Only ordinary narrative documents are exempt. Governance and build changes are reviewed too.
+    # Ordinary documentation and its illustrations get local file checks. Governance stays in scope.
     foreach ($file in $Paths) {
         if ($file -match '(^|/)(AGENTS|SKILL|decisions|architecture)\.md$') { return $true }
+        if ($file -cmatch '^(?:(?:output/pdf|docs)/[^/]+\.pdf|docs/screenshots/(?:[^/]+/)*[^/]+\.(?:png|jpe?g))\z') { continue }
         if ($file -notmatch '^(README\.md|docs/[^/]+\.md|\.agents/context/(progress|HANDOFF)\.md|\.agents/implementation-plans/(active|completed|superseded)/[^/]+\.md)$') {
             return $true
         }

@@ -3,7 +3,12 @@
 This guide is the practical entry point for the current AegisSync solution.
 
 The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
-are maintained in `Directory.Build.props`. The available illustrated guides cover 0.98 beta.
+are maintained in `Directory.Build.props`. The [User Manual](AegisSync-UserManual.md) covers
+choosing a sync workflow and getting it running in your setup. The
+[User Reference](AegisSync-UserReference.md) covers controls, reports and recovery.
+The [Installation Guide](AegisSync-InstallationGuide.md) walks through a two-PC setup. The
+[Administrator’s Guide](AegisSync-AdministratorsGuide.md) covers operation, maintenance and recovery.
+The [README guide index](../README.md#user-guides-for-10-rc1) links the four RC1 PDFs.
 
 The [Community and Professional licenses](../LICENSE) accompany published builds.
 Read both offline under **About AegisSync → View license**. Community covers personal use,
@@ -232,6 +237,10 @@ ViewModels and UI state. Service/CLI/WPF hosts wire the system.
 
 ## Automated engineering checks
 
+**You can commit from Visual Studio or Git whenever you need a checkpoint.** Ordinary
+commits run no AegisSync verification. Codex checks its own changes, and Windows CI
+checks pushes and pull requests. A local commit alone does not publish your files.
+
 The build-only analyzer in `tools/AegisSync.Architecture` checks production references and selected
 responsibility boundaries. The [acceptance rules](../.agents/standards/automated-review.md) cover
 the SOLID review, baseline and failure policy. Production binaries do not require the analyzer.
@@ -247,34 +256,31 @@ settings, run the following at the repository root. Expect the current commit ID
 codex.exe -c windows.sandbox=mxc sandbox --include-managed-config --permission-profile :read-only -- git rev-parse HEAD
 ```
 
-For a trusted fresh checkout, inspect
-the existing hook configuration and the active hooks directory before enabling the versioned hook.
-Use the second command only if the checkout has no existing hooks to preserve. Otherwise retain
-the current configuration and have the existing pre-commit dispatcher run
-`pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Commit` as its final check.
-Propagate every nonzero exit code.
-
-```powershell
-git config --get core.hooksPath
-git config --local core.hooksPath .githooks
-```
-
-The implementing agent runs these commands before editing and after each meaningful code change.
+Codex runs preflight before editing and checks its work after a meaningful change.
 
 ```powershell
 pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Preflight
 pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept
 ```
 
-When committing an authorized stage, use the pre-commit gate as its acceptance check.
-Skip the duplicate `-Mode Accept` invocation. Local runs select affected suites, including known
-downstream consumers. Version-only changes check the compiled version metadata across the executable
-projects. Core sync and domain changes, shared configuration, unresolved scope, gate changes, final
+For an authorized commit, Codex can use `-Mode Commit` on the staged changes in place of
+`-Mode Accept`. This works without configuring Git hooks. If `git config --get core.hooksPath`
+already points to `.githooks`, Codex can instead set `AEGISSYNC_VERIFY_COMMIT=1` for that
+one Git process. Leave it unset in the user and system environment. Preserve existing
+hooks and remove any older custom dispatcher call that unconditionally runs the AegisSync gate.
+For code changes, confirm that the new `accepted.txt` matches the parent and tree of the commit.
+
+Local checks cover guide links, solution PDF references and the [installer guide list](../installer/guides.json).
+Each required PDF must exist, have a PDF header and match the setup files and shortcuts.
+Installer changes add script, role and source checks, plus architecture, CLI and desktop tests.
+Changing only the solution's guide entries selects architecture tests. Version-only changes
+check compiled metadata across the executable projects. Core sync and domain changes,
+shared configuration, unresolved scope, gate changes, final
 integration and CI require all suites. Use `-FullSuite` for integrated local verification.
 Check `selection.json` for the actual scope. See the [selection rules](../.agents/standards/automated-review.md#local-test-selection).
 
-The pre-commit hook runs `-Mode Commit` on a private copy of the proposed index. This includes
-partially staged application changes. The hook checks its executable bit and compares the bootstrap
+Staged verification runs on a private copy of the proposed index. This includes
+partially staged application changes. The gate checks the hook's executable bit and compares the bootstrap
 scripts to the staged blobs before loading helpers. It checks those same entries and the exported
 script text again in the private snapshot. Working-tree acceptance also matches the loaded script text
 against its private snapshot, without requiring staging. Working-tree checks reject hidden tracked paths

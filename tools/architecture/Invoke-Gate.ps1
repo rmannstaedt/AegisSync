@@ -45,6 +45,8 @@ try {
 $evidence = (New-Item -ItemType Directory -Path "artifacts/architecture/runs/$([guid]::NewGuid().ToString('N'))").FullName
 Write-Host "Architecture evidence at $evidence"
 if ($Mode -eq 'CI') {
+    Assert-GuideFiles $root
+    Assert-InstallerInputs $root
     Invoke-Verification $root $evidence
     Write-Host 'Deterministic checks passed. CI does not issue local independent review acceptance.'
     exit 0
@@ -63,19 +65,31 @@ try {
     }
 
     $closingPlan = $change.Files -cmatch '^\.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation\.md$'
+    $work = Join-Path $scratch.FullName 'work'
+    if ($change.Files -cmatch '^(README\.md|docs/|output/pdf/|AegisSync\.slnx|installer/)') {
+        Assert-GuideFiles $work
+    }
+    if ($change.Files -cmatch '^installer/') { Assert-InstallerInputs $work }
     if (!$FullSuite -and !$closingPlan -and !(Test-ReviewRequired $change.Files)) {
         Write-Host 'No code or enforcement changes in this proposal.'
         exit 0
     }
-    $work = Join-Path $scratch.FullName 'work'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
     $parentProps = if ($change.Files -ccontains 'Directory.Build.props') {
         $propsAtParent = & git show "$($change.Parent):Directory.Build.props" 2>$null
         if ($LASTEXITCODE -eq 0) { $propsAtParent -join "`n" }
     }
+    $guideItemsOnly = $false
+    if ($change.Files -ccontains 'AegisSync.slnx' -and (Test-Path -LiteralPath "$work/AegisSync.slnx")) {
+        $parentSolution = & git show "$($change.Parent):AegisSync.slnx" 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            $guideItemsOnly = Test-GuideItemsOnly ($parentSolution -join "`n") ([IO.File]::ReadAllText("$work/AegisSync.slnx"))
+        }
+    }
     Invoke-OutsideGateCheckout {
-        Invoke-Verification $work $evidence $change.Files $change.Scope -ParentProps $parentProps -FullSuite:($FullSuite -or $closingPlan)
+        Invoke-Verification $work $evidence $change.Files $change.Scope -ParentProps $parentProps `
+            -FullSuite:($FullSuite -or $closingPlan) -GuideItemsOnly $guideItemsOnly
     }
 
     # Never read sources or the response schema from a directory in which the build ran.

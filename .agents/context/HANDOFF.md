@@ -2,6 +2,14 @@
 
 ## Current Objective
 
+### 2026-12-20 · Local commits and RC1 guides
+
+Ordinary Git and Visual Studio commits run no AegisSync checks. Codex verifies its work
+using [the local selection rules](../standards/automated-review.md#local-test-selection).
+Keep CI enabled. Leave the commit opt-in unset outside a single verified Git invocation.
+The [RC1 guide index](../../README.md#user-guides-for-10-rc1) lists the four illustrated
+guides bundled in the updated installer. Installed services and two-machine acceptance remain pending.
+
 ### 2026-12-19 · Whole-solution remediation
 
 The [14-stage remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
@@ -36,7 +44,7 @@ of a pending publication. Committed stages passed the pre-commit gate. Nothing w
 
 Follow [ADR-029](decisions.md#adr-029---automate-engineering-acceptance) and
 [the automated gate](../standards/automated-review.md) before closing code work.
-The local hook is configured per checkout. A fresh clone needs setup.
+Staged verification also works directly from PowerShell without configuring hooks.
 Local changes normally use [focused test selection](../standards/automated-review.md#local-test-selection).
 
 ### 2026-12-18 · File access resilience
@@ -143,7 +151,7 @@ the revision containing both the Run button and baseline changes. Installed-serv
 The Jobs pane and job editor no longer offer a Compare column. Run uses Fast, and Run with deep
 verify uses Checksum for the whole run, including Refresh. Transfer checks and reviewed removal
 checks remain mandatory. A deep two-way comparison after Fast asks for a decision on differences
-when there is no checksum baseline. See the [User Manual](../../docs/AegisSync-UserManual.md#choose-a-comparison).
+when there is no checksum baseline. See the [User Reference](../../docs/AegisSync-UserReference.md#choose-a-comparison).
 
 The Release build passed with zero warnings and errors. All 1,353 tests passed with no skips,
 including the new two-way case and WPF tests. Results are in `artifacts/job-comparison/release-2/`.
@@ -379,7 +387,7 @@ no build was required for the documentation edits themselves.
   acceptance remains pending.
 - Two-way sync requires matching Orchestrator and endpoint builds. Actual separate-host storage,
   Recycle Bin behavior under the endpoint account, and process restart acceptance remain pending.
-- The 0.98 beta installer candidate and illustrated guides are available. Live installation, Windows
+- The 1.0 RC1 installer candidate and illustrated guides are available. Live installation, Windows
   service restart, and removal verification remain pending.
 - Restart running app/service processes after code changes before judging UI behavior; several
   issues during testing were stale-binary observations.

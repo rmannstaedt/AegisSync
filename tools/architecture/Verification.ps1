@@ -61,14 +61,27 @@ function Get-ReportedCases {
     }
 }
 
+function Get-TestList {
+    param([string] $AssemblyPath)
+    # VSTest writes UTF-8. A background Git process can start PowerShell on an OEM code page.
+    $previous = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $cases = & dotnet vstest $AssemblyPath --ListTests
+        if ($LASTEXITCODE -ne 0) { throw "Unfiltered test discovery failed for $AssemblyPath." }
+        return $cases
+    } finally {
+        [Console]::OutputEncoding = $previous
+    }
+}
+
 function Get-UnfilteredCases {
     # Discover from compiled containers, without the MSBuild test selection or project run settings.
     $files = Get-ChildItem -Path 'tests/*/bin/Release/net11.0*/AegisSync.*.Tests.dll' -File |
         Where-Object { $_.BaseName -eq $_.Directory.Parent.Parent.Parent.Name }
     if (!$files) { throw 'No test assemblies found for discovery.' }
     foreach ($file in $files) {
-        $cases = & dotnet vstest $file.FullName --ListTests
-        if ($LASTEXITCODE -ne 0) { throw "Unfiltered test discovery failed for $($file.Name)." }
+        $cases = Get-TestList $file.FullName
         $names = @($cases | Where-Object { $_ -match '^    \S' })
         if (!$names.Count) { throw "Empty test discovery for $($file.Name)." }
         foreach ($name in $names) { Get-CaseIdentity $file.BaseName $name.Trim() }
@@ -185,7 +198,7 @@ function Find-HostCoverage {
 function Get-LocalSelection {
     param([string[]] $Paths, [string[]] $Lines, [string[]] $Inventory,
         [string] $Evidence, [string] $Scope, [string] $HostHash, [string] $Schema,
-        [bool] $VersionOnly, [bool] $FullSuite)
+        [bool] $VersionOnly, [bool] $FullSuite, [bool] $GuideItemsOnly)
     $shared = $script:SharedServiceFixture
     $target = $null
     $baseline = $null
@@ -206,7 +219,7 @@ function Get-LocalSelection {
         $target = Get-StageSelection $Paths $Lines $Inventory
         if ($target) { $stage = $target.Stage }
     }
-    $suites = if (!$FullSuite -and !$target -and !$Lines) { Get-AffectedSuites $Paths $VersionOnly }
+    $suites = if (!$FullSuite -and !$target -and !$Lines) { Get-AffectedSuites $Paths $VersionOnly $GuideItemsOnly }
     $cases = if ($target) { $target.Cases } elseif ($suites) {
         $Inventory | Where-Object { $suites -contains $_.Split('|')[0] }
     } else { $Inventory }
@@ -224,7 +237,7 @@ function Get-LocalSelection {
 }
 
 function Get-AffectedSuites {
-    param([string[]] $Paths, [bool] $VersionOnly)
+    param([string[]] $Paths, [bool] $VersionOnly, [bool] $GuideItemsOnly)
     if (!$Paths) { return }
     # Keep downstream consumers in scope. Core sync and domain changes reach the
     # entire workflow. Unknown paths or changes to its build and test setup run all suites.
@@ -241,7 +254,9 @@ function Get-AffectedSuites {
     $null = $affected.Add('Architecture')
     foreach ($path in $Paths) {
         if (!(Test-ReviewRequired @($path))) { continue }
-        if ($path -ceq 'Directory.Build.props' -and $VersionOnly) {
+        if ($path -ceq 'AegisSync.slnx' -and $GuideItemsOnly) { continue }
+        if (($path -ceq 'Directory.Build.props' -and $VersionOnly) -or
+            $path -cmatch '^installer/(?:AegisSync\.iss|guides\.json|(?:build-installer|Configure-Service)\.ps1|roles/(?:Aegis|Firebird|Orchestrator)\.json)\z') {
             $affected.UnionWith([string[]] @('Cli', 'Presentation.Wpf'))
         } elseif ($path -cmatch '^src/AegisSync\.([^/]+)/.+\.(cs|xaml)$' -and $consumers.ContainsKey($Matches[1])) {
             $affected.UnionWith([string[]] $consumers[$Matches[1]])
@@ -251,6 +266,115 @@ function Get-AffectedSuites {
         } else { return }
     }
     $affected | Sort-Object | ForEach-Object { "AegisSync.$_.Tests" }
+}
+
+function Assert-PackagedGuides {
+    param([string] $Tree)
+    # Read the same data as build-installer.ps1 without executing the proposed build script.
+    $set = Get-Content -LiteralPath "$Tree/installer/guides.json" -Raw | ConvertFrom-Json
+    if ($set.edition -isnot [string] -or $set.edition -notmatch '^[a-z0-9][a-z0-9.-]*\z' -or
+        $set.guides -isnot [array] -or !$set.guides.Count) { throw 'Invalid installer guide edition or list.' }
+    foreach ($guide in $set.guides) {
+        if ($guide -isnot [string] -or $guide -notmatch '^[a-z0-9-]+\z') { throw 'Invalid installer guide name.' }
+        $file = "$Tree/output/pdf/AegisSync-$($set.edition)-$guide.pdf"
+        $stream = [IO.File]::OpenRead($file)
+        try {
+            $header = [byte[]]::new(5)
+            if ($stream.Read($header, 0, 5) -ne 5 -or [Text.Encoding]::ASCII.GetString($header) -cne '%PDF-') {
+                throw "Expected a PDF guide at '$file'."
+            }
+        } finally { $stream.Dispose() }
+    }
+    $setup = Get-Content -LiteralPath "$Tree/installer/AegisSync.iss" | Where-Object { $_ -cnotmatch '^\s*;' }
+    foreach ($prefix in 'Source: "{#BuildDir}\docs\{#GuidePrefix}', 'Filename: "{app}\docs\{#GuidePrefix}') {
+        $pattern = [regex]::Escape($prefix) + '([a-zA-Z0-9-]+)\.pdf"'
+        $names = @(foreach ($line in $setup) { if ($line -cmatch $pattern) { $Matches[1] } })
+        if (!$names.Count -or (Compare-Object $set.guides $names -CaseSensitive)) {
+            throw "Setup PDF files and shortcuts must match installer/guides.json. Check $prefix."
+        }
+    }
+}
+
+function Assert-GuideFiles {
+    param([string] $Tree)
+    Assert-PackagedGuides $Tree
+    # Include unchanged pages so removing a linked PDF or screenshot cannot leave a dangling link.
+    $pages = @("$Tree/README.md")
+    if (Test-Path -LiteralPath "$Tree/docs") {
+        $pages += Get-ChildItem -LiteralPath "$Tree/docs" -File -Filter '*.md' | ForEach-Object FullName
+    }
+    foreach ($page in $pages) {
+        if (!(Test-Path -LiteralPath $page -PathType Leaf)) { continue }
+        $parent = Split-Path -Parent $page
+        Get-Content -LiteralPath $page | ForEach-Object {
+            foreach ($link in [regex]::Matches($_, '\]\((?<file>[\w./-]+\.(?:md|pdf|png|jpe?g))(?:#[^)]*)?\)')) {
+                $relative = $link.Groups['file'].Value
+                $target = [IO.Path]::GetFullPath($relative, $parent)
+                if ([IO.Path]::GetRelativePath($Tree, $target) -match '^\.\.([\\/]|$)' -or
+                    !(Test-Path -LiteralPath $target -PathType Leaf)) {
+                    throw "Missing local guide link '$relative' in $page."
+                }
+            }
+        }
+    }
+    if (Test-Path -LiteralPath "$Tree/AegisSync.slnx") {
+        $solution = [Xml.Linq.XDocument]::Load("$Tree/AegisSync.slnx")
+        foreach ($entry in $solution.Descendants('File')) {
+            $path = $entry.Attribute('Path').Value
+            if ($path -cmatch '^output/pdf/[\w.-]+\.pdf\z' -and !(Test-Path -LiteralPath "$Tree/$path" -PathType Leaf)) {
+                throw "Missing illustrated guide $path."
+            }
+        }
+    }
+    Write-Host 'Local guide links and solution PDF references checked.'
+}
+
+function Assert-InstallerInputs {
+    param([string] $Tree)
+    # Parse the scripts and templates without publishing, registering services or running setup.
+    foreach ($script in 'build-installer.ps1','Configure-Service.ps1') {
+        $errors = $null
+        $null = [Management.Automation.Language.Parser]::ParseFile("$Tree/installer/$script", [ref]$null, [ref]$errors)
+        if ($errors) { throw "Cannot parse $script. $($errors[0].Message)" }
+    }
+    foreach ($role in 'Orchestrator','Firebird','Aegis') {
+        $template = Get-Content -Raw -LiteralPath "$Tree/installer/roles/$role.json" | ConvertFrom-Json
+        $expected = if ($role -eq 'Orchestrator') { 'orchestrator' } else { 'endpoint' }
+        if ($template.Role -cne $expected -or $template.PairingKey -cne '' -or
+            ($expected -eq 'endpoint' -and $template.EndpointId -cne $role.ToLowerInvariant())) {
+            throw "Check the role, endpoint identity and blank pairing key in $role.json."
+        }
+    }
+    foreach ($line in Get-Content -LiteralPath "$Tree/installer/AegisSync.iss") {
+        if ($line -match '^Source: "\{#RepoDir\}\\([^"]+)"' -and
+            !(Test-Path -LiteralPath "$Tree/$($Matches[1])" -PathType Leaf)) {
+            throw "Missing setup source. $line"
+        }
+    }
+    Write-Host 'Installer scripts, service templates and repository sources checked.'
+}
+
+function Test-GuideItemsOnly {
+    param([string] $Before, [string] $After)
+    # Ignore only plain document entries directly under solution folders. All projects,
+    # configurations, attributes and other nodes must still match the parent.
+    try {
+        $documents = foreach ($text in $Before, $After) {
+            $doc = [Xml.Linq.XDocument]::Parse($text)
+            if ($doc.DocumentType -or $doc.Root.Name.ToString() -cne 'Solution') { return $false }
+            foreach ($folder in $doc.Root.Elements('Folder')) {
+                foreach ($item in @($folder.Elements('File'))) {
+                    $path = $item.Attribute('Path')
+                    if ($path -and !$item.FirstNode -and @($item.Attributes()).Count -eq 1 -and
+                        $path.Value -cmatch '^(?:README\.md|docs/[\w.-]+\.md|output/pdf/[\w.-]+\.pdf)\z') {
+                        $item.Remove()
+                    }
+                }
+            }
+            $doc
+        }
+        return [Xml.Linq.XNode]::DeepEquals($documents[0], $documents[1])
+    } catch { return $false }
 }
 
 function Get-VersionFields {
@@ -307,7 +431,7 @@ function Assert-ExecutableVersions {
 # CI never passes proposal paths and always requires the complete inventory.
 function Invoke-Verification {
     param([string] $Tree, [string] $Evidence, [string[]] $LocalPaths = @(), [string] $Scope = '',
-        [string] $ParentProps, [switch] $FullSuite)
+        [string] $ParentProps, [switch] $FullSuite, [bool] $GuideItemsOnly)
     Push-Location -LiteralPath $Tree
     try {
         $planPath = '.agents/implementation-plans/active/2026-12-18-whole-solution-remediation.md'
@@ -341,7 +465,7 @@ function Invoke-Verification {
             }
         }
         $pick = Get-LocalSelection $LocalPaths $planLines $expected $Evidence $Scope $hostHash `
-            "$PSScriptRoot/review.schema.json" $versionOnly $FullSuite
+            "$PSScriptRoot/review.schema.json" $versionOnly $FullSuite $GuideItemsOnly
         $selection = $pick.Selection
         $expected = $pick.Cases
         $filter = $selection.Filter

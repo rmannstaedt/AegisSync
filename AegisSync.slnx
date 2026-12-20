@@ -47,9 +47,10 @@
     <File Path="docs/AegisSync-UIConcept.md" />
   </Folder>
   <Folder Name="/Project Guidance/Illustrated guides/">
-    <File Path="output/pdf/AegisSync-0.98-beta-Installation-Guide.pdf" />
-    <File Path="output/pdf/AegisSync-0.98-beta-User-Manual.pdf" />
-    <File Path="output/pdf/AegisSync-0.98-beta-Administrators-Guide.pdf" />
+    <File Path="output/pdf/AegisSync-1.0-RC1-Installation-Guide.pdf" />
+    <File Path="output/pdf/AegisSync-1.0-RC1-User-Manual-Getting-Started.pdf" />
+    <File Path="output/pdf/AegisSync-1.0-RC1-User-Reference.pdf" />
+    <File Path="output/pdf/AegisSync-1.0-RC1-Administrators-Guide.pdf" />
   </Folder>
   
   <Folder Name="/Project Guidance/.agents/" />

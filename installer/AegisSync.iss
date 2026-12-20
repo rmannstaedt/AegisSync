@@ -1,3 +1,5 @@
+#define GuidePrefix "AegisSync-" + GuideEdition + "-"
+
 [Setup]
 AppId={{374B53E1-FB69-4F9B-BD0A-5A824F716247}
 AppName=AegisSync Acceptance
@@ -39,9 +41,10 @@ Source: "{#RepoDir}\installer\roles\Orchestrator.json"; DestDir: "{app}\Roles"; 
 Source: "{#RepoDir}\installer\roles\Firebird.json"; DestDir: "{app}\Roles"; Components: firebird; Flags: ignoreversion
 Source: "{#RepoDir}\installer\roles\Aegis.json"; DestDir: "{app}\Roles"; Components: aegis; Flags: ignoreversion
 Source: "{#RepoDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\docs\AegisSync-Installation-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "{#BuildDir}\docs\AegisSync-User-Manual.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "{#BuildDir}\docs\AegisSync-Administrators-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\{#GuidePrefix}Installation-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\{#GuidePrefix}User-Manual-Getting-Started.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\{#GuidePrefix}User-Reference.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#BuildDir}\docs\{#GuidePrefix}Administrators-Guide.pdf"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-AcceptanceInstallation.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-Operations.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "{#RepoDir}\docs\AegisSync-CliReference.md"; DestDir: "{app}\docs"; Flags: ignoreversion
@@ -51,11 +54,18 @@ Source: "{#BuildDir}\build-info.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\AegisSync"; Filename: "{app}\Desktop\AegisSync.Presentation.Wpf.exe"; Parameters: "--orchestrator-url aegissync://localhost:51428"; WorkingDir: "{app}\Desktop"; Components: desktop
-Name: "{group}\Installation Guide"; Filename: "{app}\docs\AegisSync-Installation-Guide.pdf"
-Name: "{group}\User Manual"; Filename: "{app}\docs\AegisSync-User-Manual.pdf"
-Name: "{group}\Administrator's Guide"; Filename: "{app}\docs\AegisSync-Administrators-Guide.pdf"
+Name: "{group}\Installation Guide"; Filename: "{app}\docs\{#GuidePrefix}Installation-Guide.pdf"
+Name: "{group}\User Manual"; Filename: "{app}\docs\{#GuidePrefix}User-Manual-Getting-Started.pdf"
+Name: "{group}\User Reference"; Filename: "{app}\docs\{#GuidePrefix}User-Reference.pdf"
+Name: "{group}\Administrator's Guide"; Filename: "{app}\docs\{#GuidePrefix}Administrators-Guide.pdf"
 Name: "{group}\Acceptance installation guide"; Filename: "{app}\docs\AegisSync-AcceptanceInstallation.md"
 Name: "{group}\Operator guide"; Filename: "{app}\docs\AegisSync-Operations.md"
+
+[InstallDelete]
+; These three unversioned paths belong to the previous bundled guide set.
+Type: files; Name: "{app}\docs\AegisSync-Installation-Guide.pdf"
+Type: files; Name: "{app}\docs\AegisSync-User-Manual.pdf"
+Type: files; Name: "{app}\docs\AegisSync-Administrators-Guide.pdf"
 
 [Code]
 function HasRegisteredRole(): Boolean;

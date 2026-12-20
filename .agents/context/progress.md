@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-19
+Updated: 2026-12-20
 
 ## Current state
 
@@ -44,7 +44,7 @@ The [scan efficiency and progress accuracy plan](../implementation-plans/complet
 is complete. Each affected checksum pass uses one fewer recursive walk. The preparation summary
 shows confirmed hash counts and bytes. The standard Release suite passed 1,376 tests with 16 opt-in
 skips. The full suite passed 1,392 tests with desktop, performance and extended disk timing enabled.
-A fresh installer and attended two-host acceptance remain pending. See the [handoff](HANDOFF.md).
+Attended two-host acceptance remains pending. See the [handoff](HANDOFF.md).
 
 On 16 December the desktop Run buttons took over comparison selection for the whole job.
 Both modes now build two-way baselines from selection inventories and verified action results.
@@ -59,13 +59,15 @@ UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 
 The current source version is **1.0 RC1** (`1.0.0-rc.1`).
 
-The [User Manual](../../docs/AegisSync-UserManual.md), [Installation Guide](../../docs/AegisSync-InstallationGuide.md)
-and [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) cover 0.98 beta.
-The illustrated edition uses [screenshots](../../docs/screenshots/0.98-beta) of the WPF views
-with practice data. Its local copy exercise used isolated console roles.
-The [README](../../README.md#guides-for-098-beta) links the corresponding PDFs. The current
-[licenses](../../LICENSE) apply to the beta and accompanying guides. The 0.98 beta installer
-ships the three PDFs and their shortcuts for every role. Local placement checks covered
+The [RC1 User Manual](../../docs/AegisSync-UserManual.md) explains when to use AegisSync,
+how to match it to your computers and how to prove a first job. The
+[RC1 User Reference](../../docs/AegisSync-UserReference.md) covers controls, states, reports
+and recovery. Both use [WPF captures](../../docs/screenshots/1.0-rc1) from a disposable practice run.
+The [README guide index](../../README.md#user-guides-for-10-rc1) links the printable editions.
+The [Installation Guide](../../docs/AegisSync-InstallationGuide.md) covers a two-PC setup.
+The [Administrator's Guide](../../docs/AegisSync-AdministratorsGuide.md) explains how to
+operate and troubleshoot RC1. The installer with guide edition `1.0-RC1`
+ships all four PDFs and their shortcuts for every role. Local placement checks covered
 the three presets and a custom selection. Installed Windows services and separate hosts
 still need acceptance.
 
@@ -252,19 +254,9 @@ still uses the fixed pair. Storefront selection is independent of Phase 16.
 
 ## Verification expectations
 
-After meaningful source changes run:
-
-```powershell
-dotnet build AegisSync.slnx -nodeReuse:false
-dotnet test AegisSync.slnx -nodeReuse:false
-```
-
-Run CLI tests explicitly when CLI code changes, because the solution file may not include every CLI
-test project:
-
-```powershell
-dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
-```
+Codex follows [automated acceptance](../standards/automated-review.md) for its own work.
+Local checks select affected suites. Ordinary Git and Visual Studio commits stay independent
+of verification. Windows CI retains full coverage.
 
 Opt-in WPF smoke tests require:
 
