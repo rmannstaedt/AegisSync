@@ -1,8 +1,56 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-20
+Updated: 2026-12-21
 
 ## Current state
+
+### Endpoint regression checks
+
+On 20 December, the clean `dev` baseline at `378cc7f2` passed 187 endpoint cases.
+Adding only the Praxis test patch reproduced 14 failures in 205 cases. Six involved
+two-way pins, four staging-volume lookup, two ordinary Mirror source checks and two
+root wait samples. The four additional controls passed. Production changes were
+developed against this checkout. No historical correction patch was used.
+
+The endpoint now charges repeatable precommit access failures to the affected row,
+protects uncertain renames and rejects an unusable ordinary Mirror source before
+receiver dispatch. The active claim preserves a root wait across restart. Preparation
+and execution readers clear it on settlement. See the [recovery rules](../../docs/AegisSync-ResumeRecoveryDesign.md).
+
+Independent review of the first proposal identified a lost lock deadline when the first
+wait write failed. Tests reproduced the extra root probe with and without process loss,
+and premature terminal progress for a group with another root waiting. Admission now
+records a conservative probe start. Before any further probe the endpoint must publish
+the retained wait or settle on expiry. Preparation waits for all roots to finish.
+
+Follow-up review found a signed Pause could arrive during the first blocked root
+probe. The endpoint now records the lock before acknowledging Pause, including when
+that write must be retried after restart. A late Resume settles from evidence alone.
+
+On 21 December, three new cases exercised Pause during Mirror source directory pinning.
+All three failed against the earlier implementation from proposal `4160efa8` and passed
+with the fix. They cover a late Resume on the same worker, after restart, and after
+the first wait write failed and the worker restarted. Each case checks that the endpoint
+neither reopens the expired root nor authorizes a change.
+
+Staged review found a destination outage could defer the whole claim. The same
+interruption also stalled later source rows and the receiver waiting for their proofs.
+Pin and volume tests reproduced both directions. Each endpoint now journals the affected
+row's retry without charging an attempt. The receiver can use a matching source wait
+to reach later proofs. Tests also cover a pending rename, mixed waits, restart during
+the outage and recovery without repeating successful work.
+
+Local Release runs passed 229 endpoint tests and 130 focused Infrastructure cases.
+Evidence under `artifacts/endpoint-rc1/` includes `baseline`, `praxis-red`,
+`journal-red`, `multi-red`, `pause-red`, `mirror-pause-red`, `mirror-pause-all`,
+`outage-red`, `outage-proof-red`, `outage-all` and `reader-pause`. The latter two cover recovery, signed cancellation,
+deadline expiry, retry counts, progress readers and the Orchestrator's withheld Mirror
+dispatch. The solution build passed with zero warnings and errors. The independent
+acceptance record is the matching staged gate receipt described in the
+[handoff](HANDOFF.md#current-objective). The owner authorized packaging RC1 and committing
+locally. Push, live two-PC tests and installed-service checks remain outstanding.
+
+### Earlier remediation and RC1
 
 The [whole-solution remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md)
 is complete for local engineering acceptance. Stage 1 closed H1 and R2, protecting active writers and settling failed payload locations.
@@ -24,8 +72,8 @@ records direct read-only reviews and the per-interruption recovery setting. All 
 Engineering acceptance now has a [build analyzer and independent review gate](../standards/automated-review.md).
 The architectural starting measurements are separate from the remediation evidence.
 
-Endpoints own lock waits for preparation, transfers and Mirror. Waits are scoped to one
-action in one batch. Never access a file for an expired action. A known job journal with
+Endpoints own lock waits for preparation, transfers and Mirror. A row wait affects its
+action and a root wait affects its signed operation. Never access a file for an expired action. A known job journal with
 temporarily unavailable metadata continues to protect reservations. See
 [ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry).
 

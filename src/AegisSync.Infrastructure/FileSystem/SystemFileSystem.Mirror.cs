@@ -72,6 +72,11 @@ public sealed partial class SystemFileSystem
                 throw new IOException($"Mirror root '{path}' is missing or is no longer a directory.");
             return pins;
         }
+        catch (IOException ex) when (IsStorageUnavailable(ex, path))
+        {
+            pins.Dispose();
+            throw new FileStorageUnavailableException(ex);
+        }
         catch
         {
             pins.Dispose();

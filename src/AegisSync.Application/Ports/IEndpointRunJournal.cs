@@ -12,4 +12,10 @@ public sealed record EndpointRunCheckpoint(int Version, string EndpointId, Endpo
 // InterruptedAt survives restarts until execution really continues. Polling does not renew the deadline.
 public sealed record EndpointRunClaim(string OperationId, string Launch, string? Signature,
     DateTimeOffset LastActive, DateTimeOffset? InterruptedAt = null, DateTimeOffset? PausedAt = null,
-    long? PauseRevision = null);
+    long? PauseRevision = null)
+{
+    // Bound to the same signed operation as the launch. Polls must not restart this clock.
+    public EndpointFileLock? RootWait { get; init; }
+    // Conservative lower bound if the process stops between a root probe and publishing its outcome.
+    public DateTimeOffset? RootProbeStartedAt { get; init; }
+}

@@ -18,7 +18,9 @@ public sealed partial class EndpointWorkService
         if (operation != request.OperationId)
             throw new InvalidDataException("Mirror operation identity does not match the authorized run.");
         _launch.RequireRecoveryWindow(request);
-        using var sourceRoot = sourceCheck ? _mirror.PinSourceRoot(request, policy) : null;
+        using var sourceRoot = sourceCheck ? ProbeRoot(request, () => _mirror.PinSourceRoot(request, policy)) : null;
+        if (sourceCheck)
+            await RootOpenedAsync(jobsRoot, request, cancellationToken);
         var locks = new LockPass(_clock, request.Waits);
         var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
         // Empty directories are pruned from the leaves upwards after file removals.

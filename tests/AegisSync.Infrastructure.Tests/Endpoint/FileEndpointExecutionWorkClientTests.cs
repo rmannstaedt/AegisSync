@@ -243,6 +243,94 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MirrorSourceLossAfterRootWaitFailsTheActionWithoutDispatchingRemoval(bool replacedByFile)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        var clock = new ClaimClock(Now);
+        var fs = new SystemFileSystem();
+        var hash = new StreamingSha256HashCalculator();
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret");
+        var endpoint = new EndpointWorkService(fs, hash,
+            new ScanService(new FileSystemReader(), hash, new JsonlManifestWriter(), clock), _store, trust, clock);
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "mirror-wait", SyncMode = SyncMode.OneWayLeftToRight, GeneratedAt = Now,
+            LeftRoot = Directory.CreateDirectory(Path.Combine(_dir.Root, "photos")).FullName,
+            RightRoot = Directory.CreateDirectory(Path.Combine(_dir.Root, "backup")).FullName,
+            Actions = [new SyncAction
+            {
+                ActionId = "act-0001", Type = SyncActionType.Delete, RelativePath = RelativeFilePath.Parse("extra.txt"),
+                Reason = EndpointSide.Left.MissingReason(), ExpectedDestinationSizeBytes = 1,
+                ExpectedDestinationLastModifiedUtc = Now, ExpectedDestinationChecksum = DigestA,
+                ExpectedDestinationChecksumAlgorithm = "SHA-256"
+            }]
+        };
+        var retained = Path.Combine(plan.DestinationRoot, "extra.txt");
+        await File.WriteAllTextAsync(retained, "x", ct);
+        var source = EndpointMirrorOperations.SourceFor(plan.RunIdCandidate);
+        var receiver = EndpointMirrorOperations.DestinationFor(plan.RunIdCandidate);
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "mirror-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            SourceSide = plan.SourceSide, EndpointOperationIds = [source.Value, receiver.Value],
+            PathReservation = new(fs.ResolveStorageLocation(plan.SourceRoot).CanonicalPath,
+                fs.ResolveStorageLocation(plan.DestinationRoot).CanonicalPath)
+        };
+        var jobs = new FileSystemJobStore(Path.Combine(_dir.Root, "jobs"), clock);
+        var job = await jobs.CreateJobAsync(plan, dispatchProof: proof, cancellationToken: ct);
+        var reader = new OrchestratorJobReconciliationService(_store, clock);
+        var client = BuildClient(clock: clock);
+        var executor = new EndpointCoordinatedStagedExecutor(client, clock,
+            new() { PollInterval = TimeSpan.FromMilliseconds(10), PerActionTimeout = TimeSpan.FromSeconds(10),
+                StagingRoots = new(Path.Combine(_dir.Root, "stage")) }, fileSystem: fs);
+        var running = executor.ExecuteAsync(job, AegisRoot, new EndpointExecutionDispatchPreconditions(true, true), ct);
+        var incoming = Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), EndpointJobLayout.EndpointWorkRequestFileName(source.Value));
+        while (!File.Exists(incoming) && !running.IsCompleted)
+            await Task.Delay(10, ct);
+        if (running.IsCompleted) await running;
+        Assert.True(File.Exists(incoming));
+        var locked = new MirrorRootPolicy(plan.SourceRoot, offline: false);
+        Assert.Equal(EndpointOperationStatus.Running, (await endpoint.ProcessOneAsync(FirebirdRoot, ManagedEndpointRoles.Left, locked, ct))?.Status);
+        var visible = await client.GetExecutionStatusAsync(source, ct);
+        Assert.NotNull(visible);
+        Assert.Null(visible.CurrentRelativePath);
+        Assert.NotEqual(EndpointExecutionStatus.ObservationUnavailable, visible.Status);
+        await reader.ObserveOtherWaitsAsync(job.Metadata, [FirebirdRoot, AegisRoot], ct);
+        Assert.Contains(plan.SourceRoot, reader.FileWaits.For(job.Metadata));
+        clock.UtcNow = Now.AddSeconds(6);
+        Assert.Equal(EndpointOperationStatus.Running, (await endpoint.ProcessOneAsync(FirebirdRoot, ManagedEndpointRoles.Left,
+            new MirrorRootPolicy(plan.SourceRoot, offline: true), ct))?.Status);
+        Directory.Delete(plan.SourceRoot);
+        if (replacedByFile) await File.WriteAllTextAsync(plan.SourceRoot, "replacement", ct);
+        clock.UtcNow = Now.AddSeconds(12);
+        Assert.Equal(EndpointOperationStatus.Rejected, (await endpoint.ProcessOneAsync(FirebirdRoot, ManagedEndpointRoles.Left,
+            UnrestrictedEndpointPathPolicy.Instance, ct))?.Status);
+        await running;
+        await reader.ObserveOtherWaitsAsync(job.Metadata, [FirebirdRoot, AegisRoot], ct);
+        Assert.Null(reader.FileWaits.For(job.Metadata));
+        Assert.Equal(ActionState.Failed, Assert.Single(await job.EventLog.ReadAllAsync(ct).ToListAsync(ct)).ToState);
+        Assert.False(File.Exists(Path.Combine(EndpointJobLayout.Incoming(AegisRoot),
+            EndpointJobLayout.EndpointWorkRequestFileName(receiver.Value))));
+        Assert.Equal("x", await File.ReadAllTextAsync(retained, ct));
+    }
+
+    private sealed class MirrorRootPolicy(string root, bool offline) : IPathAllowlist
+    {
+        public IReadOnlyList<string> AllowedRoots => [root];
+        public bool RestrictedModeEnabled => true;
+        public bool IsAllowed(string absolutePath)
+        {
+            if (offline) throw new FileStorageUnavailableException(new IOException("Offline."));
+            throw new FileBusyException(absolutePath, new IOException("Sharing violation."));
+        }
+    }
+
+    [Theory]
     [InlineData(FileShare.None)]
     [InlineData(FileShare.Delete)]
     public async Task LockedRequestDefersWithoutBlockingTheNextRequest(FileShare sharing)

@@ -306,8 +306,13 @@ aggregation, and terminal reconciliation.
 
 Endpoint services shall recover valid signed claimed work after process restart. Completed rows
 shall remain completed. Process-down recovery shall not count as a per-row failure attempt.
-Retryable copy and verification failures have three total attempts. Mirror validates each
-mutation once and rejects changed or unsafe preconditions immediately. Interrupted changes
+Retryable copy and verification failures have three total attempts per row. A repeatable
+pin or volume lookup failure before publication shall leave independent rows runnable.
+If storage goes offline before publication, either endpoint shall record the affected
+row's next retry, preserve its remaining attempts and continue independent work.
+An outage alone shall neither start a file-lock wait nor renew an existing one.
+An unresolved destination rename must be reconciled before another attempt is charged.
+Mirror validates each mutation once and rejects changed or unsafe preconditions immediately. Interrupted changes
 require journal reconciliation. Malformed, untrusted, wrong-endpoint, wrong-policy, or unsafe claimed work shall fail
 closed.
 
@@ -319,6 +324,12 @@ deadline when both affect one row. Allow zero for either minimum.
 When other work ends, expire each unresolved wait at its deadline or immediately if
 already due. Fail the affected row or block the affected scan pair. The expired action
 shall never access the file again, even after restart.
+
+For an ordinary Mirror source, a missing, inaccessible or non-directory root shall end
+the check without authorizing destination changes. Preserve two-way evidence of an
+approved missing root. While a root lock prevents work, publish an advancing wait
+notice. Retire it when access returns or the operation settles. Restart shall preserve
+the original deadline.
 
 ### FR-046 - Failed staged files
 

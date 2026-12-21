@@ -419,6 +419,149 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             });
     }
 
+    [Fact]
+    public async Task FailureRetiresOnlyItsOwnRootWaitUntilTheOtherRootSettles()
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        var ct = limit.Token;
+        var jobs = Path.Combine(_dir.Root, "spool");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var reader = BuildWorker(jobs, trust, pollInterval: TimeSpan.FromMilliseconds(10));
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var remaining = new TaskCompletionSource<EndpointPreparationProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var samples = new List<EndpointPreparationProgress>();
+        var reading = reader.PrepareAsync(TwoRootRequest(), new RecordingProgress<EndpointPreparationProgress>(value =>
+        {
+            samples.Add(value);
+            if (value.FileWait?.Contains("first") == true && value.FileWait.Contains("second"))
+                both.TrySetResult();
+            if (both.Task.IsCompleted && value.FileWait == "second")
+                remaining.TrySetResult(value);
+        }), ct);
+        var one = await ReadIncomingRequestAsync(jobs, "prep-run-aegis-right-0001");
+        var two = await ReadIncomingRequestAsync(jobs, "prep-run-aegis-right-0002");
+        foreach (var work in new[] { one, two })
+            await _store.WriteProgressAsync(new EndpointWorkProgress
+            {
+                OperationId = work.OperationId, EndpointId = work.EndpointId, SequenceNumber = 2,
+                Status = EndpointOperationStatus.Running, UpdatedAt = Now, FileWait = work == one ? "first" : "second"
+            }, Path.Combine(EndpointJobLayout.Working(jobs), EndpointJobLayout.EndpointWorkProgressFileName(work.OperationId.Value)), ct);
+        await both.Task.WaitAsync(ct);
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = one.OperationId, EndpointId = one.EndpointId, Status = EndpointOperationStatus.Rejected,
+            CompletedAt = Now.AddSeconds(1), FailureKind = EndpointFailureKind.FileLocked, Message = "Expired."
+        }, EndpointJobLayout.FailedEndpointWorkFailurePath(jobs, one.OperationId.Value), ct);
+        var active = await remaining.Task.WaitAsync(ct);
+        await WriteEndpointResultAsync(jobs, two, 1, 10);
+        Assert.Equal(EndpointOperationStatus.Rejected, (await reading.WaitAsync(ct)).Status);
+        Assert.Equal(EndpointOperationStatus.Running, active.Status);
+        Assert.Equal(EndpointOperationStatus.Rejected, samples[^1].Status);
+        Assert.Null(samples[^1].FileWait);
+    }
+
+    [Theory]
+    [InlineData(EndpointOperationStatus.Succeeded)]
+    [InlineData(EndpointOperationStatus.Cancelled)]
+    [InlineData(EndpointOperationStatus.Rejected)]
+    public async Task PreparationReaderFollowsRootWaitThroughClaimRecoveryAndSettlement(EndpointOperationStatus expected)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = limit.Token;
+        var jobs = Path.Combine(_dir.Root, "spool");
+        var data = Directory.CreateDirectory(Path.Combine(_dir.Root, "photos")).FullName;
+        var clock = new FakeClock(Now);
+        var fs = new SystemFileSystem();
+        var hash = new StreamingSha256HashCalculator();
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        EndpointWorkService Start() => new(fs, hash,
+            new ScanService(new FileSystemReader(), hash, new JsonlManifestWriter(), clock), _store, trust, clock);
+        var reader = BuildWorker(jobs, trust, pollInterval: TimeSpan.FromMilliseconds(10), clock: clock);
+        var request = Request() with
+        {
+            WizardTaskId = "prepare-task",
+            Roots = [new("pair-1", data, "ignored", true, IncludeDirectories: true, TrackSyncRoot: true)]
+        };
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var samples = new List<EndpointPreparationProgress>();
+        var reading = reader.PrepareAsync(request, new RecordingProgress<EndpointPreparationProgress>(value =>
+        {
+            samples.Add(value);
+            if (value.FileWait is null) return;
+            if (value.UpdatedAt == Now) first.TrySetResult();
+            else second.TrySetResult();
+        }), ct);
+        var incoming = await WaitForIncomingRequestAsync(jobs, "prep-run-aegis-right-0001");
+        var work = await _store.ReadRequestAsync(incoming, ct);
+        var policy = new BlockedRoot(data);
+        var progressPath = Path.Combine(EndpointJobLayout.Working(jobs),
+            EndpointJobLayout.EndpointWorkProgressFileName(work.OperationId.Value));
+        Assert.Equal(EndpointOperationStatus.Running, (await Start().ProcessOneAsync(jobs, work.EndpointId, policy, ct))?.Status);
+        await first.Task.WaitAsync(ct);
+        var waiting = await _store.ReadProgressAsync(progressPath, ct);
+        Assert.Contains(data, waiting.FileWait);
+
+        // Simulate process loss immediately after the next claim move, before a new sample.
+        File.Move(incoming, Path.Combine(EndpointJobLayout.Working(jobs), Path.GetFileName(incoming)));
+        clock.UtcNow = Now.AddSeconds(12);
+        var recovery = await new EndpointWorkRecoveryService(fs, _store, clock).RecoverAsync(jobs, work.EndpointId, ct);
+        Assert.Equal(EndpointWorkRecoveryOutcome.RecoveredClaimedRequest, Assert.Single(recovery.Items).Outcome);
+        var restarted = Start();
+        Assert.Equal(EndpointOperationStatus.Running, (await restarted.ProcessOneAsync(jobs, work.EndpointId, policy, ct))?.Status);
+        await second.Task.WaitAsync(ct);
+        var retry = await _store.ReadProgressAsync(progressPath, ct);
+        Assert.True(retry.SequenceNumber > waiting.SequenceNumber);
+        Assert.Equal(waiting.FileWait, retry.FileWait);
+        var checkpoint = await _store.ReadRunAsync(EndpointJobLayout.ActiveRun(jobs), ct);
+        Assert.Equal(Now, Assert.Single(checkpoint!.Claims).RootWait?.Since);
+        if (expected == EndpointOperationStatus.Cancelled)
+        {
+            var ticket = EndpointJobLayout.ControlTicket(work.OperationId, 1);
+            var stop = trust.Sign(new EndpointWorkRequest
+            {
+                OperationId = ticket, EndpointId = work.EndpointId, OrchestratorId = work.OrchestratorId,
+                RunId = work.RunId, RootPath = work.OperationId.Value, OperationKind = EndpointOperationKind.CancelOperation,
+                ControlMode = JobControlMode.Cancel, ControlRevision = 1, RequestedAt = clock.UtcNow
+            });
+            await _store.WriteRequestAsync(stop, EndpointJobLayout.ControlRequestPath(jobs, work.OperationId.Value), ct);
+        }
+        else if (expected == EndpointOperationStatus.Rejected)
+            clock.UtcNow = Now.AddMinutes(work.Waits.FileLockMinutes);
+        else
+            clock.UtcNow = Now.AddSeconds(18);
+
+        Assert.Equal(expected, (await restarted.ProcessOneAsync(jobs, work.EndpointId,
+            expected == EndpointOperationStatus.Succeeded ? new WindowsEndpointPathPolicy([data]) : policy, ct))?.Status);
+        var result = await reading.WaitAsync(ct);
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(2, policy.Checks);
+        Assert.Null(samples[^1].FileWait);
+        var final = await _store.ReadProgressAsync(progressPath, ct);
+        Assert.True(final.SequenceNumber > retry.SequenceNumber);
+        Assert.Null(final.FileWait);
+        if (expected == EndpointOperationStatus.Rejected)
+            Assert.Equal(EndpointFailureKind.FileLocked, result.Failure?.Kind);
+        if (expected == EndpointOperationStatus.Cancelled)
+            Assert.Equal(EndpointOperationStatus.Succeeded, (await _store.ReadResultAsync(
+                EndpointJobLayout.CompletedEndpointWorkResultPath(jobs, EndpointJobLayout.ControlTicket(work.OperationId, 1).Value), ct)).Status);
+    }
+
+    private sealed class BlockedRoot(string path) : IPathAllowlist
+    {
+        public IReadOnlyList<string> AllowedRoots => [path];
+        public bool RestrictedModeEnabled => true;
+        public int Checks { get; private set; }
+        public bool IsAllowed(string absolutePath)
+        {
+            Checks++;
+            throw new FileBusyException(absolutePath, new IOException("Sharing violation."));
+        }
+    }
+
     private FileEndpointRunPreparationWorker BuildWorker(
         string endpointRoot,
         IEndpointWorkTrustService trust,

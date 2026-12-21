@@ -99,6 +99,13 @@ For a one-way mirror, the Orchestrator checks physical write paths before dispat
 disappears during Windows path resolution, the resolver uses the nearest surviving physical ancestor
 and preserves the missing suffix. An unreadable directory does not count as a confirmed removal.
 
+Before a new removal, the source endpoint must open and hold the reviewed directory.
+If an ordinary Mirror source has disappeared, become a file or cannot be opened, the
+endpoint publishes a terminal rejection. The Orchestrator fails the reviewed actions
+and withholds the destination request. A sharing violation waits for access, and an
+identified device or share outage waits for storage. Two-way removal checks still
+use the signed root observation and can confirm absence on the expected storage.
+
 Once the receiving endpoint owns the batch, the Orchestrator follows the same operation through
 completion, including after a restart. It matches the pending rows against the saved signed request
 and checks for publication in the receiving endpoint's queue or results. A saved request alone
@@ -198,6 +205,18 @@ terminal source item evidence from the same authorized operation to finish faile
 without committing a payload for those rows. Successful rows still require a matching source proof
 and local checksum verification.
 
+For example, one inaccessible subfolder can prevent the first of three photos from
+being staged. Failure to pin the authorized file or directory, or to identify its
+staging volume, consumes one of that row's three attempts. The other photos can still
+finish with zero failed attempts. Policy refusal, loss of storage, lock waits and
+interruption have separate outcomes. Windows supplies the storage and sharing errors.
+The endpoint decides whether to retry a row, park work or reconcile a prior write.
+
+On the receiver, read the finalization intent before resolving the staging volume.
+With a pending intent, the rename may already have succeeded. Retain the intent and
+attempt count if a volume or directory probe fails. Recheck authorization, identity
+and checksum before crediting the rename. Never repeat a rename to test its outcome.
+
 On replay, cursor reconstruction and cancellation, the worker verifies operation, endpoint, run,
 action, direction and relative path before using a saved row. Success also requires the evidence
 for that operation. Once the source publishes a matching proof, a restart can rebuild its success
@@ -225,6 +244,27 @@ is closed to further access. The endpoint records `FileLocked` from saved eviden
 There is no final probe, lock-owner lookup, cleanup or replacement of that file. Pause,
 restart and loss of Orchestrator contact cannot grant a new wait. A new approved sync
 has its own operation identity.
+
+A lock encountered while checking the root applies to the signed operation. Its
+claim in `working/active-run.json` records `rootProbeStartedAt` before opening the
+root. A successful check clears the marker. A lock replaces it with `rootWait`,
+which retains the first observation. If that write fails, retry the journal before
+accessing the root again. After process loss with only the marker, count from the
+earlier probe start. This can shorten the remaining wait but cannot extend it.
+Older claims without either field have no recorded root wait. The endpoint returns
+the request to `incoming` between polls. A restart, a later storage outage or a new
+progress sample cannot renew the lock or interruption deadline. If a signed Pause
+arrives while a root is opening, persist the observed lock before acknowledging
+the pause. Paused time still counts towards the file lock deadline. At expiry use
+stored evidence only, even when acknowledging a signed cancellation.
+
+While blocked, the endpoint updates `FileWait` and advances `SequenceNumber`.
+The wait message identifies the root. Execution progress reserves `CurrentPath`
+for relative action paths. Opening the root clears the wait before work continues.
+The preparation reader and Orchestrator also retire the notice on a terminal result
+even if the last visible sample still says the root was busy. Preparation stays
+active until all roots settle. A failed root clears only its own wait. Progress never proves
+that a write completed or that the endpoint has stopped.
 
 The approved job, group children and signed endpoint requests carry the whole-minute
 `waits` settings. Legacy work retains the defaults. New preparation requests capture their
@@ -280,11 +320,14 @@ renew a submission timeout while the Orchestrator confirms recent contention for
 that same request ID and submission type. It keeps the original POST outstanding.
 An unavailable response is uncertain until the receipt can be checked.
 
-If the source endpoint loses access to destination staging during a copy, the source item records
-`WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that
-grows from one to 32 seconds. The retry time, remaining file-failure attempts, and proofs from
-completed rows survive a service restart. Source changes and permanent processing failures follow
-the normal rejection or retry rules.
+If storage goes offline before publication, either endpoint records `WaitingForStorage`
+and the affected row's next retry time. The delay grows from one to 32 seconds. Other
+files can finish while that folder remains offline. A receiver can look past a missing
+proof when the corresponding source row records a wait for the same operation, run,
+action and paths. Each later file still needs its own proof and local verification.
+The retry time, remaining attempts and completed rows survive a service restart.
+An outage alone leaves `FileWait` empty. An earlier lock keeps its original deadline.
+If the receiver has a pending rename intent, it must reconcile that intent first.
 
 The Orchestrator reconciles endpoint evidence independently of status and event reads. The
 writer for each run records a pending completion once the required action outcomes are known

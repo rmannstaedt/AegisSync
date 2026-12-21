@@ -2,6 +2,43 @@
 
 ## Current Objective
 
+### 2026-12-21 · Endpoint failures and root waits on dev
+
+This follow-up to stages 5 and 6 builds on `378cc7f2` and leaves the completed plan intact.
+The owner authorized a local commit and an updated RC1 acceptance installer. Push remains
+on hold. For live checks, use the same new kit on both PCs and check `build-info.json`
+against the endpoint fix commit. Older kits predate these fixes.
+
+- Use the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md) and
+  [ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry). A precommit pin or
+  volume failure belongs to its transfer row. Check the destination intent before any
+  attempt can be charged. A lost acknowledgement must reconcile to a single rename.
+- For an offline subfolder, inspect the row's `WaitingForStorage` and `retryAfterUtc`.
+  Independent files should finish on both endpoints before storage returns. An outage
+  alone has no lock notice. A lock already recorded keeps its original deadline.
+- Ordinary Mirror requires an accessible source directory before dispatch to the receiver.
+  Keep the separate signed two-way missing-root contract.
+- Check the signed operation's active claim for the first root lock, and progress for
+  the current notice. Release and settlement clear the notice. Polling does not renew
+  a lock or interruption deadline. Preserve pending intents on expiry or a blocked stop.
+- If the first wait write failed, retry the journal before opening the root. A recovered
+  `rootProbeStartedAt` supplies the conservative deadline when `rootWait` was never saved.
+  Record a first lock before acknowledging a concurrent signed Pause. Resume cannot
+  extend a file lock. The regression covers both transfer volume lookup and Mirror
+  source directory pinning. Keep preparation active while any sibling root is outstanding.
+
+The [progress record](progress.md#endpoint-regression-checks) lists the reproduction
+and focused runs. To verify the local commit, compare its parent and tree from
+`git show -s --format="%P %T" <commit>` with `proposal.json` and `accepted.txt` in the
+same Commit run under `artifacts/architecture/runs/`. Follow the
+[staged verification instructions](../standards/automated-review.md#local-test-selection)
+for further authorized commits.
+
+The next live check needs matched builds and disposable roots on two test PCs.
+Exercise a real sharing violation, a disconnected share and a service restart during
+the wait. Confirm that the desktop clears the wait and a missing Mirror source leaves
+the other PC untouched. Keep this separate from local automated acceptance.
+
 ### 2026-12-20 · Local commits and RC1 guides
 
 Ordinary Git and Visual Studio commits run no AegisSync checks. Codex verifies its work

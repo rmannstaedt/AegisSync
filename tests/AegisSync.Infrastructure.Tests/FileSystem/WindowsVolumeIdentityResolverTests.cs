@@ -40,6 +40,17 @@ public sealed class WindowsVolumeIdentityResolverTests
     }
 
     [Fact]
+    public void VolumeLookupPreservesNetworkOutageAndSharingViolation()
+    {
+        using var temp = new TempDirectory();
+        var resolver = new WindowsVolumeIdentityResolver();
+        IOException Failure(int code) => new("Directory handle unavailable.", new System.ComponentModel.Win32Exception(code));
+        Assert.Throws<FileStorageUnavailableException>(() => resolver.ResolveStorageLocation(temp.Root, _ => throw Failure(64)));
+        var locked = Assert.Throws<IOException>(() => resolver.ResolveStorageLocation(temp.Root, _ => throw Failure(32)));
+        Assert.True(((IFileLockInspector)new SystemFileSystem()).IsFileLocked(locked));
+    }
+
+    [Fact]
     public void ResolveLaneKey_UncPathUsesShareRootFallback()
     {
         var resolver = new WindowsVolumeIdentityResolver();

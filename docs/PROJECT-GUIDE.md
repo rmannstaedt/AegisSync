@@ -194,7 +194,14 @@ directory. A failed or cancelled run keeps the prior verified baseline.
   has finished other work, expiry permanently bars file access for that operation. See
   [recovery rules](AegisSync-ResumeRecoveryDesign.md).
 - Real row processing failures retry twice, for three total attempts, before the row is marked
-  failed.
+  failed. A folder pin or staging-volume lookup can fail for one file while other files
+  finish. When storage goes offline, either endpoint saves the retry time for that file
+  without spending an attempt. Check for an outstanding rename intent before interpreting
+  a receiver failure.
+- If a root is busy, progress identifies the endpoint and path. The endpoint keeps the
+  original wait across restarts. A missing or inaccessible ordinary Mirror source stops
+  the batch before destination changes. Restore access and prepare a fresh comparison
+  before approving removals again. See [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery).
 - Failed endpoint work writes durable evidence.
 - Two-way submission reserves both physical roots and the capacity required by copies on each receiving volume.
 

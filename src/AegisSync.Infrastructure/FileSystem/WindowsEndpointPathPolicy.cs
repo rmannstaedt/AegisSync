@@ -21,6 +21,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
             return true;
         }
         catch (FileBusyException) { throw; }
+        catch (FileStorageUnavailableException) { throw; }
         catch (IOException ex) when (FileContention.IsLock(ex)) { throw new FileBusyException(absolutePath, ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -66,6 +67,11 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
                     pins.Add(handle);
             }
             return pins;
+        }
+        catch (IOException ex) when (SystemFileSystem.IsStorageUnavailable(ex, full))
+        {
+            pins.Dispose();
+            throw new FileStorageUnavailableException(ex);
         }
         catch
         {
