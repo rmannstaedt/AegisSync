@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Each pass releases the worker and its volume lane while locked rows wait in the signed batch.
+// Each pass releases the worker and its volume lane while rows wait for locks or storage.
 public sealed partial class EndpointWorkService
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, string> _lockNotices = new();
@@ -9,7 +9,11 @@ public sealed partial class EndpointWorkService
     private async Task<ProcessOutcome> SettleExpiredRunAsync(string root, EndpointWorkRequest request,
         string workingPath, CancellationToken ct, EndpointWorkRequest? control = null)
     {
-        var outcome = await SettleFromJournalAsync(root, request, workingPath, ct);
+        var saved = _launch.RootWait(request.OperationId);
+        var expired = saved is not null && _clock.UtcNow >= EndpointLockDeadline.For(saved, request.Waits);
+        var outcome = await SettleFromJournalAsync(root, request, workingPath, ct,
+            expired ? $"Root file lock expired. {saved!.Detail}" : null,
+            expired ? EndpointFailureKind.FileLocked : EndpointFailureKind.ClaimedRequestRecovered);
         if (control?.ControlMode == JobControlMode.Cancel)
             await RecordResultAsync(root, control.OperationId, control.EndpointId, EndpointOperationStatus.Succeeded,
                 outcome.Message, failed: false, failureKind: null, ct);
@@ -17,10 +21,10 @@ public sealed partial class EndpointWorkService
     }
 
     private async Task<ProcessOutcome> SettleFromJournalAsync(string root, EndpointWorkRequest request,
-        string workingPath, CancellationToken ct)
+        string workingPath, CancellationToken ct, string? rootFailure, EndpointFailureKind kind)
     {
-        var message = request.RecoveryHours == 0 ? "Automatic recovery is disabled for this run."
-            : $"Automatic recovery is unavailable after {request.RecoveryHours} hours or without a reliable checkpoint.";
+        var message = rootFailure ?? (request.RecoveryHours == 0 ? "Automatic recovery is disabled for this run."
+            : $"Automatic recovery is unavailable after {request.RecoveryHours} hours or without a reliable checkpoint.");
         if (request.OperationKind is EndpointOperationKind.SourceTransfer or EndpointOperationKind.DestinationVerifyFinalize)
         {
             var path = Path.Combine(EndpointJobLayout.Working(root), request.OperationId.Value + ".transfer-locks.json");
@@ -65,11 +69,11 @@ public sealed partial class EndpointWorkService
                     rows.Add(failure);
                 }
                 else
-                    rows.Add(RejectedItem(item, message, EndpointFailureKind.ClaimedRequestRecovered));
+                    rows.Add(RejectedItem(item, message, kind));
             }
             return await CompleteBatchAsync(root, request, workingPath, rows, "Settled from endpoint records.", ct);
         }
-        return await RejectAsync(root, request, workingPath, message, EndpointFailureKind.ClaimedRequestRecovered, ct);
+        return await RejectAsync(root, request, workingPath, message, kind, ct);
     }
 
     private async Task<ProcessOutcome> ExpireSingleAsync(string root, string workingPath, EndpointWorkRequest request,
@@ -180,6 +184,7 @@ public sealed partial class EndpointWorkService
     {
         private readonly HashSet<string> _expired = new(StringComparer.Ordinal);
         private DateTimeOffset _checkAt;
+        private int _storageOnly;
         public bool RetryingDuringWork { get; private set; }
 
         // Revisit at most one due file before each remaining independent row. A wait already
@@ -196,6 +201,8 @@ public sealed partial class EndpointWorkService
                     {
                         var retry = Pending[index];
                         Pending.RemoveAt(index);
+                        if (retry.State.LockedSinceUtc is null)
+                            _storageOnly--;
                         RetryingDuringWork = true;
                         yield return retry.Item;
                         RetryingDuringWork = false;
@@ -216,13 +223,18 @@ public sealed partial class EndpointWorkService
         {
             if (!newlyBlocked && !RetryingDuringWork && EndpointLockDeadline.Expired(state, clock.UtcNow, waits))
                 _expired.Add(item.ActionId);
+            if (state.LockedSinceUtc is null)
+                _storageOnly++;
             Pending.Add((item, state));
         }
 
         public bool IsExpired(EndpointWorkItemState state) => EndpointLockDeadline.Expired(state, clock.UtcNow, waits);
         public DateTimeOffset Next => Pending.Min(row => row.State.RetryAfterUtc ?? clock.UtcNow);
-        public string Message => $"{Pending.Count} temporarily locked. Waiting for access. " +
-            string.Join(Environment.NewLine, Pending.Take(8).Select(row => row.State.LastFailureMessage));
+        public int LockedCount => Pending.Count - _storageOnly;
+        public string Message => LockedCount == 0 ? $"Waiting for storage for '{Pending[0].Item.RelativePath}'." :
+            $"{LockedCount} temporarily locked. Waiting for access. " +
+            string.Join(Environment.NewLine, Pending.Where(row => row.State.LockedSinceUtc is not null)
+                .Take(8).Select(row => row.State.LastFailureMessage));
     }
 
     private bool Locked(Exception ex) => ex is FileBusyException ||
@@ -236,7 +248,7 @@ public sealed partial class EndpointWorkService
 
     private bool Parked(LockPass pass, EndpointWorkItem item, EndpointWorkItemState? state)
     {
-        if (state?.LockedSinceUtc is null ||
+        if (state is null || (state.LockedSinceUtc is null && state.Status != EndpointWorkItemStatus.WaitingForStorage) ||
             ((pass.RetryingDuringWork || !pass.IsExpired(state)) && !(state.RetryAfterUtc > _clock.UtcNow)))
             return false;
         pass.Defer(item, state);
@@ -247,7 +259,7 @@ public sealed partial class EndpointWorkService
     {
         if (!pass.RetryingDuringWork)
             return;
-        if (pass.Pending.Count == 0)
+        if (pass.LockedCount == 0)
             _lockNotices.TryRemove(request.OperationId, out _);
         else
             _lockNotices[request.OperationId] = pass.Message;
@@ -274,6 +286,18 @@ public sealed partial class EndpointWorkService
     {
         ct.ThrowIfCancellationRequested();
         var now = _clock.UtcNow;
+        var count = Math.Min(MaxStorageRetryExponent, state?.StorageRetryCount ?? 0);
+        var next = now.AddSeconds(1 << count);
+        // An outage alone has no file-lock deadline. A lock already observed on
+        // this row still expires at its original time if storage disappears too.
+        if (error is FileStorageUnavailableException && state?.LockedSinceUtc is null)
+        {
+            var outage = FailedItem(item, error.Message, EndpointFailureKind.EndpointUnavailable, null, null);
+            var pending = await WriteItemStateAsync(root, request, item, EndpointWorkItemStatus.WaitingForStorage,
+                attempt, ct, proof, outage, count + 1, next);
+            pass.Defer(item, pending);
+            return;
+        }
         var path = request.OperationKind switch
         {
             EndpointOperationKind.SourceTransferBatch => item.SourcePath!,
@@ -284,9 +308,8 @@ public sealed partial class EndpointWorkService
             ? new EndpointFileLock(item.RelativePath, start, state.LastFailureMessage ?? item.RelativePath)
                 { RecordWait = state.RecordWait }
             : null;
-        var wait = DescribeWait(request, item.RelativePath, path, error, now, prior);
-        var count = Math.Min(MaxStorageRetryExponent, state?.StorageRetryCount ?? 0);
-        var next = now.AddSeconds(1 << count);
+        var wait = error is FileStorageUnavailableException && prior is not null
+            ? prior : DescribeWait(request, item.RelativePath, path, error, now, prior);
         var deadline = EndpointLockDeadline.For(wait, request.Waits);
         if (now < deadline && next > deadline)
             next = deadline;
@@ -303,7 +326,7 @@ public sealed partial class EndpointWorkService
                 attempt, ct, proof, problem, count + 1, next, wait.Since, recordWait: wait.RecordWait);
         pass.Defer(item, saved, newlyBlocked: prior is null);
         _lockNotices[request.OperationId] = pass.Message;
-        if (pass.Pending.Count == 1)
+        if (pass.LockedCount == 1)
         {
             _lastBatchProgress.TryRemove(request.OperationId, out _);
             await WriteProgressAsync(root, request, EndpointOperationStatus.Running, 1, ct,
@@ -329,8 +352,13 @@ public sealed partial class EndpointWorkService
         var notice = "Settling expired file locks.";
         if (pass.Pending.Count != 0)
         {
-            _lockNotices[request.OperationId] = notice = pass.Message;
-            var item = pass.Pending[0].Item;
+            notice = pass.Message;
+            if (pass.LockedCount == 0)
+                _lockNotices.TryRemove(request.OperationId, out _);
+            else
+                _lockNotices[request.OperationId] = notice;
+            var item = pass.LockedCount == 0 ? pass.Pending[0].Item :
+                pass.Pending.First(row => row.State.LockedSinceUtc is not null).Item;
             var retryAt = pass.Next;
             _storageRetryAt[request.OperationId] = waitingForProof && retryAt > now.AddSeconds(1)
                 ? now.AddSeconds(1) : retryAt;

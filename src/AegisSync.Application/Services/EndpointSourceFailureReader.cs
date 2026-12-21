@@ -33,7 +33,7 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             string.Equals(state.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
                 StringComparison.OrdinalIgnoreCase))
         {
-            SourceDeferred = state.LockedSinceUtc is not null;
+            SourceDeferred = state.LockedSinceUtc is not null || state.Status == EndpointWorkItemStatus.WaitingForStorage;
             if (state.Status == EndpointWorkItemStatus.Cancelled)
                 return Negative(item, EndpointOperationStatus.Cancelled, EndpointFailureKind.Cancelled,
                     state.LastFailureMessage, state.AttemptCount);

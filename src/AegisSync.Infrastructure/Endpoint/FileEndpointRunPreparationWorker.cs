@@ -191,22 +191,24 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             rootProgress,
             cancellationToken);
 
-        if (result.Status == EndpointOperationStatus.Succeeded &&
-            result.FileCount is not null &&
-            result.TotalBytes is not null)
+        // A terminal result can arrive before the last progress sample. Retire this
+        // root's wait even when no manifest was produced, retaining its last counters.
+        var hasCounts = result.Status == EndpointOperationStatus.Succeeded &&
+            result.FileCount is not null && result.TotalBytes is not null;
+        if (EndpointOperationStatusRules.IsTerminal(result.Status))
         {
             progressAggregator.Report(new EndpointPreparationProgress(
                 work.Request.OperationId,
                 work.Request.EndpointId,
                 work.Request.Side!.Value,
-                EndpointOperationStatus.Succeeded,
-                result.FileCount.Value,
-                result.FileCount.Value,
-                result.TotalBytes.Value,
+                result.Status,
+                result.FileCount ?? 0,
+                result.FileCount ?? 0,
+                result.TotalBytes ?? 0,
                 work.StartedAt,
                 result.CompletedAt,
-                BytesDiscovered: result.TotalBytes.Value), progress,
-                preserveCounters: work.Request.ComputeHash || work.Request.HashRelativePaths is { Count: > 0 });
+                BytesDiscovered: result.TotalBytes), progress,
+                preserveCounters: !hasCounts || work.Request.ComputeHash || work.Request.HashRelativePaths is { Count: > 0 });
         }
 
         return new RootPreparationResult(work.Root, result);
@@ -578,14 +580,12 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         private EndpointPreparationProgress Build()
         {
             var roots = _roots.Values.ToArray();
-            var status = roots.Length == rootCount &&
-                         roots.All(root => root.Status == EndpointOperationStatus.Succeeded)
-                ? EndpointOperationStatus.Succeeded
-                : roots.Any(root => root.Status == EndpointOperationStatus.Failed)
-                    ? EndpointOperationStatus.Failed
-                    : roots.Any(root => root.Status == EndpointOperationStatus.Running)
-                        ? EndpointOperationStatus.Running
-                        : EndpointOperationStatus.Queued;
+            var settled = roots.Length == rootCount && roots.All(root => EndpointOperationStatusRules.IsTerminal(root.Status));
+            var status = settled
+                ? roots.FirstOrDefault(root => root.Status != EndpointOperationStatus.Succeeded)?.Status ?? EndpointOperationStatus.Succeeded
+                : roots.Any(root => root.Status != EndpointOperationStatus.Queued)
+                    ? EndpointOperationStatus.Running
+                    : EndpointOperationStatus.Queued;
             var startedAt = roots.Length == 0
                 ? DateTimeOffset.UtcNow
                 : roots.Min(root => root.StartedAt);

@@ -6,6 +6,8 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile EndpointRunCheckpoint? _current;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, EndpointFileLock>
+        _unpublishedRootWaits = new();
 
     public async Task<EndpointAdmission> EnterAsync(string root, EndpointWorkRequest work,
         EndpointWorkRequest? control, CancellationToken ct)
@@ -53,12 +55,28 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
             if (anchor is { } since && RecoveryWindow.Closed(since, now, work.RecoveryHours))
                 return EndpointAdmission.Expired;
 
+            // A failed wait write must be retried before probing, even if another claim
+            // has since checkpointed the launch. Expiry can settle directly from records.
+            if (_unpublishedRootWaits.TryGetValue(work.OperationId, out var pending))
+            {
+                if (now < pending.Since || now >= EndpointLockDeadline.For(pending, work.Waits))
+                    return EndpointAdmission.Expired;
+                claim = claim with { RootWait = pending, RootProbeStartedAt = null };
+            }
+            else if (NeedsRootProbe(work) && claim.RootWait is null && claim.RootProbeStartedAt is null)
+                claim = claim with { RootProbeStartedAt = now };
+
             if (claim != saved)
                 await SaveAsync(root, current, claim, ct);
+            _unpublishedRootWaits.TryRemove(work.OperationId, out _);
             return EndpointAdmission.Ready;
         }
         finally { _gate.Release(); }
     }
+
+    internal static bool NeedsRootProbe(EndpointWorkRequest work) =>
+        work.ExpectedSyncRoot is not null || work.OperationKind is EndpointOperationKind.EnumerateAndHash or
+            EndpointOperationKind.FileStats or EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply;
 
     private async Task<EndpointRunClaim> InitialClaimAsync(string root, EndpointWorkRequest work, string launch,
         DateTimeOffset now, CancellationToken ct)
@@ -103,6 +121,9 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
         foreach (var claim in saved.Claims)
         {
             if (claim.LastActive == default || string.IsNullOrWhiteSpace(claim.Launch) ||
+                claim.RootProbeStartedAt is { } started && (started == default || claim.RootWait is not null) ||
+                claim.RootWait is { } wait && (wait.RelativePath != "." || wait.Since == default ||
+                    wait.RecordWait is not null || string.IsNullOrWhiteSpace(wait.Detail)) ||
                 pending.Any(c => c.Launch != claim.Launch || c.OperationId == claim.OperationId))
                 throw new InvalidDataException("Invalid endpoint run ownership.");
             var operation = EndpointOperationId.Parse(claim.OperationId);
@@ -110,6 +131,12 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
                 continue;
             pending.Add(claim with { InterruptedAt = claim.InterruptedAt ?? claim.LastActive });
         }
+        // The probe might have observed a lock just before process loss. The durable
+        // start is the latest safe fallback when the precise observation did not reach disk.
+        foreach (var claim in pending)
+            if (claim.RootProbeStartedAt is { } since)
+                _unpublishedRootWaits[EndpointOperationId.Parse(claim.OperationId)] =
+                    new(".", since, "Root access was interrupted before the outcome was recorded.");
         return saved with { Claims = pending.ToArray() };
     }
 
@@ -132,6 +159,25 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
 
     // Unwind to journal-only settlement. Expiry is never a retryable payload failure.
     internal sealed class RecoveryExpiredException : Exception;
+
+    public EndpointFileLock? RootWait(EndpointOperationId operation) =>
+        _unpublishedRootWaits.GetValueOrDefault(operation) ??
+        _current?.Claims.FirstOrDefault(c => c.OperationId == operation.Value)?.RootWait;
+
+    public async Task SetRootWaitAsync(string root, EndpointOperationId operation, EndpointFileLock? wait, CancellationToken ct)
+    {
+        if (wait is not null)
+            _unpublishedRootWaits.TryAdd(operation, wait);
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var current = _current ?? throw new InvalidOperationException("Missing endpoint launch.");
+            var claim = current.Claims.Single(c => c.OperationId == operation.Value);
+            await SaveAsync(root, current, claim with { RootWait = wait, RootProbeStartedAt = null }, ct);
+            _unpublishedRootWaits.TryRemove(operation, out _);
+        }
+        finally { _gate.Release(); }
+    }
 
     // Admission may precede a long lane wait or a failed attempt. Read the latest
     // immutable checkpoint so a genuinely resumed operation can run without a time limit.
@@ -171,6 +217,7 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
             {
                 var next = current with { Claims = current.Claims.Where(c => c != previous).ToArray() };
                 await PersistAsync(root, next, ct);
+                _unpublishedRootWaits.TryRemove(operation, out _);
                 return;
             }
             var now = clock.UtcNow;
@@ -179,7 +226,8 @@ internal sealed class EndpointLaunchCoordinator(IEndpointWorkArtifactStore artif
             await SaveAsync(root, current, previous with
             {
                 LastActive = now, PausedAt = pauseRevision is null ? null : previous.PausedAt ?? now,
-                PauseRevision = pauseRevision
+                PauseRevision = pauseRevision,
+                RootProbeStartedAt = pauseRevision is null ? previous.RootProbeStartedAt : null
             }, ct);
         }
         finally { _gate.Release(); }

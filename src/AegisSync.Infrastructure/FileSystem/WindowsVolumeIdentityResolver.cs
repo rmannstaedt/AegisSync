@@ -59,6 +59,15 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
 
     internal FileSystemStorageLocation ResolveStorageLocation(string path, Func<string, string?> readCanonicalDirectory)
     {
+        try { return ResolveLocation(path, readCanonicalDirectory); }
+        catch (IOException ex) when (SystemFileSystem.IsStorageUnavailable(ex, path))
+        {
+            throw new FileStorageUnavailableException(ex);
+        }
+    }
+
+    private FileSystemStorageLocation ResolveLocation(string path, Func<string, string?> readCanonicalDirectory)
+    {
         var address = FileSystemStorageLocation.FromPath(path);
         var directory = FindExistingDirectory(address.CanonicalPath);
         if (directory is null)
@@ -122,7 +131,7 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
         using var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
             FileMode.Open, backupSemantics, IntPtr.Zero);
         if (handle.IsInvalid)
-            return null;
+            return DirectoryLookupFailure(path);
 
         var result = new StringBuilder(512);
         // Prefer the volume GUID so a local junction and its target use the same path for reservations.
@@ -136,11 +145,23 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
             if (length == 0)
                 length = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 0);
         }
-        if (length == 0 || length >= result.Capacity)
+        if (length == 0)
+            return DirectoryLookupFailure(path);
+        if (length >= result.Capacity)
             return null;
 
         var resolved = result.ToString();
         return resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + resolved[8..] : resolved;
+    }
+
+    private static string? DirectoryLookupFailure(string path)
+    {
+        var error = Marshal.GetLastWin32Error();
+        // Only a missing directory can be retried through its parent. Keep the native
+        // cause so contention and disconnected storage remain distinguishable.
+        if (error is 2 or 3)
+            return null;
+        throw new IOException($"Could not resolve the physical directory '{path}'.", new System.ComponentModel.Win32Exception(error));
     }
 
     private static string? TryGetFullPath(string path)

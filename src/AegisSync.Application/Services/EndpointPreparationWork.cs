@@ -11,13 +11,8 @@ internal sealed class EndpointPreparationWork(
             : EndpointVolumeWorkLaneKind.MetadataEnumeration;
 
     public async Task<PreparationResult?> ExecuteAsync(string jobsRoot, EndpointWorkRequest request, CancellationToken ct,
-        Func<TimeSpan, Task> yieldLane, Action requireRecoveryWindow)
+        Func<TimeSpan, Task> yieldLane, Action requireRecoveryWindow, ObservedSyncRoot? observedRoot, Func<long> nextSequence)
     {
-        var mirror = request.TrackSyncRoot
-            ? fs as IMirrorFileSystem ?? throw new NotSupportedException("Verified root tracking is unavailable.")
-            : null;
-        var observedRoot = mirror?.ObserveSyncRoot(request.RootPath!);
-        using var rootLease = observedRoot?.Present == true ? mirror!.PinMirrorDirectory(request.RootPath!) : null;
         var rootExists = observedRoot?.Present ?? fs.DirectoryExists(request.RootPath!);
         if (!rootExists && !request.AllowMissingAsEmpty)
             return null;
@@ -56,7 +51,7 @@ internal sealed class EndpointPreparationWork(
         }
         else
         {
-            var progress = new ScanToEndpointWorkProgressAdapter(jobsRoot, request, artifacts, clock, time, ct);
+            var progress = new ScanToEndpointWorkProgressAdapter(jobsRoot, request, artifacts, clock, time, nextSequence, ct);
             // Review preparation supplies its estimates from imported metadata on the Orchestrator.
             if (request.HashSelectedPathsOnly)
                 summary = await scanService.ScanSelectedProofsAsync(scan, ct, progress);
@@ -66,7 +61,7 @@ internal sealed class EndpointPreparationWork(
                 summary = await scanService.ScanAsync(scan, ct, progress);
             progress.Complete();
         }
-        if (mirror is not null && mirror.ObserveSyncRoot(request.RootPath!) != observedRoot)
+        if (observedRoot is not null && EndpointSyncRoot.FileSystem(fs).ObserveSyncRoot(request.RootPath!) != observedRoot)
             throw new IOException("The configured root or its storage changed during the scan.");
         return new PreparationResult(summary, manifestPath, "Endpoint manifest prepared.");
     }
@@ -89,7 +84,7 @@ internal sealed class EndpointPreparationWork(
         private readonly string _activityPath;
         private readonly HashSet<string>? _hashRelativePaths;
         private readonly List<EndpointWorkActivity> _pendingActivity = new(ActivityBatchSize);
-        private long _sequence = 1;
+        private readonly Func<long> _nextSequence;
         private long _activitySequence;
         private string? _currentPath;
         private int _lastCheckedFileCount;
@@ -102,8 +97,10 @@ internal sealed class EndpointPreparationWork(
             IEndpointWorkArtifactStore artifacts,
             IClock clock,
             TimeProvider time,
+            Func<long> nextSequence,
             CancellationToken cancellationToken)
         {
+            _nextSequence = nextSequence;
             _request = request;
             _artifacts = artifacts;
             _clock = clock;
@@ -170,7 +167,7 @@ internal sealed class EndpointPreparationWork(
                     OperationId = _request.OperationId,
                     EndpointId = _request.EndpointId,
                     Status = EndpointOperationStatus.Running,
-                    SequenceNumber = ++_sequence,
+                    SequenceNumber = _nextSequence(),
                     FilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed,
                     FilesProcessed = value.FilesProcessed,
                     BytesProcessed = value.BytesProcessed,
