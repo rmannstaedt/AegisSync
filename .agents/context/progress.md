@@ -1,8 +1,41 @@
 # AegisSync Progress Context
 
-Updated: 2026-12-21
+Updated: 2026-12-22
 
 ## Current state
+
+### Project direction
+
+The [roadmap](../../docs/AegisSync-ImplementationPlan.md#project-direction) and
+[ADR-031](decisions.md#adr-031---prioritize-deployment-evidence-and-engineering-communication)
+record the owner's priorities. Both existing licenses remain in force. Commercial
+licensing infrastructure, payment enforcement and online sales integration are suspended.
+Phase 16 retains arbitrary endpoints and proceeds from 16E directly to 16H.
+
+The README introduces the field laptop and office PC, then links to the [recovery case study](../../README.md#engineering-case-study).
+The [local measurement](../../docs/AegisSync-Performance-Evaluation-Design.md#reproduce-the-rc1-preparation-measurement)
+records five passing Release runs of `TwoWayServiceTests.ScanEfficiency_LargerMirrorTiming`
+at `f29d0bc6`. Two-PC acceptance, installation improvements, network measurements
+and a recorded demonstration remain open. No application or license change was made.
+
+### RC1 publications
+
+The [publication index](../../README.md#user-guides-for-10-rc1) pairs the illustrated
+PDFs with their Markdown sources. The 16-page User Manual follows a photo archive
+from practice copy to recovery. The 34-page Administrator’s Guide includes a two-PC
+setup, role examples and incident procedures.
+
+The eight-page landscape [Product Brochure](../../docs/AegisSync-ProductBrochure.md)
+and 20-page [Engineering Case Study](../../docs/AegisSync-EngineeringCaseStudy.md)
+follow a field laptop and an office PC exchanging survey readings and a revised
+brief. The illustrations show the proposed changes, each computer's role and how
+the receiver can confirm an earlier transfer after a restart. The study separates
+controlled test evidence from pending installed acceptance. Both publications
+remain separate from the installer.
+
+The publication checks covered rendered pages, local links, PDF navigation, 18 PowerShell
+examples and three JSON role examples. The Installation Guide’s links now point into
+the new editions. Its 11 rendered pages and text are unchanged. No installer was rebuilt.
 
 ### Endpoint regression checks
 
@@ -285,9 +318,9 @@ Implemented for the current product surface:
 ## Known future work
 
 [Phase 16](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md)
-is planned. It covers arbitrary endpoint registration, pair selection and commercial capacity.
-The [Community and Professional licenses](../../LICENSE) are in place. The current build
-still uses the fixed pair. Storefront selection is independent of Phase 16.
+is planned. It covers arbitrary endpoint registration, pair selection and recovery.
+The [Community and Professional licenses](../../LICENSE) remain unchanged. The current
+build still uses the fixed pair.
 
 - Backlog test for a 500,000-action run. Measure time to open Review and peak WPF memory.
   With WPF closed, measure Orchestrator peak memory and the time from the final verified action

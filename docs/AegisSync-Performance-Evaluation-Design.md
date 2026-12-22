@@ -1,5 +1,56 @@
 # AegisSync Performance Evaluation and ETA Design Paper
 
+## Reproduce the RC1 preparation measurement
+
+**Question.** How much work does AegisSync do to prepare a Fast mirror when just
+one file exists only on the receiving side?
+
+On 22 December 2026 the [service test](../tests/AegisSync.Service.Tests/TwoWayServiceTests.cs)
+ran five times at revision `f29d0bc6` on one Windows host (build 26300, 20 logical
+processors visible, .NET SDK 11.0.101, Release). Each test created fresh temporary
+folders and local endpoint runners. Both sides had 512 matching files across 16
+directories. Each file contained 1,024 copies of the letter `a`. The right side
+also had `extra.txt`. The test timed the control client's preparation request,
+then repeated it immediately on the same folders.
+
+| Preparation time in milliseconds | 1 | 2 | 3 | 4 | 5 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First request after fixture creation | 909 | 862 | 867 | 855 | 842 | 862 |
+| Immediate repeat | 333 | 366 | 334 | 323 | 316 | 333 |
+
+**All ten preparations found the same single proposed change and walked each root once.**
+The test stops before approval. It measures neither transfer throughput nor the time
+to verify copied bytes. Fixture creation can warm the filesystem cache. Cache state,
+storage performance and background load were uncontrolled. Use the times as local
+observations only. The repeat is a second request on the same build.
+
+From the repository root in PowerShell, use the .NET 11 SDK and a fresh results directory.
+The filter selects only `ScanEfficiency_LargerMirrorTiming`. No installed service is needed.
+
+```powershell
+$project = 'tests/AegisSync.Service.Tests/AegisSync.Service.Tests.csproj'
+$out = "artifacts/measurements/mirror-$(Get-Date -Format yyyyMMdd-HHmmss)"
+git rev-parse HEAD
+dotnet --version
+dotnet build $project -c Release -nodeReuse:false --nologo -v:q
+if ($LASTEXITCODE) { throw 'Build failed' }
+foreach ($run in 1..5) {
+    dotnet test $project -c Release --no-build -nodeReuse:false --nologo -v:q `
+        --filter 'FullyQualifiedName~TwoWayServiceTests.ScanEfficiency_LargerMirrorTiming' `
+        --logger "trx;LogFileName=mirror-$run.trx" --results-directory $out
+    if ($LASTEXITCODE) { throw "Inspect failed run $run in $out" }
+    ([xml](Get-Content "$out/mirror-$run.trx" -Raw)).TestRun.Results.UnitTestResult.Output.StdOut
+}
+```
+
+Keep the two series separate and take the middle reading of each sorted series.
+For comparisons, record the revision, processor, storage, filesystem, SDK and load,
+and keep all runs and failures. The [roadmap](AegisSync-ImplementationPlan.md#project-direction)
+calls for separate two-PC results. The diagnostic commands proposed later in this
+paper are unnecessary for this test.
+
+## Design background
+
 Status note (2026-06-14): Phase 9.1 implements live progress/ETA through UI-neutral
 copy/verification progress snapshots, current and rolling 60-second rates, cautious sequential ETA
 with confidence/ranges, and WPF display. The Review plan surface is the normal run-progress surface

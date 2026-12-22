@@ -8,7 +8,9 @@ choosing a sync workflow and getting it running in your setup. The
 [User Reference](AegisSync-UserReference.md) covers controls, reports and recovery.
 The [Installation Guide](AegisSync-InstallationGuide.md) walks through a two-PC setup. The
 [Administrator’s Guide](AegisSync-AdministratorsGuide.md) covers operation, maintenance and recovery.
-The [README guide index](../README.md#user-guides-for-10-rc1) links the four RC1 PDFs.
+The [README guide index](../README.md#user-guides-for-10-rc1) links the four operational guides,
+the [Product Brochure](AegisSync-ProductBrochure.md) and the [Engineering Case Study](AegisSync-EngineeringCaseStudy.md).
+The installer packages only the four guides in [guides.json](../installer/guides.json).
 
 The [Community and Professional licenses](../LICENSE) accompany published builds.
 Read both offline under **About AegisSync → View license**. Community covers personal use,
@@ -277,14 +279,17 @@ one Git process. Leave it unset in the user and system environment. Preserve exi
 hooks and remove any older custom dispatcher call that unconditionally runs the AegisSync gate.
 For code changes, confirm that the new `accepted.txt` matches the parent and tree of the commit.
 
-Local checks cover guide links, solution PDF references and the [installer guide list](../installer/guides.json).
+Documentation-only changes stop after consistency and link checks. For example, updating
+[`decisions.md`](../.agents/context/decisions.md) and this guide checks local links, headings,
+solution document entries and the [installer guide list](../installer/guides.json).
 Each required PDF must exist, have a PDF header and match the setup files and shortcuts.
+Adding a CLI code change also selects the CLI and architecture tests. Editing agent instructions,
+standards or the gate itself requires code verification.
 Installer changes add script, role and source checks, plus architecture, CLI and desktop tests.
-Changing only the solution's guide entries selects architecture tests. Version-only changes
-check compiled metadata across the executable projects. Core sync and domain changes,
-shared configuration, unresolved scope, gate changes, final
-integration and CI require all suites. Use `-FullSuite` for integrated local verification.
-Check `selection.json` for the actual scope. See the [selection rules](../.agents/standards/automated-review.md#local-test-selection).
+Version-only changes check compiled metadata across the executable projects. Core sync and domain
+changes, shared configuration, unresolved scope, gate changes and final integration require all suites.
+Use `-FullSuite` for integrated local verification. When tests are selected, check `selection.json`
+for the actual scope. See the [selection rules](../.agents/standards/automated-review.md#local-test-selection).
 
 Staged verification runs on a private copy of the proposed index. This includes
 partially staged application changes. The gate checks the hook's executable bit and compares the bootstrap
@@ -312,6 +317,8 @@ beside `review.log`. A failed gate returns a nonzero exit code. The author handl
 an owner review step.
 
 The Windows [workflow](../.github/workflows/architecture.yml) runs `-Mode CI` on pushes and pull requests.
+It checks the whole change against the push or pull request base. A known documentation-only
+change gets the same lightweight checks. Code changes and unknown comparisons run all suites.
 It uses no Codex account. It cannot certify a local independent review. Local hooks can be bypassed.
 No remote branch protection or service configuration is implied.
 

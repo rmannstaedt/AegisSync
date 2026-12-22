@@ -2,12 +2,39 @@
 
 ## Current Objective
 
+### 2026-12-22 · Project direction
+
+Start with the [priority table](../../docs/AegisSync-ImplementationPlan.md#project-direction)
+and [ADR-031](decisions.md#adr-031---prioritize-deployment-evidence-and-engineering-communication).
+Retain both licenses. Commercial infrastructure, endpoint payment enforcement and shop
+integration are suspended. Keep pairing, authorization and disk space checks.
+
+The next recommended task is to observe the [RC1 setup](../../docs/AegisSync-InstallationGuide.md)
+on two disposable Windows installations. Record manual steps and time to the first verified
+copy before redesigning setup. Use the same candidate on both machines. Inspect the four
+RC1 PDF shortcuts, role configuration and service restart behavior. This live work and
+the video are pending. The [local timing sample](../../docs/AegisSync-Performance-Evaluation-Design.md#reproduce-the-rc1-preparation-measurement)
+measures preparation only. See [progress](progress.md#project-direction) for the documentation changes.
+
+The [RC1 publications](progress.md#rc1-publications) postdate the current installer.
+Keep the four operational PDF filenames together for offline navigation. The Product
+Brochure and Engineering Case Study are separate publications. On this workstation,
+the layout sources and the distribution ZIP are in `artifacts/publications`.
+Use `spreads.py` there to render the survey example in the eight-page brochure
+and 20-page case study. Keep the PDFs in `output/pdf`, the copies in
+`docs/publications` and the six-document ZIP in sync.
+The case study records local evidence at `f29d0bc6`. Add live results only after
+the two-PC exercise is observed and recorded.
+
+If asked to work on arbitrary endpoints, use the [Phase 16 sequence](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#execution-control-and-runner-state).
+Start at 16A. Resolve D1–D2 before 16B. Proceed from 16E to 16H, skipping 16F–G.
+No Phase 16 code has been implemented.
+
 ### 2026-12-21 · Endpoint failures and root waits on dev
 
-This follow-up to stages 5 and 6 builds on `378cc7f2` and leaves the completed plan intact.
-The owner authorized a local commit and an updated RC1 acceptance installer. Push remains
-on hold. For live checks, use the same new kit on both PCs and check `build-info.json`
-against the endpoint fix commit. Older kits predate these fixes.
+The endpoint fixes are in `f29d0bc6`. The corresponding RC1 acceptance kit is
+`20261221T001256Z-7031eb32`. Check the build ID and source revision in `build-info.json`
+on both PCs. Older kits predate these fixes.
 
 - Use the [recovery design](../../docs/AegisSync-ResumeRecoveryDesign.md) and
   [ADR-028](decisions.md#adr-028---endpoints-own-file-lock-expiry). A precommit pin or
@@ -223,7 +250,7 @@ Professional includes three endpoints plus paid additions. Count mixed use once 
 Community-only use. Payhip clarification or a different shop affects sales only.
 The running design still binds FIREBIRD and AEGIS. No Phase 16 code has been implemented.
 The owner confirmed the new terms for the 0.98 beta distribution and its three guides.
-See the [guide index](../../README.md#guides-for-098-beta) for the Markdown sources and PDFs.
+For current instructions use the [RC1 guide index](../../README.md#user-guides-for-10-rc1).
 Update both formats together. The guides describe the fixed pair and current acceptance kit.
 Phase 17 still covers diagnostics and revisions for the finished solution.
 
@@ -441,7 +468,7 @@ no build was required for the documentation edits themselves.
   Review the [remaining decisions](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#open-questions)
   together for the requested scope. When implementation is requested, use `plan-runner`
   starting with 16A, which characterizes the existing fixed pair. Preserve approved endpoint
-  identities through restart and keep commercial capacity separate from endpoint authorization.
+  identities through restart. Only D1–D2 are active. Skip 16F–G.
 
 ### Installer acceptance
 

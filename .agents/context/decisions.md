@@ -359,6 +359,10 @@ queue alone preserves that history. See [recovery design](../../docs/AegisSync-R
 
 ## ADR-024 - Planned endpoint selection and commercial capacity
 
+**Updated scope, 22 December 2026.** [ADR-031](#adr-031---prioritize-deployment-evidence-and-engineering-communication)
+supersedes the plan to build and enforce commercial capacity. The license terms and
+the decision to support arbitrary endpoints stand.
+
 [Phase 16](../implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md)
 will let each folder pair select its left and right endpoints from a registry. Each approved
 action must retain its selected identities. ADR-021 through ADR-023 still govern direction,
@@ -372,9 +376,8 @@ and supply matching source under those terms. The owner adopted both
 [licenses](../../LICENSE) on 2026-12-15. Count mixed-use endpoints once and exempt those
 used solely under Community terms. The choice of shop affects sales only.
 
-The owner confirmed that the terms apply to the current **0.98 beta** distribution and
-its accompanying guides. Keep the beta designation. The guide set covers the current
-two-endpoint build. Phase 16 adds the planned endpoint and license management features.
+The owner confirmed that the terms also applied to the **0.98 beta** distribution
+and its accompanying guides. The fixed pair remains in 1.0 RC1.
 
 ## ADR-025 - Derive the two-way baseline from Review and verified outcomes
 
@@ -451,6 +454,11 @@ Visual Studio commits run no AegisSync checks by default. Codex verifies its own
 and may opt in for a single authorized commit. Installer and illustrated guide changes
 use focused checks. Windows CI retains full coverage on push and pull request.
 
+On 2026-12-22 Ruben limited documentation-only changes to consistency and link checks.
+This includes this decision record, architecture notes and completed plans. The gate
+checks the whole proposal before skipping code verification. Windows CI uses the same
+rule when it can identify the full change. Mixed changes retain their code checks.
+
 On 2026-12-18 Ruben chose direct read-only inspection of the full proposed solution and Git
 diff. Keep the clean export matched to the build. Include unchanged files and dependencies
 in the reviewer's reach. Keep the initial instructions independent of the change size.
@@ -484,3 +492,22 @@ discard that Review and require fresh preparation. Confirm abandonment and cessa
 before cleanup. Preserve a committed submission across desktop loss.
 See the [remediation plan](../implementation-plans/completed/2026-12-18-whole-solution-remediation.md#recorded-decisions)
 for implementation status and the distinction between unverified and successful work.
+
+## ADR-031 - Prioritize deployment evidence and engineering communication
+
+On 22 December 2026 Ruben chose to focus on practical use and demonstrating engineering
+judgment. The [roadmap](../../docs/AegisSync-ImplementationPlan.md#project-direction)
+sets the priorities. Simpler setup, reproducible measurements, a professional case study,
+a short demonstration video and a clear GitHub presentation take priority. Continue live
+two-PC acceptance, arbitrary endpoints, performance, scalability and recovery work.
+
+The [Community and Professional licenses](../../LICENSE) remain unchanged, including
+Professional coverage for production outside the Community permissions. Continue to
+ship both texts and make them accessible offline. Suspend commercial licensing
+infrastructure, endpoint payment enforcement and shop and payment integration until
+the owner explicitly reopens them. Keep these out of the endpoint registry, job
+admission, recovery and technical acceptance.
+
+This keeps deployment and reliability work useful without investing in sales systems
+before demand is established. Phase 16 goes directly from 16E to 16H. Endpoint trust,
+operator authorization, storage capacity, approval and verification remain mandatory.
