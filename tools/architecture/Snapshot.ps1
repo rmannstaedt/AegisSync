@@ -134,15 +134,24 @@ function Get-GateSnapshot {
     }
 }
 
+function Test-DocumentationPath {
+    param([string] $Path)
+    # Keep executable guidance and build inputs out of the documentation shortcut.
+    if ($Path -match '(^|/)(AGENTS|SKILL)\.md\z') { return $false }
+    return $Path -cmatch '^README\.md\z' -or
+        $Path -cmatch '^docs/(?:[^/]+/)*[^/]+\.md\z' -or
+        $Path -cmatch '^\.agents/context/(architecture|decisions|progress|HANDOFF)\.md\z' -or
+        $Path -cmatch '^\.agents/implementation-plans/(README|(active|completed|superseded)/[^/]+)\.md\z' -or
+        $Path -cmatch '^\.agents/archive/phase-notes/[^/]+\.md\z' -or
+        $Path -cmatch '^(?:output/pdf|docs)/[^/]+\.pdf\z' -or
+        $Path -cmatch '^docs/screenshots/(?:[^/]+/)*[^/]+\.(?:png|jpe?g)\z'
+}
+
 function Test-ReviewRequired {
-    param([string[]] $Paths)
-    # Ordinary documentation and its illustrations get local file checks. Governance stays in scope.
+    param([string[]] $Paths, [bool] $GuideItemsOnly)
     foreach ($file in $Paths) {
-        if ($file -match '(^|/)(AGENTS|SKILL|decisions|architecture)\.md$') { return $true }
-        if ($file -cmatch '^(?:(?:output/pdf|docs)/[^/]+\.pdf|docs/screenshots/(?:[^/]+/)*[^/]+\.(?:png|jpe?g))\z') { continue }
-        if ($file -notmatch '^(README\.md|docs/[^/]+\.md|\.agents/context/(progress|HANDOFF)\.md|\.agents/implementation-plans/(active|completed|superseded)/[^/]+\.md)$') {
-            return $true
-        }
+        if ($GuideItemsOnly -and $file -ceq 'AegisSync.slnx') { continue }
+        if (!(Test-DocumentationPath $file)) { return $true }
     }
     return $false
 }

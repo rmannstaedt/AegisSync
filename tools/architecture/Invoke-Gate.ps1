@@ -46,6 +46,10 @@ $evidence = (New-Item -ItemType Directory -Path "artifacts/architecture/runs/$([
 Write-Host "Architecture evidence at $evidence"
 if ($Mode -eq 'CI') {
     Assert-GuideFiles $root
+    if (!$FullSuite -and (Test-CiDocumentationOnly $env:AEGISSYNC_CI_BASE $root $evidence)) {
+        Write-Host 'Documentation checks passed for the CI change set.'
+        exit 0
+    }
     Assert-InstallerInputs $root
     Invoke-Verification $root $evidence
     Write-Host 'Deterministic checks passed. CI does not issue local independent review acceptance.'
@@ -64,28 +68,22 @@ try {
         exit 0
     }
 
-    $closingPlan = $change.Files -cmatch '^\.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation\.md$'
     $work = Join-Path $scratch.FullName 'work'
-    if ($change.Files -cmatch '^(README\.md|docs/|output/pdf/|AegisSync\.slnx|installer/)') {
+    if ($change.Files -match '\.md\z|^(docs/|output/pdf/|AegisSync\.slnx\z|installer/)') {
         Assert-GuideFiles $work
     }
     if ($change.Files -cmatch '^installer/') { Assert-InstallerInputs $work }
-    if (!$FullSuite -and !$closingPlan -and !(Test-ReviewRequired $change.Files)) {
+    $guideItemsOnly = Test-GuideSolutionChange $change.Files $change.Parent $work
+    if (!$FullSuite -and !(Test-ReviewRequired $change.Files $guideItemsOnly)) {
         Write-Host 'No code or enforcement changes in this proposal.'
         exit 0
     }
+    $closingPlan = $change.Files -cmatch '^\.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation\.md$'
     $fingerprint = Get-ExportFingerprint $work
     $fingerprint | Set-Content -LiteralPath "$evidence/inputs.sha256"
     $parentProps = if ($change.Files -ccontains 'Directory.Build.props') {
         $propsAtParent = & git show "$($change.Parent):Directory.Build.props" 2>$null
         if ($LASTEXITCODE -eq 0) { $propsAtParent -join "`n" }
-    }
-    $guideItemsOnly = $false
-    if ($change.Files -ccontains 'AegisSync.slnx' -and (Test-Path -LiteralPath "$work/AegisSync.slnx")) {
-        $parentSolution = & git show "$($change.Parent):AegisSync.slnx" 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            $guideItemsOnly = Test-GuideItemsOnly ($parentSolution -join "`n") ([IO.File]::ReadAllText("$work/AegisSync.slnx"))
-        }
     }
     Invoke-OutsideGateCheckout {
         Invoke-Verification $work $evidence $change.Files $change.Scope -ParentProps $parentProps `

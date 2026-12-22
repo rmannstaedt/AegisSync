@@ -24,7 +24,7 @@ nonignored new files. Inspect preflight scope first. Keep unrelated work and pri
 For a selected staged subset, `Commit` verifies only the index. Never stage unrelated work for a review.
 
 - A fresh temporary export isolates compilation, tests and review. The hook uses the actual Git index, including partial staging.
-  Every run builds the Release solution and checks analyzer receipts, architecture tests and gate self-checks.
+  Code verification builds the Release solution and checks analyzer receipts, architecture tests and gate self-checks.
   Local runs normally select affected suites. Full runs include all eight noninteractive suites and performance cases.
   The gate discovers all suites without filters and compares the selected cases against every reported case.
   Results must match by assembly and display name, including the number of occurrences.
@@ -68,13 +68,16 @@ For a selected staged subset, `Commit` verifies only the index. Never stage unre
   An exclusive file handle covers the history check through disposition, final verification and receipt.
   A byte-identical commit of accepted work receives fresh independent confirmation. Build, test and final
   identity checks always run for the current proposal.
-- Ordinary README, top-level documentation, individual plan, progress and handoff Markdown changes,
-  guide PDFs and screenshot changes alone require link and consistency checks. The local gate checks
-  simple relative guide and image links in the README and top-level docs, and solution PDF references.
+- Documentation-only proposals stop after link and consistency checks, before build, test discovery or
+  independent code review. This includes the README, Markdown under `docs/`, the four context records
+  (including `decisions.md` and `architecture.md`), the plan index, individual plans, archived phase notes,
+  guide PDFs, screenshots and plain solution entries for those documents.
+  Check simple local links and Markdown headings across these pages, including unchanged pages
+  that link to a removed document. Check solution references to Markdown and PDF files.
   The installer and the gate share [the guide list](../../installer/guides.json). The gate checks
   the required PDFs and their headers, plus the matching setup entries and shortcuts.
-  Decision records, architecture context, nested agent instructions and templates always require the gate.
-  Governance, standards, skill, template, hook, build and CI changes require the code gate.
+  Agent instructions (including nested `AGENTS.md` and `SKILL.md`), standards, skills, templates,
+  hooks, build and CI changes still require code verification.
 - Builds and tests provide evidence for specific cases. Release and live two-machine acceptance remain separate.
 
 ## Local test selection
@@ -96,12 +99,13 @@ acceptance of the same proposal duplicates the independent review. Never set the
 - The Inno definition, guide manifest, installer build and service configuration scripts and three role templates
   select the CLI, desktop and architecture suites. The gate checks script syntax, template identities,
   blank pairing keys and literal repository sources without running setup. These checks leave
-  installed-service verification and release testing separate. A solution change confined to plain
-  documentation file entries selects architecture tests. Project and configuration changes still
-  require full coverage.
+  installed-service verification and release testing separate. Project and configuration changes
+  still require full coverage.
 - Core Application and Domain changes, shared build or test configuration, the shared Service host,
   gate changes and unrecognized paths require all suites. Mixed changes take the broadest required
-  coverage. Windows CI and final integration run all suites. Use `-FullSuite` for a local integrated check
+  coverage. Windows CI compares the whole push or PR merge with its base. Only a clean, known
+  documentation-only range qualifies for the shortcut. Other CI runs and final integration run all
+  suites. Use `-FullSuite` for an explicit integrated check
   or set `AEGISSYNC_GATE_FULL_SUITE=1` for the pre-commit invocation when more coverage is needed.
 
 Inspect `selection.json`, `required.txt`, `discovered.txt` and the results in the same evidence directory.
@@ -113,7 +117,8 @@ The independent reviewer can block acceptance if the selected scope misses affec
 The completed 18 December remediation plan used an explicit `Service regressions:` line under
 one in-progress intermediate stage. That historical route runs the other seven suites in full.
 Its shared-host retry requires a matching, verified full run in the consecutive rejection history.
-Plan closure always requires all suites and independent whole-solution review.
+Closing that plan with code changes requires all suites and independent whole-solution review.
+Editing the completed plan on its own follows the documentation rule.
 
 ## Review criteria
 
