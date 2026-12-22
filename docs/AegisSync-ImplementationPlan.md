@@ -1,7 +1,50 @@
 # AegisSync Implementation Plan
 
-This document summarizes the durable product implementation path after the topology cleanup.
-Detailed run-by-run implementation plans live under `.agents/implementation-plans/`.
+## Project direction
+
+**22 December 2026.** Build a Windows synchronization tool people can use and an engineering
+portfolio people can evaluate. A reader should be able to see a difficult decision, follow
+the implementation and reproduce the result. The [Community and Professional licenses](../LICENSE)
+remain in force. [ADR-031](../.agents/context/decisions.md#adr-031---prioritize-deployment-evidence-and-engineering-communication)
+records the change in priorities.
+
+| Priority | Work | Evidence of progress |
+| --- | --- | --- |
+| High | Simplify installation and configuration | A new operator can get from two clean Windows PCs to a verified copy in each direction and diagnose an incorrect setting. |
+| High | Publish reproducible performance measurements | A reader can rerun a documented workload and inspect the raw observations, environment and limits of the comparison. |
+| High | Professional engineering case study | Trace a design choice from the problem through the alternatives and failure test to the resulting behavior. Credit the owner's decisions and identify AI-assisted work. |
+| High | Short demonstration video | Show a real Review decision, the destination result and the report, with captions and a reproducible practice setup. |
+| High | Polish the public GitHub presentation | Give users and engineering reviewers direct routes to a worked example, setup, design, tests, measurements and limitations. |
+| Continue | Live two-PC acceptance | Record the matched build, installed service lifecycle, both directions, recovery and retained data on disposable roots. |
+| Continue | Arbitrary endpoints | Register named endpoints, choose two per pair and recover the same approved routes after restart. |
+| Continue | Performance and scalability | Measure scan work, Review memory and report latency before and after each targeted change. |
+| Continue | Recovery and reliability | Reproduce an interruption, check what reached disk and prove a retry cannot repeat a completed change. |
+| Suspended | Commercial licensing infrastructure | No issuer, entitlement store, certificate import or license administration project. |
+| Suspended | Endpoint payment enforcement | No paid seat assignment, capacity counter or purchase check in admission or recovery. |
+| Suspended | Online shop and payment integration | No storefront selection, checkout, payment processing or order fulfillment work. |
+
+### Next practical work
+
+1. **Observe the current setup first.** Follow the [RC1 walkthrough](AegisSync-InstallationGuide.md)
+   and [installed-service checks](../.agents/implementation-plans/active/2026-12-14-acceptance-installer.md#final-user-test-instructions).
+   Record time to first verified copy, repeated entries, manual edits and points where an
+   operator needs help. Repeat the same task after simplifying setup. Preserve separate
+   accounts, pairing, restricted paths, staging checks and an explicit choice of roles.
+2. **Use that run for the demonstration.** With disposable files, show a new photo on the
+   editing PC and an older one found only on the archive PC. Change the proposed removal to
+   copy back, run the reviewed plan, then show both files and the verification report.
+   Aim for about 90 seconds. Record the build and environment, use captions, and omit private
+   paths and account details. The video and live test record are still outstanding.
+3. **Make results repeatable.** Start with the [local preparation measurements](AegisSync-Performance-Evaluation-Design.md#reproduce-the-rc1-preparation-measurement).
+   Record network and storage details for a separate two-PC test. Vary file count and file
+   size independently. Measure preparation, copy, verification and reporting separately.
+   Keep failed runs visible. Check the same file outcomes before comparing speed.
+4. **Keep the [engineering case study](../README.md#engineering-case-study) current.**
+   Link the first live run, measurements and video from the README when available.
+   Keep local test observations distinct from installed-service results.
+
+The fixed pair is enough for all four activities. They can proceed alongside Phase 16.
+Only a new owner decision can reopen any of the three suspended activities.
 
 ## Current architecture target
 
@@ -178,38 +221,32 @@ records one fewer recursive walk for each affected hash request. The preparation
 confirmed hashes and their bytes separately from inventory totals. Drift checks and root-only
 two-way settlement are preserved. Admission and history costs were measured for future work.
 
-### Phase 16 - Arbitrary endpoints and endpoint-based licensing
+### Phase 16 - Arbitrary endpoints
 
 **Status** Planned. [Implementation stages and decisions](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md).
 The current build still binds FIREBIRD to the left and AEGIS to the right. The
-[Community and Professional licenses](../LICENSE) are in place. Endpoint registration,
-capacity tracking and certificate checks remain planned.
+[Community and Professional licenses](../LICENSE) are unchanged. Registration establishes
+which endpoint can act on approved work. It does not allocate paid capacity.
 
 Let operators register any number of named endpoints and choose two per folder pair.
-For example, one job can synchronize A with B and B with C. The same B endpoint counts
-once. Every approved action must retain its exact endpoint identities through restart.
+For example, one job can synchronize A with B and B with C on disjoint roots.
+Every approved action must retain its exact endpoint identities through restart.
 
 - **16A–B** Characterize current deployments and add secure endpoint registration, generic
   service installation, retirement and replacement.
 - **16C–D** Bind profiles, Review, verified history, signed work, controls and recovery to
   the chosen pair. Provide a checked upgrade path for FIREBIRD and AEGIS.
 - **16E** Add endpoint selection and management to the desktop and CLI.
-- **16F–G** Implement offline entitlement checks and endpoint assignments. The Professional
-  base includes three endpoints. Community-only endpoints are exempt. Count a mixed-use
-  endpoint once. The desktop, CLI and Orchestrator are free.
-- **16H** Verify upgrades, multi-host operation and licensing independently of storefront
-  selection. Follow the [acceptance walkthrough](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#final-user-test-instructions).
+- **16F–G are suspended.** Skip these stages and their commercial decisions.
+- **16H follows 16E.** Verify upgrades, multi-host operation, recovery and continued
+  distribution of both license texts. Follow the [acceptance walkthrough](../.agents/implementation-plans/active/2026-12-15-phase-16-endpoints-and-licensing.md#final-user-test-instructions).
 
 ### Phase 17 - Diagnostics and finished-solution documentation
 
-The [User Manual](AegisSync-UserManual.md), [Installation Guide](AegisSync-InstallationGuide.md)
-and [Administrator's Guide](AegisSync-AdministratorsGuide.md) cover 0.98 beta. Performance
-diagnostics and revisions for the finished solution remain future work.
-
-Goal: add explicit performance diagnostic tooling and complete user/admin documentation for operating
-the finished AegisSync solution.
-
-Work:
+The [User Manual](AegisSync-UserManual.md), [User Reference](AegisSync-UserReference.md),
+[Installation Guide](AegisSync-InstallationGuide.md) and [Administrator's Guide](AegisSync-AdministratorsGuide.md)
+cover 1.0 RC1. Keep them current as setup and routing change. Publish measurements using
+existing tests now. The optional CLI diagnostics below remain future work.
 
 - add CLI performance diagnostics under a deliberate command group, for example
   `aegissync perf benchmark-file`;
@@ -227,7 +264,7 @@ Work:
 - revise the User Manual for the finished solution, including profiles, folder pairs,
   review-plan workflow, run execution, progress/ETA semantics, reports, retained runs, setup cleanup,
   deep verification, and diagnostics;
-- update the Installation Guide for the final kit, endpoint registration and license management;
+- update the Installation Guide for the final kit, endpoint registration and configuration checks;
 - revise the Administrator's Guide for the finished solution, including service roles,
   orchestrator/endpoint topology, pairing/trust, configuration, job/profile/report/performance-history
   artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;

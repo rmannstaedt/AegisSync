@@ -10,12 +10,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          # Compare the whole push or PR merge against its base, including earlier commits.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
-      - name: Build, enforce boundaries and run noninteractive tests
+      - name: Check documentation and verify code changes
         shell: pwsh
+        env:
+          AEGISSYNC_CI_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: ./tools/architecture/Invoke-Gate.ps1 -Mode CI
       - uses: actions/upload-artifact@v4
         if: always()

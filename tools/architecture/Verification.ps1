@@ -253,8 +253,7 @@ function Get-AffectedSuites {
     $affected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $null = $affected.Add('Architecture')
     foreach ($path in $Paths) {
-        if (!(Test-ReviewRequired @($path))) { continue }
-        if ($path -ceq 'AegisSync.slnx' -and $GuideItemsOnly) { continue }
+        if (!(Test-ReviewRequired @($path) $GuideItemsOnly)) { continue }
         if (($path -ceq 'Directory.Build.props' -and $VersionOnly) -or
             $path -cmatch '^installer/(?:AegisSync\.iss|guides\.json|(?:build-installer|Configure-Service)\.ps1|roles/(?:Aegis|Firebird|Orchestrator)\.json)\z') {
             $affected.UnionWith([string[]] @('Cli', 'Presentation.Wpf'))
@@ -295,24 +294,50 @@ function Assert-PackagedGuides {
     }
 }
 
+function Get-DocumentAnchors {
+    param([string] $Page)
+    # Simple Markdown headings, including the numbered suffix for repeated headings.
+    $anchors = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($line in [IO.File]::ReadLines($Page)) {
+        if ($line -notmatch '^#{1,6}\s+(.+)') { continue }
+        $slug = ($Matches[1].Trim().ToLowerInvariant() -replace '[^\p{L}\p{M}\p{N}\- _]','') -replace ' ','-'
+        $id = $slug
+        $suffix = 0
+        while (!$anchors.Add($id)) { $id = "$slug-$(++$suffix)" }
+    }
+    return ,$anchors
+}
+
 function Assert-GuideFiles {
     param([string] $Tree)
     Assert-PackagedGuides $Tree
-    # Include unchanged pages so removing a linked PDF or screenshot cannot leave a dangling link.
+    # Include unchanged pages to catch inbound links after a document, heading or image is removed.
     $pages = @("$Tree/README.md")
-    if (Test-Path -LiteralPath "$Tree/docs") {
-        $pages += Get-ChildItem -LiteralPath "$Tree/docs" -File -Filter '*.md' | ForEach-Object FullName
+    foreach ($dir in 'docs','.agents/context','.agents/implementation-plans','.agents/archive/phase-notes') {
+        if (Test-Path -LiteralPath "$Tree/$dir") {
+            $pages += Get-ChildItem -LiteralPath "$Tree/$dir" -File -Filter '*.md' -Recurse |
+                Where-Object { Test-DocumentationPath ([IO.Path]::GetRelativePath($Tree, $_.FullName).Replace('\','/')) } |
+                ForEach-Object FullName
+        }
     }
+    $anchors = @{}
     foreach ($page in $pages) {
         if (!(Test-Path -LiteralPath $page -PathType Leaf)) { continue }
         $parent = Split-Path -Parent $page
         Get-Content -LiteralPath $page | ForEach-Object {
-            foreach ($link in [regex]::Matches($_, '\]\((?<file>[\w./-]+\.(?:md|pdf|png|jpe?g))(?:#[^)]*)?\)')) {
-                $relative = $link.Groups['file'].Value
-                $target = [IO.Path]::GetFullPath($relative, $parent)
-                if ([IO.Path]::GetRelativePath($Tree, $target) -match '^\.\.([\\/]|$)' -or
-                    !(Test-Path -LiteralPath $target -PathType Leaf)) {
+            foreach ($link in [regex]::Matches($_, '\]\((?<file>[\w./%-]*)(?:#(?<anchor>[^)\s]*))?\)')) {
+                $relative = [Uri]::UnescapeDataString($link.Groups['file'].Value)
+                $target = if ($relative) { [IO.Path]::GetFullPath($relative, $parent) } else { $page }
+                if ([IO.Path]::IsPathRooted($relative) -or
+                    [IO.Path]::GetRelativePath($Tree, $target) -match '^\.\.([\\/]|$)' -or
+                    !(Test-Path -LiteralPath $target) -or
+                    ($target -match '\.(md|pdf|png|jpe?g)\z' -and ![IO.File]::Exists($target))) {
                     throw "Missing local guide link '$relative' in $page."
+                }
+                $anchor = [Uri]::UnescapeDataString($link.Groups['anchor'].Value)
+                if ($anchor -and $target -match '\.md\z') {
+                    if (!$anchors.ContainsKey($target)) { $anchors[$target] = Get-DocumentAnchors $target }
+                    if (!$anchors[$target].Contains($anchor)) { throw "Missing heading '$relative#$anchor' in link from $page." }
                 }
             }
         }
@@ -321,12 +346,12 @@ function Assert-GuideFiles {
         $solution = [Xml.Linq.XDocument]::Load("$Tree/AegisSync.slnx")
         foreach ($entry in $solution.Descendants('File')) {
             $path = $entry.Attribute('Path').Value
-            if ($path -cmatch '^output/pdf/[\w.-]+\.pdf\z' -and !(Test-Path -LiteralPath "$Tree/$path" -PathType Leaf)) {
-                throw "Missing illustrated guide $path."
+            if ($path -match '\.(md|pdf)\z' -and !(Test-Path -LiteralPath "$Tree/$path" -PathType Leaf)) {
+                throw "Missing solution document $path."
             }
         }
     }
-    Write-Host 'Local guide links and solution PDF references checked.'
+    Write-Host 'Local documentation links, headings, solution references and packaged guides checked.'
 }
 
 function Assert-InstallerInputs {
@@ -366,7 +391,8 @@ function Test-GuideItemsOnly {
                 foreach ($item in @($folder.Elements('File'))) {
                     $path = $item.Attribute('Path')
                     if ($path -and !$item.FirstNode -and @($item.Attributes()).Count -eq 1 -and
-                        $path.Value -cmatch '^(?:README\.md|docs/[\w.-]+\.md|output/pdf/[\w.-]+\.pdf)\z') {
+                        $path.Value -cmatch '^(?:[\w.-]+/)*[\w.-]+\.(md|pdf)\z' -and
+                        $path.Value -notmatch '(^|/)\.\.?/' -and (Test-DocumentationPath $path.Value)) {
                         $item.Remove()
                     }
                 }
@@ -375,6 +401,28 @@ function Test-GuideItemsOnly {
         }
         return [Xml.Linq.XNode]::DeepEquals($documents[0], $documents[1])
     } catch { return $false }
+}
+
+function Test-GuideSolutionChange {
+    param([string[]] $Paths, [string] $Parent, [string] $Tree)
+    if ($Paths -cnotcontains 'AegisSync.slnx' -or !(Test-Path -LiteralPath "$Tree/AegisSync.slnx" -PathType Leaf)) {
+        return $false
+    }
+    $before = & git show "${Parent}:AegisSync.slnx" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    return Test-GuideItemsOnly ($before -join "`n") ([IO.File]::ReadAllText("$Tree/AegisSync.slnx"))
+}
+
+function Test-CiDocumentationOnly {
+    param([string] $Base, [string] $Tree, [string] $Evidence)
+    # CI checks out the push tip or the synthetic PR merge. Only narrow a known, clean comparison.
+    if ($Base -cnotmatch '^[0-9a-f]{40}\z' -or $Base -match '^0+$') { return $false }
+    $null = & git rev-parse --verify --quiet "$Base^{commit}"
+    if ($LASTEXITCODE -ne 0 -or (Invoke-GateGit status --porcelain)) { return $false }
+    $paths = @(Get-ProposedPaths $Base $Evidence)
+    if (!$paths) { return $false }
+    $guideItemsOnly = Test-GuideSolutionChange $paths $Base $Tree
+    return !(Test-ReviewRequired $paths $guideItemsOnly)
 }
 
 function Get-VersionFields {

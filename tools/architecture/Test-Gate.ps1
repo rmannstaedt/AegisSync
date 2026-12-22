@@ -337,8 +337,18 @@ foreach ($other in $newSolution.Replace('App.csproj','Other.csproj'), $newSoluti
         $newSolution.Replace('<File ', '<File Extra="true" '), '<broken>') {
     if (Test-GuideItemsOnly $oldSolution $other) { throw 'A solution change was mistaken for a guide update.' }
 }
-$docs = @('README.md', 'docs/Manual.md', 'docs/screenshots/1.0-rc1/about.png', 'output/pdf/old.pdf', 'output/pdf/new.pdf')
-if (Test-ReviewRequired $docs) { throw 'Illustrated guides need documentation checks only.' }
+$docs = @('README.md', 'docs/Manual.md', 'docs/guides/setup.md', 'docs/screenshots/1.0-rc1/about.png',
+    'output/pdf/old.pdf', 'output/pdf/new.pdf', '.agents/context/decisions.md', '.agents/context/architecture.md',
+    '.agents/context/HANDOFF.md', '.agents/context/progress.md', $planFile, $planFile.Replace('/active/', '/completed/'))
+foreach ($page in $docs) {
+    if (Test-ReviewRequired @($page)) { throw "$page needs documentation checks only." }
+}
+if ((Test-ReviewRequired $docs) -or (Test-ReviewRequired ($docs + 'AegisSync.slnx') $guides)) {
+    throw 'Documentation and its solution entries should stop after consistency checks.'
+}
+$cliWithDocs = $docs + 'src/AegisSync.Cli/Commands/Submit.cs'
+if (!(Test-ReviewRequired $cliWithDocs)) { throw 'Documentation suppressed code verification.' }
+Assert-Discovery @('AegisSync.Architecture.Tests','AegisSync.Cli.Tests') (Get-AffectedSuites $cliWithDocs)
 $package = $docs + @('installer/build-installer.ps1','installer/AegisSync.iss','installer/guides.json','installer/Configure-Service.ps1',
     'installer/roles/Firebird.json','installer/roles/Aegis.json','installer/roles/Orchestrator.json','AegisSync.slnx')
 if (!(Test-ReviewRequired $package)) { throw 'Installer edits still require review.' }
@@ -427,7 +437,15 @@ try {
         New-TestGuideSet $guidesRoot
         Set-Content -LiteralPath "$guidesRoot/README.md" -Value '[Guide](missing.pdf)'
         Assert-Blocked { Assert-GuideFiles $guidesRoot }
-        Set-Content -LiteralPath "$guidesRoot/README.md" -Value '[Guide](README.md#overview)'
+        Set-Content -LiteralPath "$guidesRoot/README.md" -Value '# Overview','[Guide](README.md#overview)'
+        $context = New-Item -ItemType Directory -Path "$guidesRoot/.agents/context" -Force
+        $record = Join-Path $context.FullName 'decisions.md'
+        Set-Content -LiteralPath $record -Value '[Guide](../../missing.md)'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        Set-Content -LiteralPath $record -Value '[Guide](../../README.md#missing)'
+        Assert-Blocked { Assert-GuideFiles $guidesRoot }
+        Set-Content -LiteralPath $record -Value '## ADR-001 - Decision','[Guide](../../README.md#overview)'
+        Add-Content -LiteralPath "$guidesRoot/README.md" -Value '[Decision](.agents/context/decisions.md#adr-001---decision)'
         Assert-GuideFiles $guidesRoot
         Set-Content -LiteralPath "$guidesRoot/installer/guides.json" -Value '{"edition":"missing","guides":["Manual"]}'
         Assert-Blocked { Assert-GuideFiles $guidesRoot }
@@ -547,8 +565,8 @@ try {
     Assert-Blocked { Assert-ReviewResult "$path.missing" 'expected' $schema }
     foreach ($file in 'src/A.cs','src/A.xaml','tools/test.ps1','AGENTS.md','.agents/skills/code-review/SKILL.md',
         '.github/workflows/architecture.yml','tests/sample.cs','.githooks/pre-commit','Directory.Build.props',
-        '.agents/implementation-plans/template.md','.agents/context/decisions.md','.agents/context/architecture.md',
-        'docs/AGENTS.md','.agents/implementation-plans/completed/AGENTS.md') {
+        '.agents/implementation-plans/template.md','.agents/standards/automated-review.md','tools/architecture/Snapshot.ps1',
+        'docs/AGENTS.md','docs/guides/SKILL.md','.agents/implementation-plans/completed/AGENTS.md','AegisSync.slnx') {
         if (!(Test-ReviewRequired @('docs/note.md',$file))) { throw "Missing gate for $file" }
         if (!(Test-ReviewRequired @($file))) { throw "Missing standalone gate for $file" }
     }

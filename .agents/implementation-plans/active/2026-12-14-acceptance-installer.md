@@ -1,10 +1,10 @@
 # Phase 14A — Windows installation set for acceptance testing
 
 - **Status** Implemented and packaged for acceptance. Installed-service lifecycle and two-host acceptance are pending.
-- **Created** 2026-12-14. **Updated** 2026-12-15.
+- **Created** 2026-12-14. **Updated** 2026-12-22.
 - **Owner** Franz Ruben Mannstaedt sets deployment requirements. Codex prepares the implementation and verification.
 - **Next stage** Verify install, service lifecycle, and removal on a disposable Windows installation.
-  Use the same 1.0 RC1 acceptance kit on both hosts. Its illustrated guides are the 0.98 beta edition.
+  Use the same 1.0 RC1 acceptance kit with all four RC1 guides on both hosts.
 
 ## Goal and scope
 
@@ -86,7 +86,7 @@ Windows installation before treating it as verified.
   the binary installation. Verify role-specific configuration before starting a service and handle
   existing registrations explicitly so a repeat install cannot take over an unrelated instance.
 - Inspect the resulting package for the app, CLI, shared service binary, role templates and license.
-  Include the illustrated Installation Guide, User Manual and Administrator's Guide for every role.
+  Include the Installation Guide, User Manual, User Reference and Administrator's Guide for every role.
   Check their shortcuts and compare the PDF hashes with the reviewed source files.
   Record the build identity and package SHA-256. Test installation, repair or reinstall, and removal
   in an isolated Windows environment. Check that failed setup and removal leave acceptance data
@@ -115,10 +115,15 @@ Use the [Windows acceptance installation guide](../../../docs/AegisSync-Acceptan
 for the installer build, exact registration and removal commands, and startup checks. Live installation
 and two-host acceptance are pending.
 
+To guide setup improvements, record the elapsed time from opening Setup to the first
+verified copy, manual configuration edits, repeated values and any steps requiring help.
+Capture the failing step and how the operator recovered without recording credentials.
+Repeat the same walkthrough after simplifying setup.
+
 1. Copy the same kit to both acceptance machines and check its build identifier and SHA-256. Install
    the Orchestrator and desktop app on the control machine, then install each endpoint service on
    its named machine. A host may carry its endpoint and the control components together.
-   On both hosts open the three PDF shortcuts under **Start → AegisSync Acceptance**, check the
+   On both hosts open the four PDF shortcuts under **Start → AegisSync Acceptance**, check the
    illustrated pages offline and [verify the installed hashes](../../../docs/AegisSync-AcceptanceInstallation.md#install-the-components).
 2. Configure dedicated acceptance accounts, operator pipe access, test shares, and staging with the
    included setup instructions. Use the same acceptance pairing settings for the intended roles.
@@ -129,7 +134,7 @@ and two-host acceptance are pending.
    Restart the configured roles using Windows Services during the recovery scenarios. Record the
    package hash, service state, run IDs, reports, and baseline generation.
 4. Stop the acceptance services after recording the evidence. Uninstall the test registration and
-   binaries through the documented procedure. Verify that Setup removed the three PDF shortcuts
+   binaries through the documented procedure. Verify that Setup removed the four PDF shortcuts
    and installed copies. Confirm the test profiles, jobs, reports, baselines
    and sync data remain available for inspection.
 

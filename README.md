@@ -1,35 +1,46 @@
 # AegisSync
 
-AegisSync is a Windows-based verified file synchronization system for controlled synchronization
-between local and networked machines.
+**Review what will change on two Windows PCs. Verify what arrives.**
 
-The current source version is **1.0 RC1** (`1.0.0-rc.1`). Package and assembly metadata
-are maintained in `Directory.Build.props`. Live two-machine and installed-service
-acceptance are pending.
+You return from a survey with new readings on your field laptop. While you were
+away, the office revised the project brief. Which files need to go where?
 
-Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
-verifiable synchronization jobs so copied files can be trusted after transfer.
+AegisSync compares the two folders and shows you a plan. With **Synchronise**, send the readings to
+the office and bring the new brief back to the laptop in one approved run.
+You can use the same process for project documents, drawings, recordings and
+completed data exports.
 
-The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for
-large multi-terabyte file sets where ordinary network-based verification is too slow or unreliable.
+![The laptop sends the new readings to the office. The office sends the revised brief to the laptop. Both folders end up current.](docs/screenshots/1.0-rc1/diagrams/two-folders.png)
+
+The receiving PC checks the staged file against the source checksum before placing it
+at the destination. The report shows which changes succeeded and which need attention.
+Keep an independent backup. Approved mirror removals can be permanent.
+
+**1.0 RC1** · Windows x64 · .NET 11 · C# · WPF · Windows services
+
+[Try it with disposable files](docs/AegisSync-InstallationGuide.md) ·
+[Engineering case study](#engineering-case-study) ·
+[Reproduce a measurement](docs/AegisSync-Performance-Evaluation-Design.md#reproduce-the-rc1-preparation-measurement) ·
+[Build](#build) · [Roadmap](docs/AegisSync-ImplementationPlan.md#project-direction)
+
+RC1 supports one fixed pair of roles, FIREBIRD and AEGIS. Your PCs can have other
+names. Installed-service and live two-PC acceptance are pending.
 
 ## User guides for 1.0 RC1
 
 | What you need | Printable guide | Markdown |
 | --- | --- | --- |
+| See how a field laptop and an office PC exchange project files | [Product Brochure](output/pdf/AegisSync-1.0-RC1-Product-Brochure.pdf) | [Product Brochure](docs/AegisSync-ProductBrochure.md) |
+| Follow the transfer from review to verification and recovery after a lost reply | [Engineering Case Study](output/pdf/AegisSync-1.0-RC1-Engineering-Case-Study.pdf) | [Engineering Case Study](docs/AegisSync-EngineeringCaseStudy.md) |
 | Decide if AegisSync fits your work and get your first job running on your computers | [User Manual](output/pdf/AegisSync-1.0-RC1-User-Manual-Getting-Started.pdf) | [User Manual](docs/AegisSync-UserManual.md) |
 | Look up a control, Review choice, status, report or recovery setting | [User Reference](output/pdf/AegisSync-1.0-RC1-User-Reference.pdf) | [User Reference](docs/AegisSync-UserReference.md) |
 | Install AegisSync on two Windows PCs and prove a copy in both directions | [Installation Guide](output/pdf/AegisSync-1.0-RC1-Installation-Guide.pdf) | [Installation Guide](docs/AegisSync-InstallationGuide.md) |
 | Deploy, operate, maintain and troubleshoot the services | [Administrator’s Guide](output/pdf/AegisSync-1.0-RC1-Administrators-Guide.pdf) | [Administrator’s Guide](docs/AegisSync-AdministratorsGuide.md) |
 
-The RC1 guides use disposable files. Some screenshots use local console roles to show the app’s controls.
-Follow the Installation Guide for the two-PC checks. The installer with guide edition `1.0-RC1`
-includes all four PDFs in every component selection.
-
-## Guides for 0.98 beta
-
-The original RC1 acceptance kit bundles the 0.98 beta PDFs under **Start → AegisSync Acceptance**
-and in the installed `docs` folder.
+Keep the PDFs together for offline navigation. The RC1 guides use disposable files.
+Some screenshots use local console roles to show the app’s controls. Follow the
+Installation Guide for the two-PC checks. The installer includes the four operational
+guides available when the kit was built. The brochure and case study are separate publications.
 
 ## Licensing
 
@@ -43,11 +54,59 @@ also apply to the 0.98 beta distribution and its three guides. [Read both licens
   The base license includes three endpoints. Additional endpoints can be purchased separately.
   The desktop, CLI and Orchestrator are free. Receiving the software alone grants no Professional rights.
 
-The current build supports the FIREBIRD and AEGIS endpoint pair. [Phase 16](docs/AegisSync-ImplementationPlan.md#phase-16---arbitrary-endpoints-and-endpoint-based-licensing)
-plans support for additional endpoints and license management.
+[Phase 16](docs/AegisSync-ImplementationPlan.md#phase-16---arbitrary-endpoints)
+plans support for additional endpoints. Commercial licensing software, payment
+enforcement and storefront work are suspended. The existing terms still apply.
 
 Original project — [AegisSync](https://github.com/rmannstaedt/AegisSync), designed and developed by
 Franz Ruben Mannstaedt. Copyright © 2026 Franz Ruben Mannstaedt.
+
+## Engineering case study
+
+Read [Two folders, one plan](docs/AegisSync-EngineeringCaseStudy.md) or
+[open the illustrated case study](output/pdf/AegisSync-1.0-RC1-Engineering-Case-Study.pdf)
+for the design decisions, failure reproductions and five paired measurements.
+
+### The file arrived. Did the operation finish?
+
+Suppose the laptop verifies the new brief, moves it into place and stops before
+it can tell the office. On restart the staging file is gone. Retrying blindly could
+repeat a replacement. Trusting the destination filename could give credit for an
+unrelated file. A missing acknowledgement alone cannot tell us which happened.
+
+**Design decision.** Give the receiving endpoint responsibility for proving the
+outcome. Before the move it records the intended change, including the verified
+file's identity and checksum. After a restart it checks the saved intent against
+the approved work and the actual files. If the move already succeeded, the endpoint
+can verify the result and report it without moving the file again. If the evidence
+disagrees, it preserves the files and reports the uncertainty.
+
+That choice costs a durable write and may require another local read after a crash.
+It lets the desktop close while services continue and keeps a network interruption
+from deciding whether the operation succeeded.
+
+**How we tested it.** A regression test simulates a lost acknowledgement immediately
+after a rename. During recovery the volume lookup fails four times. Once storage
+returns, the test requires a successful result, exactly one rename and no failed
+attempts charged to the file. A separate test checks that Pause and restart cannot
+extend a Mirror source lock past its original deadline.
+
+```powershell
+dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -c Release -nodeReuse:false `
+    --filter "FullyQualifiedName~RestartedRenameDefersVolumeErrorsWithoutSpendingAttempts|FullyQualifiedName~MirrorSourcePauseDuringDirectoryPinCannotReopenExpiredRoot"
+```
+
+These are controlled failure simulations. The [live test plan](.agents/implementation-plans/active/2026-12-14-acceptance-installer.md#final-user-test-instructions)
+checks the separate deployment boundary. Follow the [recovery design](docs/AegisSync-ResumeRecoveryDesign.md),
+[receiver implementation](src/AegisSync.Application/Services/EndpointFinalization.cs)
+and [regression tests](tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs).
+
+**Engineering ownership.** Franz Ruben Mannstaedt defined the workflow and recovery
+policy, including when a job may resume and when the operator must review it again.
+Development used AI assistance for investigation, implementation, testing and
+documentation. The [decision record](.agents/context/decisions.md#adr-030---keep-one-active-job-and-limit-automatic-recovery)
+and [regression history](.agents/context/progress.md#endpoint-regression-checks)
+show how those decisions were tested and revised.
 
 ## Core idea
 

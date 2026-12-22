@@ -1,8 +1,11 @@
 # Verify both entry points with a disposable repository and its own index and parent.
 $fixture = [IO.Directory]::CreateTempSubdirectory('AegisHook-')
 $previousOptIn = $env:AEGISSYNC_VERIFY_COMMIT
+$previousFullSuite = $env:AEGISSYNC_GATE_FULL_SUITE
+$previousCiBase = $env:AEGISSYNC_CI_BASE
 try {
     $repository = $fixture.FullName
+    Remove-Item Env:AEGISSYNC_GATE_FULL_SUITE -ErrorAction SilentlyContinue
     foreach ($key in Invoke-GateGit rev-parse --local-env-vars) {
         if (Test-Path "Env:$key") { Remove-Item -LiteralPath "Env:$key" }
     }
@@ -197,18 +200,52 @@ try {
         Invoke-GateGit update-index --no-skip-worktree -- tests/Consumer.cs
         Copy-Item -LiteralPath "$PSScriptRoot/Snapshot.ps1" -Destination $tools.FullName
         Copy-Item -LiteralPath "$PSScriptRoot/Verification.ps1" -Destination $tools.FullName
+        Add-Content -LiteralPath "$repository/tools/architecture/Verification.ps1" -Value 'function Invoke-Verification { throw "Unexpected code checks in documentation fixture." }'
         Set-Content -LiteralPath $helper -Value '# Working helper'
         New-TestGuideSet $repository
-        Invoke-GateGit add -- tools/architecture installer output/pdf
+        Set-Content -LiteralPath .gitignore -Value '/artifacts/'
+        Invoke-GateGit add -- tools/architecture installer output/pdf .gitignore
         $tree = Invoke-GateGit write-tree
-        $initial = Invoke-GateGit -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree $tree -m 'Fixture parent'
+        $checkpoint = Invoke-GateGit rev-parse HEAD
+        $initial = Invoke-GateGit -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree $tree -p $checkpoint -m 'Fixture parent'
         Invoke-GateGit update-ref HEAD $initial
-        Set-Content -LiteralPath 'docs/note.md' -Value 'Changed narrative'
-        Invoke-GateGit add -- docs/note.md
+        $null = New-Item -ItemType Directory -Path '.agents/context' -Force
+        Set-Content -LiteralPath '.agents/context/decisions.md' -Value '[Note](../../docs/note.md)'
+        Invoke-GateGit add -- .agents/context/decisions.md
         $positive = & git hook run pre-commit 2>&1
-        if ($LASTEXITCODE -ne 0 -or !($positive -match 'No code or enforcement changes')) {
+        if ($LASTEXITCODE -ne 0 -or !($positive -match 'Local documentation links') -or !($positive -match 'No code or enforcement changes')) {
             throw "A complete staged bootstrap should pass. $positive"
         }
+
+        # A clean checkout lets CI compare the entire push, even when only the last commit is prose.
+        $tree = Invoke-GateGit write-tree
+        $tip = Invoke-GateGit -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree $tree -p $initial -m 'Decision'
+        Invoke-GateGit update-ref HEAD $tip
+        Invoke-GateGit clone --quiet --no-hardlinks . .git/ci
+        Push-Location -LiteralPath .git/ci
+        try {
+            $ciRoot = (Get-Location).Path
+            $env:AEGISSYNC_CI_BASE = $initial
+            $ciDocs = & pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode CI 2>&1
+            if ($LASTEXITCODE -ne 0 -or !($ciDocs -match 'Documentation checks passed for the CI change set')) {
+                throw "The documentation-only CI range should run link and consistency checks. $ciDocs"
+            }
+            if ((Test-CiDocumentationOnly $checkpoint $ciRoot "$ciRoot/.git") -or
+                (Test-CiDocumentationOnly '' $ciRoot "$ciRoot/.git")) {
+                throw 'Only a known documentation-only CI range should skip code checks.'
+            }
+            Add-Content -LiteralPath '.agents/context/decisions.md' -Value 'Another decision'
+            $workingDocs = & pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept 2>&1
+            if ($LASTEXITCODE -ne 0 -or !($workingDocs -match 'Local documentation links') -or !($workingDocs -match 'No code or enforcement changes')) {
+                throw "A decision record alone should run documentation checks. $workingDocs"
+            }
+            $completed = New-Item -ItemType Directory -Path '.agents/implementation-plans/completed' -Force
+            Set-Content -LiteralPath "$($completed.FullName)/2026-12-18-whole-solution-remediation.md" -Value 'Historical notes'
+            $planDocs = & pwsh -NoProfile -File tools/architecture/Invoke-Gate.ps1 -Mode Accept 2>&1
+            if ($LASTEXITCODE -ne 0 -or !($planDocs -match 'No code or enforcement changes')) {
+                throw "An edit to the completed plan triggered code checks. $planDocs"
+            }
+        } finally { Pop-Location }
         # Change a helper at the first call after imports, before the real snapshot captures the working files.
         $fixtureScript = [IO.File]::ReadAllText("$PSScriptRoot/Snapshot.ps1")
         $marker = '$objects = Invoke-GateGit rev-parse'
@@ -222,6 +259,8 @@ try {
     } finally { Pop-Location }
 } finally {
     [Environment]::SetEnvironmentVariable('AEGISSYNC_VERIFY_COMMIT', $previousOptIn)
+    [Environment]::SetEnvironmentVariable('AEGISSYNC_GATE_FULL_SUITE', $previousFullSuite)
+    [Environment]::SetEnvironmentVariable('AEGISSYNC_CI_BASE', $previousCiBase)
     $root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')
     if ($fixture.Parent.FullName.TrimEnd('\','/') -eq $root -and $fixture.Name.StartsWith('AegisHook-')) {
         Get-ChildItem -LiteralPath $fixture.FullName -Recurse -File -Force -Attributes ReadOnly |

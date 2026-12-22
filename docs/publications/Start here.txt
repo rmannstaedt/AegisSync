@@ -1,0 +1,16 @@
+AegisSync for Windows x64    /    1.0 RC1    /    December 2026
+
+Extract this folder before opening the PDFs. Keep the filenames together for links between guides.
+Some browser viewers block local links. Use a desktop PDF reader or open the named guide directly.
+
+Open the Product Brochure to see a field laptop and an office PC exchange project files.
+Read the Engineering Case Study, Two folders, one plan, for the design and recovery decisions.
+Use the Installation Guide and the Administrator's Guide to set up a disposable evaluation.
+Follow the User Manual for your first verified copy. Keep the User Reference for individual controls.
+
+The User Manual retains its Getting-Started filename for compatibility with the RC1 installer.
+The Installation Guide and User Reference are companion publications from the earlier RC1 set.
+This collection contains documentation only. Live two-PC acceptance is pending.
+
+Original project by Franz Ruben Mannstaedt
+https://github.com/rmannstaedt/AegisSync

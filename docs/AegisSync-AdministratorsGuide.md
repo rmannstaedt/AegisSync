@@ -1,24 +1,65 @@
 # AegisSync Administrator's Guide
 
-**1.0 RC1** | Windows x64 | 19 December 2026
+**1.0 RC1** | Windows x64 | 22 December 2026
 
 An operator says the archive stopped updating after the right PC restarted. Your first job is to find out what the existing run still owns, which files reached their final locations, and whether it is safe to continue. This guide takes you from a fresh deployment through those decisions, using the same two-PC example throughout.
 
+Use the worked example for a clean, disposable evaluation. The screen captures come from an isolated RC1 exercise. Substitute your own paths, hosts and service identities. Live acceptance on two installed PCs remains pending.
+
+- [The archive stopped updating](#the-archive-stopped-updating)
 - [Plan and install a deployment](#plan-and-install-a-deployment)
 - [Know which service owns the work](#know-which-service-owns-the-work)
+- [Verify and install the kit](#verify-and-install-the-kit)
+- [Prepare accounts and storage](#prepare-accounts-and-storage)
+- [Pair the roles and map one file](#pair-the-roles-and-map-one-file)
+- [Configure all three roles](#configure-all-three-roles)
+- [Configure the endpoint workers](#configure-the-endpoint-workers)
+- [Register and start the services](#register-and-start-the-services)
+- [Accept a new deployment](#accept-a-new-deployment)
+- [Prove the path in both directions](#prove-the-path-in-both-directions)
 - [Start the day and check activity](#start-the-day-and-check-activity)
 - [Run a job and hand off its result](#run-a-job-and-hand-off-its-result)
+- [Hand over an exception](#hand-over-an-exception)
 - [Manage permissions and settings](#manage-permissions-and-settings)
+- [Check the endpoint paths](#check-the-endpoint-paths)
 - [Tune the safety review](#tune-the-safety-review)
+- [Set recovery and waits for new work](#set-recovery-and-waits-for-new-work)
 - [Find the right evidence](#find-the-right-evidence)
 - [Verify results independently](#verify-results-independently)
 - [Troubleshoot installation and startup](#troubleshoot-installation-and-startup)
+- [Trace a startup or access failure](#trace-a-startup-or-access-failure)
 - [Respond to interrupted work](#respond-to-interrupted-work)
+- [Rehearse a restart with disposable data](#rehearse-a-restart-with-disposable-data)
 - [Recover a file or investigate a failure](#recover-a-file-or-investigate-a-failure)
+- [When two-way history or a root is in doubt](#when-two-way-history-or-a-root-is-in-doubt)
+- [Diagnose a batch that seems stuck](#diagnose-a-batch-that-seems-stuck)
 - [Back up the service state](#back-up-the-service-state)
 - [Preview a deliberate cleanup](#preview-a-deliberate-cleanup)
 - [Upgrade or remove an installed deployment](#upgrade-or-remove-an-installed-deployment)
+- [Replace, roll back, or uninstall](#replace-roll-back-or-uninstall)
 - [Keep a license and deployment record](#keep-a-license-and-deployment-record)
+
+## The archive stopped updating
+
+The right PC restarted overnight. An operator asks whether to click **Run again**. First establish which work was accepted and whether either service can still write. An old-looking queue entry, a quiet share or a closed desktop cannot answer that question.
+
+### The first five checks
+
+1. **Hold new submissions.** Identify the owner. Ask for the original run ID, the time of approval and the last confirmed state. If it was a group, keep the group ID and each pair’s ID together.
+2. **Check the hosts.** Confirm the intended volumes are mounted and both machines have the same build. Check the actual services on their own machines. Manual startup makes a stopped worker plausible after a reboot.
+3. **Observe from the controller.** Use the [activity check](#start-the-day-and-check-activity). Match the current run to the original. If the check fails, treat activity as unknown.
+4. **Preserve evidence before intervention.** Save the relevant role logs, reports and a coherent copy of the records under your site’s procedures. Leave live claims, staging files and pairing untouched.
+5. **Follow the same operation.** Restore access to the original storage and the affected role. Read the terminal outcome and compare the affected files before considering a new plan.
+
+### Choose the next action
+
+| Finding | Safe next step |
+| --- | --- |
+| A worker is stopped and the original disk is present. | Start the matching installed role. Observe the same job. |
+| A drive letter now points to a different device. | Hold work. Resolve the physical identity before allowing an operation to resume. |
+| The controller reports uncertainty after all writers stop. | Preserve both versions and the final record. Investigate what cannot be verified. |
+
+> **Stop condition.** If the physical destination, approved operation or ownership of an active request is uncertain, keep new work on hold. Never manufacture an empty tree to stand in for unavailable storage.
 
 ## Plan and install a deployment
 
@@ -35,15 +76,9 @@ Start with the [Installation Guide](AegisSync-InstallationGuide.md) for the full
 
 Use the same verified installer on both hosts. On FIREBIRD, select **Custom selection** for the three control components plus the FIREBIRD endpoint. On AEGIS, choose **AEGIS endpoint**. Provision the Windows accounts, protected folders and shares before registration. Configure the three roles using the [complete examples](AegisSync-InstallationGuide.md#configure-all-three-roles). Register with the dedicated account for each role, start both endpoints, then start the Orchestrator.
 
-### Accept a new deployment
+### Start with a clean pair
 
-1. **Check the build on both hosts.** Compare `build-info.json`. Confirm the role is registered with the intended Windows account, the private configuration is in place and the service starts.
-2. **Check the actual operator.** Sign in on the control machine as a member of the operator group. Check the local selector and a quiet **Idle** snapshot. Check the endpoint services on their own machines.
-3. **Prove the two directions with disposable files.** Use the [forward and reverse practice runs](AegisSync-InstallationGuide.md#test-both-transfer-directions). Save each run ID, terminal report and independent file hash comparison.
-4. **Exercise recovery on a disposable run.** Use [the restart rehearsal](#rehearse-a-restart-with-disposable-data). Preserve the reports and check the same run settles. For broader release acceptance, follow the [RC1 operator checks](../.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation.md#final-user-test-instructions).
-5. **Record the boundary of what was tested.** Note the accounts, shares, volumes and restart scenario. For a new real folder or reversed direction, check that path and permissions before asking the operator to approve it.
-
-> **Use versioned backups for the data.** A verified mirror keeps selected folders aligned. An approved removal or overwrite can also remove the last reachable copy of an earlier version.
+Use the following chapters in order for a new installation. For a registered deployment, go directly to [upgrade or removal](#upgrade-or-remove-an-installed-deployment). Do not install over a service that might resume old work.
 
 ## Know which service owns the work
 
@@ -56,6 +91,8 @@ In RC1 the desktop and command-line interface use a local Windows named pipe on 
 | FIREBIRD endpoint | Local work on the left. It can supply a file, verify an incoming copy or apply an approved removal. |
 | AEGIS endpoint | Local work on the right, with the same responsibilities. Direction determines which worker receives each change. |
 
+<!-- figure:roles -->
+
 ### Trace a copy
 
 1. The Orchestrator checks the reviewed revision, safety findings, physical paths and space. It reserves the required resources and sends authorized work to both endpoints.
@@ -66,6 +103,281 @@ In RC1 the desktop and command-line interface use a local Windows named pipe on 
 > **Check the report as well as the copy.** A 100% transfer can still be awaiting verification or finalization. Previously authorized endpoint work can continue while the control computer is unavailable.
 
 A saved pair can send data in either direction through Review. Plan service access and staging space for both directions, even when the usual job runs one way.
+
+## Verify and install the kit
+
+Use a Windows x64 acceptance kit from the release owner. Obtain its reference digest independently. Record the service host names, planned operator and release identity before running Setup. RC1 kits can share a version string and still contain different binaries.
+
+### Check the download
+
+Get the RC1 executable and its SHA-256 digest from the kit supplier. This check catches a wrong or damaged download before different binaries reach the two PCs. Open 64-bit PowerShell in a folder containing exactly one setup executable and its matching `.exe.sha256` file.
+
+```powershell
+$kit = @(Get-ChildItem -File 'AegisSync-Acceptance-*.exe')
+if ($kit.Count -ne 1) { throw 'Select exactly one kit.' }
+$file = $kit[0].FullName
+$expected = (Get-Content -LiteralPath "$file.sha256" -Raw).Trim()
+$actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+if ($actual -ne ($expected -split '\s+')[0]) { throw 'Hash mismatch' }
+$actual
+```
+
+Compare the printed hash with a trusted digest from the supplier before using the executable. Copy the same verified kit to the other PC and check it there too. The kit includes its runtime.
+
+### Select the components
+
+1. **On FIREBIRD**, run Setup as administrator. Choose **Custom selection** and tick **AegisSync desktop app**, **AegisSync command-line tool**, **Orchestrator service files** and **FIREBIRD endpoint service files**. The **Control machine** preset includes the first three. Adding the endpoint lets this PC work with the left folder.
+2. **On AEGIS**, run the same Setup as administrator. Choose **AEGIS endpoint**. Each selection puts the binaries in place. You’ll register the services once you have working paths and identities.
+3. **On both PCs**, run the following. Record `version` and `buildId`. A build ID distinguishes two kits even if both show the same version. Both values should match across the two PCs.
+
+```powershell
+Set-Location "$env:ProgramFiles\AegisSync Acceptance"
+Get-Content .\build-info.json -Raw | ConvertFrom-Json |
+    Select-Object version, buildId, sourceRevision, runtime, guideEdition
+```
+
+The installed `docs` folder contains the guides bundled when the kit was built. Check the guide edition in the manifest. An older kit can carry an earlier revision of the same guide.
+
+## Prepare accounts and storage
+
+### Give each service a Windows identity
+
+Windows runs each service under its own account. The Orchestrator reads and queues work across both PCs. Each endpoint works on its own files and reaches the other PC’s staging and proof folders. Your interactive account opening a folder in Explorer demonstrates only your own access.
+
+| Account or group in the example | Use it for |
+| --- | --- |
+| `LAB\svcSyncControl` | The Orchestrator service on FIREBIRD |
+| `LAB\svcSyncLeft` | The FIREBIRD endpoint service |
+| `LAB\svcSyncRight` | The AEGIS endpoint service |
+| `LAB\SyncOperators` | Users who may open AegisSync and approve or manage jobs on FIREBIRD |
+
+Provision three distinct service accounts with **Log on as a service** on the machines where they run. Keep the operator group separate. In a managed environment, have the Windows administrator set the right through the applicable policy. A deny right takes precedence if it also applies. [Microsoft’s service logon policy](https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/log-on-as-a-service)
+
+### Give each kind of file its own place
+
+On FIREBIRD, create `C:\SyncControl` with four dedicated folders called `Submit`, `Jobs`, `Profiles` and `Scratch`. These hold the queue, run history, saved jobs and preparation files. The Orchestrator uses them to recover and explain what happened.
+
+| Purpose | On FIREBIRD | On AEGIS |
+| --- | --- | --- |
+| Empty practice folder | `D:\SyncData\Left` | `E:\SyncData\Right` |
+| Temporary space for incoming copies | `D:\SyncData\Stage` | `E:\SyncData\Stage` |
+| Private work exchange, or spool | `D:\SyncWork\Spool` | `E:\SyncWork\Spool` |
+
+On each PC, share the local `SyncData` and `SyncWork` directories under those names. Use Windows folder **Properties → Sharing** to set sharing and **Security** to set folder permissions. The Windows administrator may provision these centrally. In each spool, create `incoming`, `working`, `completed`, `failed` and `control`. Both PCs need their own spool.
+
+The sender writes an incoming copy to Stage. The receiver verifies it there before moving it into its final folder on the same volume. Select only **Left** and **Right** in Jobs so the temporary copies stay outside the pair. Use direct paths without junctions or symbolic links.
+
+> **Before registration.** Apply the [access matrix](#manage-permissions-and-settings) to both the share and local permissions. Check the spool’s control folder separately. Verify that every mapped path identifies the intended local volume.
+
+## Pair the roles and map one file
+
+### Create the pairing secret once
+
+The endpoints use pairing to recognize work approved by this Orchestrator. All three role files use the same `OrchestratorId`, `KeyId` and `PairingKey`. The value in `PairingKey` is private. The key ID is a label you can compare when diagnosing an installation.
+
+1. Make protected working copies of the templates from the installed `Roles` folder. Put `Firebird.json` and `Orchestrator.json` on FIREBIRD and `Aegis.json` on AEGIS. This guide uses `C:\PrivateSync` on each PC.
+2. In a private PowerShell session on FIREBIRD, from the installation directory, run the command below. Place the full generated value, including `base64:`, in each private `PairingKey` field. Transfer it securely and keep a protected recovery copy. Keep the value out of tickets and screenshots.
+
+```powershell
+.\Cli\aegissync.exe pairing generate-key
+```
+
+### Follow one filename through the configuration
+
+Imagine that the left endpoint sends `hello.txt` to the right. Trace the following names on paper before registering anything. If two rows identify different disks, correct the configuration before you run the job.
+
+| Where you are looking | Example value | Why it matters |
+| --- | --- | --- |
+| Right side in Jobs | `\\AEGIS\SyncData\Right` | The operator and controller refer to the same network tree. |
+| Right worker | `E:\SyncData\Right` | The receiving service checks this local path. |
+| Sender’s staging map for aegis | `\\AEGIS\SyncData\Stage` | The left worker needs to write here. |
+| Receiver’s staging map for aegis | `E:\SyncData\Stage` | This must be the same Stage directory on the receiving volume. |
+| Exchange folder for aegis | `E:\SyncWork\Spool` | The work record travels separately from the photograph. |
+
+Follow the reverse path on FIREBIRD as well. A valid forward path gives no assurance that the right account can stage on the left. Keep secret values out of the worksheet and change record.
+
+## Configure all three roles
+
+The same storage has a network name and a local name. The Orchestrator and job editor use `\\AEGIS\SyncData\Right`. The AEGIS endpoint works with `E:\SyncData\Right`. The mapping below tells the Orchestrator that these are two names for the same folder. The same idea applies to the two Stage folders.
+
+Use the examples to fill in the private templates. Replace the hosts, accounts, drives and `REPLACE_ME`. The two example ID labels are both `acceptance`. JSON doubles each backslash. In the desktop app and PowerShell paths, use the ordinary Windows form.
+
+### Orchestrator.json on FIREBIRD
+
+```json
+{
+  "Role": "orchestrator",
+  "OrchestratorId": "acceptance",
+  "KeyId": "acceptance",
+  "PairingKey": "REPLACE_ME",
+  "HttpPort": 51428,
+  "OperatorGroup": "LAB\\SyncOperators",
+  "EndpointWriterPrincipals": {
+    "firebird": "LAB\\svcSyncLeft",
+    "aegis": "LAB\\svcSyncRight"
+  },
+  "SubmitFolder": "C:\\SyncControl\\Submit",
+  "JobsRoot": "C:\\SyncControl\\Jobs",
+  "ProfilesFolder": "C:\\SyncControl\\Profiles",
+  "ScratchFolder": "C:\\SyncControl\\Scratch",
+  "EndpointJobRoots": {
+    "firebird": "\\\\FIREBIRD\\SyncWork\\Spool",
+    "aegis": "\\\\AEGIS\\SyncWork\\Spool"
+  },
+  "EndpointPathMappings": [
+    { "EndpointId": "firebird",
+      "OrchestratorRoot": "\\\\FIREBIRD\\SyncData",
+      "EndpointRoot": "D:\\SyncData" },
+    { "EndpointId": "aegis",
+      "OrchestratorRoot": "\\\\AEGIS\\SyncData",
+      "EndpointRoot": "E:\\SyncData" }
+  ],
+  "DestinationStagingRoots": {
+    "firebird": "\\\\FIREBIRD\\SyncData\\Stage",
+    "aegis": "\\\\AEGIS\\SyncData\\Stage"
+  }
+}
+```
+
+Use `51428` for the installed Start shortcut. The setting is called `HttpPort`, but the desktop and managed CLI use a **local Windows named pipe**. You open the desktop on FIREBIRD. Endpoint work travels through the Windows shares.
+
+## Configure the endpoint workers
+
+### Firebird.json on FIREBIRD
+
+```json
+{
+  "Role": "endpoint",
+  "EndpointId": "firebird",
+  "OrchestratorId": "acceptance",
+  "KeyId": "acceptance",
+  "PairingKey": "REPLACE_ME",
+  "Jobs": "D:\\SyncWork\\Spool",
+  "Allowlist": [
+    "D:\\SyncData\\Left",
+    "D:\\SyncData\\Stage",
+    "\\\\AEGIS\\SyncData\\Stage"
+  ],
+  "DestinationStagingRoots": {
+    "firebird": "D:\\SyncData\\Stage",
+    "aegis": "\\\\AEGIS\\SyncData\\Stage"
+  }
+}
+```
+
+### Aegis.json on AEGIS
+
+```json
+{
+  "Role": "endpoint",
+  "EndpointId": "aegis",
+  "OrchestratorId": "acceptance",
+  "KeyId": "acceptance",
+  "PairingKey": "REPLACE_ME",
+  "Jobs": "E:\\SyncWork\\Spool",
+  "Allowlist": [
+    "E:\\SyncData\\Right",
+    "E:\\SyncData\\Stage",
+    "\\\\FIREBIRD\\SyncData\\Stage"
+  ],
+  "DestinationStagingRoots": {
+    "firebird": "\\\\FIREBIRD\\SyncData\\Stage",
+    "aegis": "E:\\SyncData\\Stage"
+  }
+}
+```
+
+Each endpoint uses a local path for its own Stage and a network path for its peer’s Stage. Compare all three maps before registration. Entries for the same recipient must lead to the same folder. These examples restrict allowed paths to the practice roots and staging. Plan any expansion of that scope before adding real folders.
+
+## Register and start the services
+
+Registration tells Windows which executable, settings and account to use. It validates the role file, then puts a protected copy in `%ProgramData%\AegisSync.Acceptance\<Role>\Config\service.json`. Windows registers the role for **manual** startup. The sibling `Logs` folder is where you look if the service starts and then stops.
+
+### On FIREBIRD
+
+Use elevated 64-bit PowerShell. Enter the matching account for each credential prompt, `LAB\svcSyncLeft` for Firebird and `LAB\svcSyncControl` for Orchestrator.
+
+```powershell
+Set-Location "$env:ProgramFiles\AegisSync Acceptance"
+.\Configure-Service.ps1 -Role Firebird `
+    -ConfigurationPath 'C:\PrivateSync\Firebird.json'
+.\Configure-Service.ps1 -Role Orchestrator `
+    -ConfigurationPath 'C:\PrivateSync\Orchestrator.json'
+Start-Service AegisSync.Endpoint.Firebird
+```
+
+### On AEGIS
+
+Use elevated 64-bit PowerShell. Enter `LAB\svcSyncRight` at the prompt.
+
+```powershell
+Set-Location "$env:ProgramFiles\AegisSync Acceptance"
+.\Configure-Service.ps1 -Role Aegis `
+    -ConfigurationPath 'C:\PrivateSync\Aegis.json'
+Start-Service AegisSync.Endpoint.Aegis
+```
+
+### Back on FIREBIRD
+
+Check the FIREBIRD endpoint on FIREBIRD and the AEGIS endpoint on AEGIS with `Get-Service -Name 'AegisSync.Endpoint.*'`. Once both show **Running**, start the Orchestrator. The workers are then ready to take requests when it begins polling.
+
+```powershell
+Start-Service AegisSync.Orchestrator
+Get-Service -Name 'AegisSync.*' | Select-Object Name, Status, StartType
+```
+
+If registration refuses a file, check the message before retrying. If a protected configuration already exists, preserve it and inspect it while the service is stopped. When registering again with that configuration, omit `-ConfigurationPath`. See [Troubleshoot installation and startup](AegisSync-AdministratorsGuide.md#troubleshoot-installation-and-startup).
+
+> **After startup.** Use the operator identity for the [activity check](#start-the-day-and-check-activity) and compare the [runtime paths](#check-the-endpoint-paths) with this installation. A successful console exercise alone cannot establish that the registered accounts can complete a transfer.
+
+## Accept a new deployment
+
+<!-- figure:proof -->
+
+Use the actual service and operator accounts. A comparison from an administrator’s Explorer window can succeed even when a worker will fail.
+
+### Collect the evidence
+
+1. **Check the build on both hosts.** Compare `build-info.json`. Confirm the role is registered with the intended Windows account, the private configuration is in place and the service starts.
+2. **Check the actual operator.** Sign in on the control machine as a member of the operator group. Check the local selector and a quiet **Idle** snapshot. Check the endpoint services on their own machines.
+3. **Prove the two directions with disposable files.** Use the [forward and reverse practice runs](AegisSync-InstallationGuide.md#test-both-transfer-directions). Save each run ID, terminal report and independent file hash comparison.
+4. **Exercise recovery on a disposable run.** Use [the restart rehearsal](#rehearse-a-restart-with-disposable-data). Preserve the reports and check the same run settles. For broader release acceptance, follow the [RC1 operator checks](../.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation.md#final-user-test-instructions).
+5. **Record the boundary of what was tested.** Note the accounts, shares, volumes and restart scenario. For a new real folder or reversed direction, check that path and permissions before asking the operator to approve it.
+
+> **Use versioned backups for the data.** A verified mirror keeps selected folders aligned. An approved removal or overwrite can also remove the last reachable copy of an earlier version.
+
+### Keep a commissioning record
+
+| Record | Minimum evidence |
+| --- | --- |
+| Host pair and kit | Both computer names, build IDs, roles, paths and service identities. |
+| Operator and exercise | Operator group, date in UTC, test directories, forward and reverse run IDs. |
+| Recovery | Role restarted, last phase observed, final status and independent hash check. |
+| Release decision | Owner, unresolved issues and the folders actually covered by the exercise. |
+
+## Prove the path in both directions
+
+Use two new practice folders and the same operator account used for the activity check. Keep an untouched source copy elsewhere. Open **Start → AegisSync Acceptance → AegisSync** on the controller.
+
+1. Put `hello.txt` on the left only. In **Jobs → Add job**, create `Practice copy` with your two network paths and **Mirror left to right**. Save it. Choose **Run** and check for one new file, no overwrites and no removals. Approve only that plan in Review.
+2. Check for one finalized file and zero verification failures in the terminal report. Record the run ID. Put `extra.txt` on the right only. Prepare the same job again.
+3. The default mirror proposes removing `extra.txt`. Select that file and choose **Mirror right to left**. Expect one copy to the left and zero removals. Approve only that result. Keep the second report and ID.
+
+### Check the files from both sides
+
+Use an account with permission to read both practice shares. This independent check compares the contents at their final paths. Run it for `hello.txt` and again for `extra.txt`. Substitute your own host and share names.
+
+```powershell
+$name = 'hello.txt'
+$left = Join-Path '\\FIREBIRD\SyncData\Left' $name
+$right = Join-Path '\\AEGIS\SyncData\Right' $name
+$leftHash = (Get-FileHash -LiteralPath $left -Algorithm SHA256 -ErrorAction Stop).Hash
+$rightHash = (Get-FileHash -LiteralPath $right -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($leftHash -ne $rightHash) { throw "$name differs between the two PCs." }
+"Matching copies of $name"
+```
+
+> **Pass criteria.** Both final reports identify the expected receiver. Each records one finalized copy and no failures. Both file comparisons match. A new comparison proposes no further changes. Record the observed results separately for each direction.
 
 ## Start the day and check activity
 
@@ -111,11 +423,26 @@ For a routine archive update, agree who will manage the run, then check the buil
 
 ![The RC1 Run details pane shows one finalized practice file, no failures, the run ID and the report menu.](screenshots/1.0-rc1/run-details.png)
 
+## Hand over an exception
+
 ### Example of an intentional exception
 
 An operator mirrors from the editing PC to the archive. Review finds a right-only file that they want to keep. They choose **Skip**, confirm the removal is excluded, and approve only the remaining work. Record the skip as an operator decision. The next comparison can propose the removal again. If the file should stay outside the mirror on every run, narrow the folder pair or move the file to the archive-only collection after preserving a backup.
 
 ![In this RC1 Review, the right-only file is skipped and excluded. The summary distinguishes skipped work from a failed transfer.](screenshots/1.0-rc1/review-skip.png)
+
+### Example of an incomplete result
+
+Suppose a report shows 12 planned actions, 10 finalized copies, one intentional skip and one failed verification. The totals reconcile, but the destination is missing a verified update. Keep the original report, the failed item’s evidence and any previous version. Ask the owner to confirm the source before preparing more work.
+
+### Handover checklist
+
+| Include | Example |
+| --- | --- |
+| Ownership | Operator, contact for the data, control PC and time in UTC. |
+| Scope | Build ID, job, group or child ID, pair, source and receiver. |
+| Result | Terminal status, finalized items, approved skips, failures and mismatches. |
+| Next decision | Who will examine the failed item, when to recheck, and whether submissions remain on hold. |
 
 ## Manage permissions and settings
 
@@ -143,7 +470,7 @@ If restricted-path mode is enabled, include the required local roots and staging
 3. Trace the same test file from its operator-visible network path to its endpoint-local path. Check both staging maps, peer proof access and any restricted roots. A receiver must stage and finalize on the same volume.
 4. Start endpoints first. Check activity, prepare a fresh Review and test both directions using disposable files. Do not reuse approvals made under different mappings.
 
-### Check the endpoint paths
+## Check the endpoint paths
 
 In the gear menu choose **Runtime details** and select **Refresh**. Check **Orchestrator service** for the selector, version and configured roots. Under **Endpoint**, compare both spool paths and the key ID with the deployment record. The screenshot uses isolated RC1 console roles and a temporary selector. On the two-PC installation you should see your actual network paths for the spools.
 
@@ -171,7 +498,11 @@ The top of **Configuration** contains the safety findings and free-space setting
 
 A fresh batch of hundreds of JPEGs can trigger a new-extension wave. Check the expected number of JPEGs, the source folder and the receiving drive. Read the other findings independently. A large import can be expected while a nearby removal or overwrite is still a mistake. Preserve the plan if the changes are unexplained and ask the data owner before approving.
 
-### Set recovery and waits for new work
+### Example of an overwrite wave
+
+A plan includes 25 changes, 21 of them overwrites. That is 84%, above the default threshold. Compare the affected extensions, paths and source dates with the work the owner expected. If yesterday’s exports suddenly replace the original camera files, stop and verify the selected folder and direction.
+
+## Set recovery and waits for new work
 
 The default **Automatic recovery** limit is 24 hours per interruption. A new approved job captures the current settings. An existing job keeps its approved limits after the desktop closes or a service restarts. Zero disables automatic recovery. Real work progress can end one interruption and allow a later interruption to have its own window. A restart, a failed retry or a poll gives the old interruption no extra time. An acknowledged operator pause is handled separately.
 
@@ -256,6 +587,8 @@ Work from the first check that failed. A role missing from Windows Services has 
 | Orchestrator connects but an endpoint is unavailable | Check that worker on its own PC. Compare spool root, name resolution, share and Windows folder access. An operator’s Explorer session can have different credentials. | The worker is running, both spools are reachable, and a disposable transfer completes. |
 | Unauthorized or rejected endpoint work | Compare endpoint ID, Orchestrator ID and key ID. Inspect the protected key settings privately and check build IDs. Check the allowlist when logs identify a disallowed path. | The endpoint takes fresh, approved work under the intended identities. Keep evidence of the original rejection. |
 
+## Trace a startup or access failure
+
 On the PC that owns the service, use an authorized PowerShell session to find the process identity and recent Windows service errors. Restrict this output when forwarding diagnostics.
 
 ```powershell
@@ -275,6 +608,14 @@ Compare event times with the matching role log in `%ProgramData%\AegisSync.Accep
 ### Example of a one-direction failure
 
 The copy from FIREBIRD to AEGIS succeeds. The reverse waits. On the reverse run AEGIS is the sender and FIREBIRD is the receiver. Confirm AEGIS can write to `\\FIREBIRD\SyncData\Stage` and the FIREBIRD receiver can read AEGIS’s proof in `\\AEGIS\SyncWork\Spool\working`. Compare the mapped destination and free space on FIREBIRD. Diagnose the existing run before changing permissions or trying a fresh copy.
+
+### Isolate the failing boundary
+
+| Observation | Investigate next |
+| --- | --- |
+| The controller never sees the operator’s request. | Check the local channel and the signed-in operator. Keep an existing approval window open while you establish whether the request arrived. |
+| A request reaches the spool but stays in incoming. | Check the registered worker, the path it polls and its own account’s access. A visible share proves only that your account can reach it. |
+| A stage exists but verification is waiting. | Check the matching source proof, receiver access and original operation ID. A stage can still be open. Leave it under worker control. |
 
 ## Respond to interrupted work
 
@@ -298,7 +639,7 @@ Ask operators to hold new submissions. Record the original IDs, build, time, aff
 
 > **Avoid duplicate work.** Run again prepares a new plan. Never rename an active claim, manually promote a stage or clear old-looking records to force a retry. Elapsed time alone cannot establish that a worker stopped.
 
-### Rehearse a restart with disposable data
+## Rehearse a restart with disposable data
 
 Use a test pair and a file large enough to observe during copy. Confirm the receiving volume has enough space. Choose a maintenance window where no real pair can be affected.
 
@@ -308,6 +649,10 @@ Use a test pair and a file large enough to observe during copy. Confirm the rece
 4. Check the terminal report, hashes in the destination and absence of unexpected overwrites or removals. Save the original ID, the time of the restart and the logs from both endpoints. Repeat in the other direction or with the source service only if those cases are in your acceptance scope.
 
 Stop the exercise and preserve evidence if the same run remains uncertain, a physical path has changed, original dispatch evidence is missing, or an endpoint reports conflicting results. The [RC1 acceptance checklist](../.agents/implementation-plans/completed/2026-12-18-whole-solution-remediation.md#final-user-test-instructions) covers additional cases.
+
+### Write down what survived
+
+For a useful restart record, capture the same run ID before and after the interruption. Note the last row completed, the first row to move again and whether the same file restarted. Record what you actually observed. A service that restarted after a small transfer had already finished cannot demonstrate interrupted-copy recovery.
 
 ### Example of a lost approval reply
 
@@ -337,13 +682,36 @@ For permanent removal, restore from an independent backup. An approved empty dir
 
 Escalate ambiguous outcomes with the original evidence intact. Avoid changing permissions or discarding recovery files solely to remove an error message.
 
-### When two-way history or a root is in doubt
+## When two-way history or a root is in doubt
 
 A two-way baseline is the last verified common starting point for the pair. If a folder disappears, first decide whether the registered storage is available and the root is the same one as before. A disconnected disk or failed share does not establish a deletion. When the drive returns, refresh and check the pair before approving. If a file was deleted on one side and edited on the other, preserve both surviving versions and decide explicitly how to proceed.
 
 ![In RC1 Review, question marks on notes.txt flag a difference that needs an operator decision.](screenshots/1.0-rc1/review-conflict.png)
 
 A failed or cancelled run can leave changes that already finished. Check the terminal report and the recorded verified generation. Preserve the history while you decide what to reconcile. Creating a fresh profile or clearing Jobs to get past a conflict can lose the history that explains it.
+
+### Example of a missing album
+
+A mapped photo volume disappeared during preparation. The operator sees an empty share after someone recreated its folder. Compare the volume and registered paths with the original deployment before trusting the empty folder. Restore access to the original tree and prepare a fresh Review after old work settles. Do not remove and recreate the saved pair to make the warning disappear.
+
+On the correct reachable volume, a real root deletion can propose removals on the other side. Review each survivor. Preserve backup copies before choosing copy-back or removal. Keep the original pair identity so the next verified result belongs to the correct history.
+
+## Diagnose a batch that seems stuck
+
+An operator reports a wait on `A\raw.tif`, yet `B\notes.txt` has arrived. Check the operation, item and receiver before calling the whole job stalled. On RC1, independent rows can finish while an affected file waits for storage.
+
+| Observation | Evidence to compare | Operator action |
+| --- | --- | --- |
+| One path is unavailable | The item reports `WaitingForStorage` with `retryAfterUtc`. Look for its matching source or destination record. | Restore access to the same disk. Watch that row and the other completed rows separately. |
+| A file is in use | First lock time, waiting path and any named application. | Ask the editor to save and close normally. A restart or late Resume cannot renew the deadline. |
+| The Mirror source is inaccessible | Source check, service identity, share and local directory. | A permanent failure must stop ordinary Mirror before receiver dispatch. Correct access and review a new plan after settlement. |
+| Finalization is uncertain | Existing intent, verified stage, previous and current destination identities. | Preserve the complete set. Let the original worker reconcile it before any replacement is considered. |
+
+### What to record in a support ticket
+
+For example, “10:04 UTC, FIREBIRD to AEGIS. Pair 1. One item waiting for the right volume, two other items finalized. AEGIS service running. Original run still active. Last confirmed update 10:06 UTC.” Add the actual run and operation IDs, build ID, impact and actions already taken. Keep sensitive paths and unredacted logs in the protected incident record.
+
+> **Escalate immediately** if a destination identity has changed, records disagree about a rename or the previous owner cannot be identified. Repeated retries can destroy the evidence needed to decide what happened.
 
 ## Back up the service state
 
@@ -367,6 +735,14 @@ $LASTEXITCODE
 Select the original run in **Jobs**. Match the complete **Run id** to the backup record. In this example the run finalized one file. No action was skipped and no verification failed.
 
 Use **Review plan** to inspect the saved actions and **More** to open the report. Use **Run again** only when you intend to prepare a new run. If a record is missing, keep the restored environment isolated until you can account for the difference.
+
+### Restore check
+
+| Compare | Evidence to retain |
+| --- | --- |
+| Role configuration | Correct build, service identity, selector, spool and volume on each isolated host. |
+| Job history | The same group and pair IDs, plan, outcome, final reports and two-way generation. |
+| Files | Independent hashes for a sample on each volume and a record of any missing versions. |
 
 ## Preview a deliberate cleanup
 
@@ -393,7 +769,7 @@ For a practice check, choose **Close**. For an authorized cleanup, use **Clear s
 
 Arrange the change with operators on both PCs. Confirm there is space and time to take a backup, verify a matching replacement kit and repeat the test copies. Read the release’s compatibility guidance before reusing saved service state. A newer binary may understand a state format an older one cannot.
 
-### Quiesce and preserve the current deployment
+### Stop work and preserve the current deployment
 
 1. Stop new submissions. Check maintenance status, visible runs, terminal reports and both endpoint logs. Let approved work settle. A paused job can continue to own a destination.
 2. Save the settings, private pairing recovery copy, ACL and account record, prior kit and its digest, profiles, job history and baseline store, spool and recovery evidence. Keep independent backups of the two data trees.
@@ -421,7 +797,9 @@ Get-Service -Name 'AegisSync.*' | Select-Object Name, Status
 
 For the preceding stop step, use `Stop-Service -Name 'AegisSync.Orchestrator'` and then `Stop-Service -Name 'AegisSync.Endpoint.Firebird'` on FIREBIRD, and `Stop-Service -Name 'AegisSync.Endpoint.Aegis'` on AEGIS. Recheck that the relevant registrations are absent before running Setup or using Windows **Installed apps**.
 
-### Replace, roll back, or uninstall
+## Replace, roll back, or uninstall
+
+Decide which outcome you need before running Setup. All three paths assume the original work has settled, the offline backup is complete and the old services have been unregistered. Keep the two machines on a compatible build throughout the return to service.
 
 | Change | Procedure and verification |
 | --- | --- |
@@ -430,6 +808,15 @@ For the preceding stop step, use `Stop-Service -Name 'AegisSync.Orchestrator'` a
 | Remove the application | After unregistering, uninstall **AegisSync Acceptance** through Windows **Installed apps**. Preserve separate role settings, logs, jobs and sync data according to your retention requirements. Review any later deletion as a separate task. |
 
 Before your first real run after an upgrade, check all saved pairs and proposed removals. A pair that an earlier build marked disabled can participate in current Review. A one-way job can propose deleting files that exist only on the receiver. Create a fresh Review after changing binaries, roles, paths or permissions.
+
+### Return to service after replacement
+
+1. Compare both installed build IDs with the change record. Check the effective service identities and the protected role configurations. Keep the earlier kit and backup available.
+2. Start both endpoints and then the controller. Sign in as the regular operator. Check the selector, spools, local mappings and saved pair list.
+3. Repeat the two disposable transfers. Compare each final hash and run ID. Confirm that the last verified two-way history still belongs to the expected pair.
+4. Ask the owner to check the first real plan while it can still be closed safely. Record any new warnings and the final outcome in the change log.
+
+> **Hold the change** if the old state cannot be read, a drive resolves differently or the verified history is missing. Preserve both generations and investigate before allowing another write.
 
 ## Keep a license and deployment record
 
